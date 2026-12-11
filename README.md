@@ -110,3 +110,13 @@ cmake --build ~/obs-build --target remote-camera
 ## 许可
 
 GPL-2.0。插件动态链接 libobs（GPL-2.0），整体按同一许可发布。
+
+## Windows 一键安装
+
+不想手动解压放目录的话，用安装包装：
+
+`CamStream-OBS-plugin-<版本>-win64-setup.exe`
+
+向导会：读注册表找 OBS → 选组件 → 装到 `C:\ProgramData\obs-studio\plugins\remote-camera` → 写卸载项和开始菜单。卸载走「应用和功能」或开始菜单里的卸载快捷方式。
+
+安装包本身是 NSIS 打的，在 Termux 里就能交叉出 exe（`installer/build-installer.sh`），不依赖 Windows 机器。

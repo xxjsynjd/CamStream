@@ -42,3 +42,28 @@ jobs:
         with:
           name: remote-camera-linux-aarch64
           path: build-arm64/remote-camera.so
+
+  windows-installer:
+    name: Windows 安装包（NSIS）
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: 装 NSIS
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nsis
+      - name: 打安装包
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          [ -z "$VER" ] || [ "$VER" = "$GITHUB_REF_NAME" ] && VER=dev
+          cd installer
+          makensis -DVER="$VER" \
+            -DDLL=../dist/remote-camera-windows-x64.dll \
+            -DHTMLPAGE=../dist/camstream-browser.html \
+            -DLICENSEFILE=../LICENSE \
+            -DOUTFILE="CamStream-OBS-plugin-${VER}-win64-setup.exe" \
+            remote-camera.nsi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: camstream-windows-installer
+          path: installer/CamStream-OBS-plugin-*-win64-setup.exe
