@@ -55,7 +55,11 @@ jobs:
       - name: 打安装包
         run: |
           VER="${GITHUB_REF_NAME#v}"
-          [ -z "$VER" ] || [ "$VER" = "$GITHUB_REF_NAME" ] && VER=dev
+          # 非 tag 触发时 GITHUB_REF_NAME 是分支名，不能塞进 VIProductVersion，退回默认版本号
+          case "$VER" in
+            [0-9]*.[0-9]*.[0-9]*) ;;
+            *) VER=1.6.3 ;;
+          esac
           cd installer
           makensis -DVER="$VER" \
             -DDLL=../dist/remote-camera-windows-x64.dll \
@@ -70,7 +74,7 @@ jobs:
 
   macos-universal:
     name: macOS universal（arm64 + x86_64）
-    runs-on: macos-14
+    runs-on: macos-13
     steps:
       - uses: actions/checkout@v4
       - name: 取 OBS 头文件
