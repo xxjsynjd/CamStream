@@ -1,0 +1,92 @@
+# CamStream
+
+把一台 Android 设备变成局域网里的网络摄像头，OBS 直接当视频源用。
+
+两条链路自己实现，不依赖 IP Webcam、mjpg-streamer 这类现成服务端：
+
+- **CamStream.apk** —— Android 端服务端。Camera2 持续出帧，内置 HTTP 数据面（MJPEG）和管理面（网页控制台）。
+- **remote-camera.so** —— OBS 插件。拉 `http://`（MJPEG）或 `tcp://`（长度前缀裸帧），解码成 BGRA 送进 OBS，属性面板里能直接改服务端参数。
+
+```
+Android (CamStream.apk)                 OBS (remote-camera.so)
+┌───────────────────────┐              ┌────────────────────────┐
+│ Camera2 会话           │  JPEG 帧     │ 取流线程 → libjpeg 解码 │
+│  ├ YUV_420_888 → NV21 │ ──────────▶  │  → BGRA → OBS 画布      │
+│  └ JPEG (HAL 直出)     │   HTTP/TCP   │                        │
+│ HTTP 服务 :12569       │              │ 属性面板 → /api/config  │
+└───────────────────────┘              └────────────────────────┘
+```
+
+## 快速开始
+
+1. 装 `dist/CamStream-1.5.apk`，授予相机权限（想按作者方式落日志，再授「所有文件访问权限」）。
+2. 打开 App 点「启动服务」，界面会给出地址，例如 `http://192.168.1.20:12569/video`。
+3. 浏览器打开 `http://<ip>:12569/` 可以先确认画面。
+4. OBS 里「来源 → ＋ → 远端摄像头（网络取流）」，地址填上一步那个 `/video`。
+5. 同一台机器上跑的话，用 `http://127.0.0.1:12569/video` 最稳，不受 IP 变化影响。
+
+装插件：把 `dist/remote-camera-aarch64.so` 放到 `$PREFIX/lib/obs-modules/core/remote-camera.so`（Termux 的 OBS），或者对应平台的 OBS 插件目录，重启 OBS。
+
+## 插件属性面板
+
+除地址、解码缩放、读超时外，还有一组「服务端」下拉，直接调 App 的 `/api/config`：摄像头、分辨率、JPEG 质量、采集模式、帧率上限、画面方向。
+
+每项首项是「保持不变」，选完会自动复位。它不会去回读服务端状态，所以不会覆盖你在网页端调好的值。改动会让服务端重启采集，画面断一两秒后插件自动重连。
+
+## HTTP 接口
+
+| 路径 | 说明 |
+|---|---|
+| `/` | 管理控制台（深色卡片式，实时预览 + 状态 + 参数） |
+| `/video`、`/stream` | MJPEG 流，`multipart/x-mixed-replace` |
+| `/snapshot`、`/shot.jpg` | 单张 JPEG |
+| `/api/status` | 状态 JSON：分辨率、帧率、在线客户端、模式、方向、运行时长 |
+| `/api/config?key=value` | 改参数：`cam` `preset` `quality` `mode` `fps` `rot` `port` |
+| `/api/log` | 日志尾部（含日志文件绝对路径） |
+
+`tcp://` 模式帧格式：`[4 字节大端长度][JPEG 数据]`，循环粘包。插件两种都支持，App 目前只开 HTTP。
+
+## 踩过的坑
+
+**Camera2 `ERROR_CAMERA_DEVICE(4)`**：把 JPEG 输出塞进 `TEMPLATE_RECORD` 的重复请求，部分 HAL 会直接报 4 并关设备，表现为相机指示灯亮一下就灭、一帧都拿不到。正确做法是 `YUV_420_888` + `TEMPLATE_PREVIEW`，取帧后自己转 NV21 再压缩；要用 HAL 直出 JPEG，就必须走 `TEMPLATE_PREVIEW` 并用 `JPEG_ORIENTATION` 旋转。
+
+**方向**：传感器朝向和显示朝向不一致，`SENSOR_ORIENTATION` 常见 90/270。本项目在 NV21 阶段就按角度旋转，网页、快照、OBS 三处方向自然一致，不用各个客户端单独扭。
+
+**比 Termux:API 相机流畅**：`termux-camera-photo` 每次都是一次进程启动 + 落盘 + 读取，帧率被卡在个位数；这里是持续会话直接取内存帧，实测 1080p / 15fps / 单帧 147KB。
+
+## 构建
+
+**App**（不需要 gradle，五步命令行打包）
+
+```bash
+cd android
+bash gen-keystore.sh            # 首次：生成自签证书
+JAVA_HOME=~/jdk17 ANDROID_HOME=~/android-sdk bash build.sh
+# 产出 out/CamStream-1.5.apk
+```
+
+需要 JDK 17 + Android SDK 34（build-tools 34.0.0、platforms;android-34）。链路是 aapt2 → javac → d8 → zipalign → apksigner，不联网拉依赖。
+
+**OBS 插件**
+
+推荐放进 OBS 源码树编译：
+
+```bash
+cp -r obs-plugin ~/obs-studio/plugins/remote-camera
+# 在 obs-studio/plugins/CMakeLists.txt 里加 add_subdirectory(remote-camera)
+cmake -S ~/obs-studio -B ~/obs-build -DENABLE_REMOTE_CAMERA=ON
+cmake --build ~/obs-build --target remote-camera
+```
+
+需要 libobs 头文件、libjpeg。Termux 下这套（OBS 33.0.3 + aarch64）是实际验证过的组合。
+
+## 已知限制
+
+- 服务端没有鉴权，同网段任何人都能看画面，只能内网用。要公网访问请套反向代理加认证。
+- 不实现 TLS，插件不认 `https://`。
+- 单机位；多机位就装多台设备、各开一个端口。
+- 帧率上限受设备 HAL 与 JPEG 编码能力约束，不是设多高就能跑多高。
+
+## 许可
+
+GPL-2.0。插件动态链接 libobs（GPL-2.0），整体按同一许可发布。

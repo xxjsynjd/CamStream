@@ -1,0 +1,11 @@
+# 构建产物
+android/out/
+android/build/
+*.apk
+*.keystore
+*.o
+*.so.tmp
+
+# 发布目录里的成品要保留
+!dist/*.apk
+!dist/*.so
