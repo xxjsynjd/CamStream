@@ -33,7 +33,9 @@ Android (CamStream.apk)                 OBS (remote-camera.so)
 | Linux x86_64 | `remote-camera-linux-x86_64.so` | `~/.config/obs-studio/plugins/remote-camera/bin/64bit/remote-camera.so` |
 | Linux aarch64 | `remote-camera-linux-aarch64.so` | 同上 |
 | Windows x64 | `remote-camera-windows-x64.dll` | `%ProgramData%\obs-studio\plugins\remote-camera\bin\64bit\remote-camera.dll` |
-| macOS | 需在 OBS 源码树内编译（见下） | `~/Library/Application Support/obs-studio/plugins/remote-camera/` |
+| macOS（Intel + Apple Silicon 通用） | `remote-camera-macos-universal.so` | `~/Library/Application Support/obs-studio/plugins/remote-camera/bin/remote-camera.so` |
+
+macOS 版**不需要 Mac**：用 zig 自带 Darwin libc/ld64 交叉出 Mach-O，`-undefined dynamic_lookup` 让 `obs_*` 留到运行期由 OBS 解析，两条架构再用 `macho-fat.py` 拼 universal，最后 rcodesign 做 ad-hoc 签名（Apple Silicon 强制要求）。整条链在 Linux/Termux 上跑，脚本见 `obs-plugin/macbuild/build-mac.sh`。
 
 Windows 版是用 llvm-mingw 交叉编译的，导入库由 `dlltool` 按 `obs-plugin/winbuild/obs.def` 生成，导出只留模块入口。构建细节见 `obs-plugin/winbuild/README.md`。
 

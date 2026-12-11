@@ -73,42 +73,14 @@ jobs:
           path: installer/CamStream-OBS-plugin-*-win64-setup.exe
 
   macos-universal:
-    name: macOS universal（arm64 + x86_64）
-    runs-on: macos-13
+    name: macOS universal（zig 交叉，不需 Mac）
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
-      - name: 取 OBS 头文件
-        run: git clone --depth 1 -b 33.0.3 https://github.com/obsproject/obs-studio.git obs-src
-      - name: 生成 obsconfig.h（不跑整套 cmake，插件只需要这几个宏）
-        run: |
-          cat > obsconfig.h <<'CFG'
-          #pragma once
-          #define OBS_DATA_PATH "share/obs"
-          #define OBS_PLUGIN_PATH "obs-plugins"
-          #define OBS_PLUGIN_DESTINATION "obs-plugins"
-          #define OBS_RELEASE_CANDIDATE 0
-          #define OBS_BETA 0
-          CFG
-      - name: 装 libjpeg
-        run: brew install jpeg
-      - name: 编译两份并合成 universal
-        run: |
-          JPEG="$(brew --prefix jpeg)"
-          for A in arm64 x86_64; do
-            clang -arch $A -bundle -undefined dynamic_lookup -O2 -fPIC \
-              -I obs-src/libobs -I . \
-              obs-plugin/remote-camera.c \
-              -o "rc-$A.so" "$JPEG/lib/libjpeg.a"
-          done
-          lipo -create -output dist/remote-camera-macos-universal.so rc-arm64.so rc-x86_64.so
-          lipo -info dist/remote-camera-macos-universal.so
-      - name: ad-hoc 签名（Apple Silicon 要求）
-        run: codesign --force --sign - --timestamp=none dist/remote-camera-macos-universal.so && codesign -dv dist/remote-camera-macos-universal.so 2>&1 | head -5
-      - name: 打包成 OBS 目录结构
-        run: |
-          mkdir -p pkg/remote-camera/bin
-          cp dist/remote-camera-macos-universal.so pkg/remote-camera/bin/remote-camera.so
-          cd pkg && zip -qr ../dist/remote-camera-macos-universal.zip remote-camera
+      - name: 装依赖
+        run: sudo apt-get update && sudo apt-get install -y cmake zip python3-pip
+      - name: 交叉编译 + 签名 + 打包
+        run: bash obs-plugin/macbuild/build-mac.sh
       - uses: actions/upload-artifact@v4
         with:
           name: remote-camera-macos-universal
