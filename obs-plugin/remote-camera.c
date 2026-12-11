@@ -90,6 +90,14 @@ static void rc_set_recv_timeout(rc_sock_t fd, int sec)
 #endif
 }
 
+/* 老版本 libobs（<28）没有 OBS_TEXT_INFO，退回普通说明文本 */
+#ifndef LIBOBS_API_MAJOR_VER
+#  define LIBOBS_API_MAJOR_VER 0
+#endif
+#if LIBOBS_API_MAJOR_VER < 28
+#  define OBS_TEXT_INFO OBS_TEXT_DEFAULT
+#endif
+
 #define RC_ID "remote_camera_source"
 #define RC_MAX_BUF (8 * 1024 * 1024)
 
