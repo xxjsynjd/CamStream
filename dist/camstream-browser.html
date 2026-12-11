@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>CamStream 浏览器源</title>
+<style>
+  html, body { margin:0; padding:0; height:100%; background:#000; overflow:hidden; }
+  img { width:100%; height:100%; object-fit:contain; display:block; }
+</style>
+</head>
+<body>
+<img id="v" alt="">
+<script>
+  // 用法：在 OBS「浏览器源」里填本文件的 file:// 路径，末尾加 ?s=http://<手机IP>:12569/video
+  const q = new URLSearchParams(location.search);
+  const src = q.get('s') || 'http://127.0.0.1:12569/video';
+  const img = document.getElementById('v');
+  let retry = 500;
+
+  function load() {
+    img.src = src + (src.includes('?') ? '&' : '?') + 't=' + Date.now();
+  }
+  img.onerror = img.onabort = function () {
+    setTimeout(load, retry);
+    retry = Math.min(retry * 2, 8000);   // 断流退避，最长 8 秒
+  };
+  img.onload = function () { retry = 500; };
+
+  load();
+</script>
+</body>
+</html>

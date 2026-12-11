@@ -25,7 +25,25 @@ Android (CamStream.apk)                 OBS (remote-camera.so)
 4. OBS 里「来源 → ＋ → 远端摄像头（网络取流）」，地址填上一步那个 `/video`。
 5. 同一台机器上跑的话，用 `http://127.0.0.1:12569/video` 最稳，不受 IP 变化影响。
 
-装插件：把 `dist/remote-camera-aarch64.so` 放到 `$PREFIX/lib/obs-modules/core/remote-camera.so`（Termux 的 OBS），或者对应平台的 OBS 插件目录，重启 OBS。
+## 各平台怎么装
+
+| 平台 | 文件 | 放到哪 |
+|---|---|---|
+| Termux（Android） | `remote-camera-termux-aarch64.so` | `$PREFIX/lib/obs-modules/core/remote-camera.so` |
+| Linux x86_64 | `remote-camera-linux-x86_64.so` | `~/.config/obs-studio/plugins/remote-camera/bin/64bit/remote-camera.so` |
+| Linux aarch64 | `remote-camera-linux-aarch64.so` | 同上 |
+| Windows | 需在 OBS 源码树内编译（见下） | `%ProgramData%\obs-studio\plugins\remote-camera\bin\64bit\` |
+| macOS | 需在 OBS 源码树内编译（见下） | `~/Library/Application Support/obs-studio/plugins/remote-camera/` |
+
+Linux 的两个二进制由 GitHub Actions 在本仓库 CI 里编出（`libobs-dev` + `libjpeg`），跨发行版加载的前提是 OBS 版本 ABI 兼容。
+
+**Windows / macOS 不想编译插件**：用 OBS 自带的「浏览器源」也能收流，把 `dist/camstream-browser.html` 填进浏览器源地址，末尾加参数即可，例如
+
+```
+file:///C:/CamStream/camstream-browser.html?s=http://192.168.1.20:12569/video
+```
+
+这个页面做了断流退避重连，宽高在浏览器源里设 1920×1080。代价是没有属性面板那组服务端控制，改参数得走网页控制台。
 
 ## 插件属性面板
 
