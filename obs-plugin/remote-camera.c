@@ -23,18 +23,72 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
-#include <errno.h>
-#include <fcntl.h>
-#include <netdb.h>
-#include <sys/socket.h>
-#include <sys/types.h>
-#include <netinet/in.h>
-#include <netinet/tcp.h>
-#include <arpa/inet.h>
-#include <sys/select.h>
 #include <setjmp.h>
 #include <jpeglib.h>
+
+/* ---------------- 跨平台 socket shim ---------------- */
+
+#ifdef _WIN32
+#  include <winsock2.h>
+#  include <ws2tcpip.h>
+typedef SOCKET rc_sock_t;
+typedef int rc_ssize_t;
+#  define RC_CLOSE(fd) closesocket(fd)
+#  define RC_INVALID_SOCK INVALID_SOCKET
+#  define RC_SEND_FLAGS 0
+#  define RC_EINPROGRESS WSAEWOULDBLOCK
+#  define RC_EWOULDBLOCK WSAEWOULDBLOCK
+#  define RC_LASTERR() WSAGetLastError()
+#else
+#  include <unistd.h>
+#  include <errno.h>
+#  include <fcntl.h>
+#  include <netdb.h>
+#  include <sys/socket.h>
+#  include <sys/types.h>
+#  include <sys/select.h>
+#  include <netinet/in.h>
+#  include <netinet/tcp.h>
+#  include <arpa/inet.h>
+typedef int rc_sock_t;
+typedef ssize_t rc_ssize_t;
+#  define RC_CLOSE(fd) close(fd)
+#  define RC_INVALID_SOCK (-1)
+#  ifdef __APPLE__
+#    define RC_SEND_FLAGS 0
+#  else
+#    define RC_SEND_FLAGS MSG_NOSIGNAL
+#  endif
+#  define RC_EINPROGRESS EINPROGRESS
+#  define RC_EWOULDBLOCK EWOULDBLOCK
+#  define RC_LASTERR() errno
+#endif
+
+static int rc_set_nonblock(rc_sock_t fd, bool on)
+{
+#ifdef _WIN32
+	u_long arg = on ? 1 : 0;
+	return ioctlsocket(fd, FIONBIO, &arg) == 0 ? 0 : -1;
+#else
+	int flags = fcntl(fd, F_GETFL, 0);
+	if (flags < 0)
+		return -1;
+	flags = on ? (flags | O_NONBLOCK) : (flags & ~O_NONBLOCK);
+	return fcntl(fd, F_SETFL, flags);
+#endif
+}
+
+/* 接收超时，秒 */
+static void rc_set_recv_timeout(rc_sock_t fd, int sec)
+{
+#ifdef _WIN32
+	DWORD ms = (DWORD)sec * 1000;
+	setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, (const char *)&ms, sizeof(ms));
+#else
+	struct timeval tv = {sec, 0};
+	setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+#endif
+}
 
 #define RC_ID "remote_camera_source"
 #define RC_MAX_BUF (8 * 1024 * 1024)
@@ -221,7 +275,7 @@ static int rc_connect(const char *host, int port, int timeout_s)
 {
 	struct addrinfo hints, *res = NULL, *rp;
 	char portstr[16];
-	int fd = -1;
+	rc_sock_t fd = RC_INVALID_SOCK;
 
 	memset(&hints, 0, sizeof(hints));
 	hints.ai_family = AF_UNSPEC;
@@ -233,14 +287,13 @@ static int rc_connect(const char *host, int port, int timeout_s)
 
 	for (rp = res; rp; rp = rp->ai_next) {
 		fd = socket(rp->ai_family, rp->ai_socktype, rp->ai_protocol);
-		if (fd < 0)
+		if (fd == RC_INVALID_SOCK)
 			continue;
 
-		int flags = fcntl(fd, F_GETFL, 0);
-		fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+		rc_set_nonblock(fd, true);
 
 		int rc = connect(fd, rp->ai_addr, rp->ai_addrlen);
-		if (rc < 0 && errno == EINPROGRESS) {
+		if (rc < 0 && RC_LASTERR() == RC_EINPROGRESS) {
 			fd_set wfds;
 			struct timeval tv = {timeout_s, 0};
 			FD_ZERO(&wfds);
@@ -257,16 +310,23 @@ static int rc_connect(const char *host, int port, int timeout_s)
 		}
 
 		if (rc == 0) {
-			fcntl(fd, F_SETFL, flags);
+			rc_set_nonblock(fd, false);
 			int one = 1;
+#ifdef _WIN32
+			setsockopt(fd, IPPROTO_TCP, TCP_NODELAY,
+				   (const char *)&one, sizeof(one));
+#else
 			setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
-			struct timeval rtv = {timeout_s, 0};
-			setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &rtv, sizeof(rtv));
+#endif
+			rc_set_recv_timeout(fd, timeout_s);
+#ifdef __APPLE__
+			setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
+#endif
 			break;
 		}
 
-		close(fd);
-		fd = -1;
+		RC_CLOSE(fd);
+		fd = RC_INVALID_SOCK;
 	}
 
 	freeaddrinfo(res);
@@ -286,8 +346,8 @@ struct rc_cfg_req {
 static void *rc_cfg_thread(void *param)
 {
 	struct rc_cfg_req *r = (struct rc_cfg_req *)param;
-	int fd = rc_connect(r->host, r->port, 3);
-	if (fd < 0) {
+	rc_sock_t fd = rc_connect(r->host, r->port, 3);
+	if (fd == RC_INVALID_SOCK) {
 		blog(LOG_WARNING, "[remote-camera] 配置下发失败：连不上 %s:%d",
 		     r->host, r->port);
 		bfree(r);
@@ -301,7 +361,7 @@ static void *rc_cfg_thread(void *param)
 			 r->path, r->host, r->port);
 	if (n > 0 && write(fd, req, (size_t)n) == n) {
 		char resp[1024];
-		ssize_t got = recv(fd, resp, sizeof(resp) - 1, 0);
+		rc_ssize_t got = recv(fd, resp, sizeof(resp) - 1, 0);
 		if (got > 0) {
 			resp[got] = '\0';
 			char *body = strstr(resp, "\r\n\r\n");
@@ -312,7 +372,7 @@ static void *rc_cfg_thread(void *param)
 			blog(LOG_WARNING, "[remote-camera] 下发 %s 无响应", r->path);
 		}
 	}
-	close(fd);
+	RC_CLOSE(fd);
 	bfree(r);
 	return NULL;
 }
@@ -433,8 +493,8 @@ static void rc_drain_jpegs(struct rc_data *ctx, uint8_t *buf, size_t *len,
 static void rc_run_http(struct rc_data *ctx, const char *host, int port,
 			const char *path)
 {
-	int fd = rc_connect(host, port, ctx->timeout_s);
-	if (fd < 0) {
+	rc_sock_t fd = rc_connect(host, port, ctx->timeout_s);
+	if (fd == RC_INVALID_SOCK) {
 		blog(LOG_WARNING, "[remote-camera] 连不上 %s:%d", host, port);
 		return;
 	}
@@ -447,9 +507,9 @@ static void rc_run_http(struct rc_data *ctx, const char *host, int port,
 			 "Accept: */*\r\n"
 			 "Connection: close\r\n\r\n",
 			 path, host, port);
-	if (send(fd, req, (size_t)n, MSG_NOSIGNAL) != n) {
+	if (send(fd, req, (size_t)n, RC_SEND_FLAGS) != n) {
 		blog(LOG_WARNING, "[remote-camera] 发送 HTTP 请求失败");
-		close(fd);
+		RC_CLOSE(fd);
 		return;
 	}
 
@@ -458,7 +518,7 @@ static void rc_run_http(struct rc_data *ctx, const char *host, int port,
 	size_t cap = 1 << 20, len = 0;
 	uint8_t *buf = (uint8_t *)malloc(cap);
 	if (!buf) {
-		close(fd);
+		RC_CLOSE(fd);
 		return;
 	}
 
@@ -477,9 +537,9 @@ static void rc_run_http(struct rc_data *ctx, const char *host, int port,
 			}
 		}
 
-		ssize_t r = recv(fd, buf + len, cap - len, 0);
+		rc_ssize_t r = recv(fd, buf + len, cap - len, 0);
 		if (r <= 0) {
-			if (r < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
+			if (r < 0 && (RC_LASTERR() == RC_EWOULDBLOCK))
 				blog(LOG_WARNING, "[remote-camera] 读超时 %ds，重连",
 				     ctx->timeout_s);
 			break;
@@ -490,14 +550,14 @@ static void rc_run_http(struct rc_data *ctx, const char *host, int port,
 	}
 
 	free(buf);
-	close(fd);
+	RC_CLOSE(fd);
 }
 
 /* 裸 TCP 长度前缀模式：[4 字节大端长度][JPEG] */
 static void rc_run_tcp(struct rc_data *ctx, const char *host, int port)
 {
-	int fd = rc_connect(host, port, ctx->timeout_s);
-	if (fd < 0) {
+	rc_sock_t fd = rc_connect(host, port, ctx->timeout_s);
+	if (fd == RC_INVALID_SOCK) {
 		blog(LOG_WARNING, "[remote-camera] 连不上 %s:%d", host, port);
 		return;
 	}
@@ -511,7 +571,7 @@ static void rc_run_tcp(struct rc_data *ctx, const char *host, int port)
 		uint8_t hdr[4];
 		size_t got = 0;
 		while (got < 4 && ctx->running) {
-			ssize_t r = recv(fd, hdr + got, 4 - got, 0);
+			rc_ssize_t r = recv(fd, hdr + got, 4 - got, 0);
 			if (r <= 0)
 				goto done;
 			got += (size_t)r;
@@ -534,7 +594,7 @@ static void rc_run_tcp(struct rc_data *ctx, const char *host, int port)
 
 		size_t need = flen, off = 0;
 		while (off < need && ctx->running) {
-			ssize_t r = recv(fd, payload + off, need - off, 0);
+			rc_ssize_t r = recv(fd, payload + off, need - off, 0);
 			if (r <= 0)
 				goto done;
 			off += (size_t)r;
@@ -546,7 +606,7 @@ static void rc_run_tcp(struct rc_data *ctx, const char *host, int port)
 
 done:
 	free(payload);
-	close(fd);
+	RC_CLOSE(fd);
 }
 
 static void *rc_thread(void *param)
@@ -789,6 +849,13 @@ OBS_DECLARE_MODULE()
 
 bool obs_module_load(void)
 {
+#ifdef _WIN32
+	WSADATA wsa;
+	if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
+		blog(LOG_ERROR, "[remote-camera] WSAStartup 失败");
+		return false;
+	}
+#endif
 	obs_register_source(&remote_camera_source);
 	blog(LOG_INFO, "[remote-camera] 插件加载完成，源 ID: %s", RC_ID);
 	return true;
