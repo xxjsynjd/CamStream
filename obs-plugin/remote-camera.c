@@ -14,10 +14,14 @@
  * 解码后统一按 BGRA 送进 OBS（Termux 这套 EGL 上 I420 三平面纹理建不出来）。
  */
 
+#include <sys/stat.h>	/* Windows 下 util/platform.h 需要先有 struct stat */
+
 #include <obs-module.h>
 #include <util/platform.h>
-#include <util/threading.h>
 #include <util/bmem.h>
+/* 不用 util/threading.h：它依赖 MSVC 内建原子函数，mingw 编不过；
+   本项目只用 pthread 的原语，直接用系统头即可 */
+#include <pthread.h>
 #include <graphics/graphics.h>
 
 #include <stdio.h>

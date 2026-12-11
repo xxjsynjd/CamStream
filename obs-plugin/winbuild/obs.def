@@ -1,0 +1,24 @@
+LIBRARY obs.dll
+EXPORTS
+bfree
+blog
+bmalloc
+obs_data_get_int
+obs_data_get_string
+obs_data_set_default_int
+obs_data_set_default_string
+obs_data_set_string
+obs_properties_add_int
+obs_properties_add_list
+obs_properties_add_text
+obs_properties_create
+obs_property_list_add_string
+obs_property_name
+obs_property_set_modified_callback
+obs_register_source_s
+obs_source_frame_init
+obs_source_output_video
+obs_source_showing
+obs_source_update
+os_gettime_ns
+os_sleep_ms

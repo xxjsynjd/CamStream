@@ -1,0 +1,7 @@
+; 只导出 OBS 模块入口，避免把静态链进去的 libjpeg 符号一起暴露
+LIBRARY remote-camera.dll
+EXPORTS
+obs_module_load
+obs_module_ver
+obs_module_set_pointer
+obs_module_description

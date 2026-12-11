@@ -32,8 +32,10 @@ Android (CamStream.apk)                 OBS (remote-camera.so)
 | Termux（Android） | `remote-camera-termux-aarch64.so` | `$PREFIX/lib/obs-modules/core/remote-camera.so` |
 | Linux x86_64 | `remote-camera-linux-x86_64.so` | `~/.config/obs-studio/plugins/remote-camera/bin/64bit/remote-camera.so` |
 | Linux aarch64 | `remote-camera-linux-aarch64.so` | 同上 |
-| Windows | 需在 OBS 源码树内编译（见下） | `%ProgramData%\obs-studio\plugins\remote-camera\bin\64bit\` |
+| Windows x64 | `remote-camera-windows-x64.dll` | `%ProgramData%\obs-studio\plugins\remote-camera\bin\64bit\remote-camera.dll` |
 | macOS | 需在 OBS 源码树内编译（见下） | `~/Library/Application Support/obs-studio/plugins/remote-camera/` |
+
+Windows 版是用 llvm-mingw 交叉编译的，导入库由 `dlltool` 按 `obs-plugin/winbuild/obs.def` 生成，导出只留模块入口。构建细节见 `obs-plugin/winbuild/README.md`。
 
 Linux 的两个二进制由 GitHub Actions 在本仓库 CI 里编出（`libobs-dev` + `libjpeg`），跨发行版加载的前提是 OBS 版本 ABI 兼容。
 
