@@ -75,8 +75,8 @@ fi
 "$BT/apksigner" sign \
   --ks "$KS" --ks-pass pass:camstream --key-pass pass:camstream \
   --ks-key-alias camstream \
-  --out "$OUT/CamStream-1.6.apk" \
+  --out "$OUT/CamStream-1.6.1.apk" \
   "$WORK/aligned.apk"
 
-"$BT/apksigner" verify --print-certs "$OUT/CamStream-1.6.apk" | head -3
-ls -lh "$OUT/CamStream-1.6.apk" | awk '{print "产出：" $9 "  " $5}'
+"$BT/apksigner" verify --print-certs "$OUT/CamStream-1.6.1.apk" | head -3
+ls -lh "$OUT/CamStream-1.6.1.apk" | awk '{print "产出：" $9 "  " $5}'

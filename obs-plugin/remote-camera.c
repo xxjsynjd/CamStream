@@ -1009,6 +1009,12 @@ static obs_properties_t *rc_get_properties(void *data)
 	obs_property_list_add_string(rot, "180°", "180");
 	obs_property_list_add_string(rot, "270° 顺时针", "270");
 
+	obs_properties_add_text(
+		props, "about_author",
+		"CamStream 远端摄像头 · 作者：沈诗淳（xxjsynjd）\n"
+		"github.com/xxjsynjd/CamStream",
+		OBS_TEXT_INFO);
+
 	obs_properties_add_text(props, "hint",
 				"http:// 走 MJPEG（兼容 IP Webcam / mjpg-streamer）；"
 				"tcp:// 走 [4字节长度][JPEG] 裸帧。"
@@ -1081,6 +1087,11 @@ bool obs_module_load(void)
 	obs_register_source(&remote_camera_source);
 	blog(LOG_INFO, "[remote-camera] 插件加载完成，源 ID: %s", RC_ID);
 	return true;
+}
+
+const char *obs_module_author(void)
+{
+	return "沈诗淳（xxjsynjd）";
 }
 
 const char *obs_module_description(void)

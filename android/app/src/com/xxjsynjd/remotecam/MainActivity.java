@@ -43,7 +43,7 @@ public class MainActivity extends Activity {
         root.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText("手机摄像头 → 局域网 MJPEG 服务\nOBS 的「远端摄像头」源直接拉这个地址");
+        sub.setText("手机摄像头 → 局域网 MJPEG 服务\nOBS 的「远端摄像头」源直接拉这个地址\n\n作者：沈诗淳（xxjsynjd）");
         sub.setTextColor(Color.parseColor("#9AA3B2"));
         sub.setTextSize(13);
         sub.setPadding(0, pad / 2, 0, pad);
