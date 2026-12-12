@@ -113,6 +113,7 @@ struct rc_data {
 	pthread_mutex_t lock;
 
 	char url[512];
+	bool log_err_only;
 	int scale_denom;
 	int timeout_s;
 
@@ -122,6 +123,11 @@ struct rc_data {
 	uint64_t frames;
 	uint64_t bytes;
 	uint64_t frames_bad;
+
+	/* 服务端日志转发：本插件主动连 /api/log/stream，把每行打到 OBS 日志 + 终端 */
+	pthread_t log_thread;
+	bool log_thread_valid;
+	volatile bool log_running;
 };
 
 /* ---------------- JPEG 解码 ---------------- */
@@ -417,7 +423,7 @@ static void rc_post_config(obs_data_t *settings, const char *key, const char *va
 		bfree(r);
 }
 
-/* 通用回调：选中具体值就下发，然后复位成「保持不变」 */
+/* 通用回调：选中具体值就下发，并保留该值以便落盘 */
 static bool rc_on_cfg_modified(obs_properties_t *props, obs_property_t *p,
 			       obs_data_t *settings)
 {
@@ -445,7 +451,8 @@ static bool rc_on_cfg_modified(obs_properties_t *props, obs_property_t *p,
 	if (key)
 		rc_post_config(settings, key, val);
 
-	obs_data_set_string(settings, name, "");
+	/* 关键：不再复位成空。值留在 settings 里才会被写进场景配置，
+	   否则每次选完就被清空，配置文件里永远是空的。 */
 	return false;
 }
 
@@ -621,6 +628,133 @@ done:
 	RC_CLOSE(fd);
 }
 
+/* ---------------- 服务端日志转发 ---------------- */
+
+/*
+ * 主动连服务端的 /api/log/stream（纯文本长连接），逐行转发：
+ *   - 写进 OBS 日志（blog）
+ *   - 同时写 stderr，OBS 从终端启动时直接滚在 Termux 里
+ * 断线后每 3 秒重连一次，直到源被关闭。
+ */
+static bool rc_is_error_line(const char *s)
+{
+	static const char *kw[] = {
+		"报错", "异常", "错误", "失败", "崩溃", "看门狗", "重开采集",
+		"无新帧", "ERROR", "Error", "Exception", "exception", "failed",
+		"FAIL", " E/", " W/"
+	};
+	for (size_t i = 0; i < sizeof(kw) / sizeof(kw[0]); i++)
+		if (strstr(s, kw[i]))
+			return true;
+	return false;
+}
+
+static void *rc_log_thread(void *param)
+{
+	struct rc_data *ctx = (struct rc_data *)param;
+	char line[1024];
+	size_t linelen = 0;
+	char last_ts[24] = "";
+
+	while (ctx->log_running) {
+		bool is_http = true;
+		char host[256] = {0};
+		char path[256] = {0};
+		char url[512];
+		int port = 0;
+
+		pthread_mutex_lock(&ctx->lock);
+		snprintf(url, sizeof(url), "%s", ctx->url);
+		pthread_mutex_unlock(&ctx->lock);
+
+		if (rc_parse_url(url, &is_http, host, sizeof(host), &port, path,
+				 sizeof(path)) != 0 ||
+		    !is_http || port <= 0) {
+			os_sleep_ms(3000);
+			continue;
+		}
+
+		rc_sock_t fd = rc_connect(host, port, 5);
+		if (fd == RC_INVALID_SOCK) {
+			os_sleep_ms(3000);
+			continue;
+		}
+		rc_set_recv_timeout(fd, 30); /* 服务端只在有日志时才发数据，超时太短会一直重连 */
+
+		const char req[] = "GET /api/log/stream HTTP/1.1\r\n"
+				   "Host: camstream\r\n"
+				   "Accept: text/plain\r\n"
+				   "Connection: close\r\n\r\n";
+		if (send(fd, req, sizeof(req) - 1, RC_SEND_FLAGS) <= 0) {
+			RC_CLOSE(fd);
+			os_sleep_ms(3000);
+			continue;
+		}
+
+		blog(LOG_INFO, "[remote-camera] 日志流已连上 %s:%d", host, port);
+
+		bool in_header = true;
+		int nl = 0;
+		linelen = 0;
+
+		char buf[4096];
+		while (ctx->log_running) {
+			rc_ssize_t n = recv(fd, buf, sizeof(buf), 0);
+			if (n <= 0)
+				break;
+			for (rc_ssize_t i = 0; i < n; i++) {
+				char c = buf[i];
+				if (in_header) {
+					if (c == '\n') {
+						if (++nl >= 2) {
+							in_header = false;
+							nl = 0;
+						}
+					} else if (c != '\r') {
+						nl = 0;
+					}
+					continue;
+				}
+				if (c == '\n') {
+					line[linelen] = '\0';
+					if (linelen > 0) {
+						bool dup = false;
+						if (linelen >= 18 && line[2] == '-' &&
+						    line[5] == ' ' && line[8] == ':') {
+							char ts[24];
+							memset(ts, 0, sizeof(ts));
+							memcpy(ts, line, 18);
+							if (last_ts[0] &&
+							    strcmp(ts, last_ts) <= 0)
+								dup = true;
+							else
+								memcpy(last_ts, ts, 19);
+						}
+						if (!dup && (!ctx->log_err_only ||
+							     rc_is_error_line(line))) {
+							blog(LOG_INFO,
+							     "[camstream] %s", line);
+							fprintf(stderr,
+								"[camstream] %s\n",
+								line);
+						}
+					}
+					linelen = 0;
+				} else if (c != '\r' &&
+					   linelen < sizeof(line) - 1) {
+					line[linelen++] = c;
+				}
+			}
+		}
+
+		RC_CLOSE(fd);
+		if (ctx->log_running)
+			blog(LOG_DEBUG, "[remote-camera] 日志流断开，1 秒后重连");
+		os_sleep_ms(1000);
+	}
+	return NULL;
+}
+
 static void *rc_thread(void *param)
 {
 	struct rc_data *ctx = (struct rc_data *)param;
@@ -695,6 +829,29 @@ static void *rc_create(obs_data_t *settings, obs_source_t *source)
 	pthread_mutex_init(&ctx->lock, NULL);
 	ctx->scale_denom = 2;
 	ctx->timeout_s = 5;
+
+	/* create 阶段 source 还没绑定到 ctx，obs_source_update 会空转，
+	   所以这里先把 url 读进来，日志开关也在这里拉起 */
+	const char *u0 = obs_data_get_string(settings, "url");
+	if (u0)
+		snprintf(ctx->url, sizeof(ctx->url), "%s", u0);
+	/* create 阶段 update 是空转的，开关必须在这里先读一次 */
+	ctx->log_err_only = obs_data_get_bool(settings, "log_err_only");
+	blog(LOG_INFO, "[remote-camera] create 诊断: url=%s log_feed=%d",
+	     ctx->url, (int)obs_data_get_bool(settings, "log_feed"));
+	if (obs_data_get_bool(settings, "log_feed")) {
+		ctx->log_running = true;
+		if (pthread_create(&ctx->log_thread, NULL, rc_log_thread, ctx) ==
+		    0) {
+			ctx->log_thread_valid = true;
+			blog(LOG_INFO,
+			     "[remote-camera] 已开启服务端日志转发");
+		} else {
+			ctx->log_running = false;
+			blog(LOG_ERROR, "[remote-camera] 日志线程创建失败");
+		}
+	}
+
 	obs_source_update(source, settings);
 	return ctx;
 }
@@ -702,6 +859,11 @@ static void *rc_create(obs_data_t *settings, obs_source_t *source)
 static void rc_destroy(void *data)
 {
 	struct rc_data *ctx = (struct rc_data *)data;
+	if (ctx->log_thread_valid) {
+		ctx->log_running = false;
+		pthread_join(ctx->log_thread, NULL);
+		ctx->log_thread_valid = false;
+	}
 	rc_stop_thread(ctx);
 	pthread_mutex_destroy(&ctx->lock);
 	bfree(ctx);
@@ -729,6 +891,42 @@ static void rc_update(void *data, obs_data_t *settings)
 
 	if (obs_source_showing(ctx->source))
 		rc_start_thread(ctx);
+
+	ctx->log_err_only = obs_data_get_bool(settings, "log_err_only");
+
+	bool want_log = obs_data_get_bool(settings, "log_feed");
+	if (want_log && !ctx->log_thread_valid) {
+		ctx->log_running = true;
+		if (pthread_create(&ctx->log_thread, NULL, rc_log_thread, ctx) ==
+		    0) {
+			ctx->log_thread_valid = true;
+			blog(LOG_INFO, "[remote-camera] 已开启服务端日志转发");
+		} else {
+			ctx->log_running = false;
+			blog(LOG_ERROR, "[remote-camera] 日志线程创建失败");
+		}
+	} else if (!want_log && ctx->log_thread_valid) {
+		ctx->log_running = false;
+		pthread_join(ctx->log_thread, NULL);
+		ctx->log_thread_valid = false;
+		blog(LOG_INFO, "[remote-camera] 已关闭服务端日志转发");
+	}
+}
+
+/* 显式 save/load：不实现 save 时，属性面板的改动不会被物化到场景 JSON */
+static void rc_load(void *data, obs_data_t *settings)
+{
+	rc_update(data, settings);
+}
+
+static void rc_save(void *data, obs_data_t *settings)
+{
+	struct rc_data *ctx = (struct rc_data *)data;
+	if (!ctx)
+		return;
+	obs_data_set_string(settings, "url", ctx->url);
+	obs_data_set_bool(settings, "log_feed", ctx->log_running);
+	obs_data_set_bool(settings, "log_err_only", ctx->log_err_only);
 }
 
 static void rc_get_defaults(obs_data_t *settings)
@@ -742,6 +940,8 @@ static void rc_get_defaults(obs_data_t *settings)
 	obs_data_set_default_string(settings, "cfg_mode", "");
 	obs_data_set_default_string(settings, "cfg_fps", "");
 	obs_data_set_default_string(settings, "cfg_rot", "");
+	obs_data_set_default_bool(settings, "log_feed", false);
+	obs_data_set_default_bool(settings, "log_err_only", false);
 }
 
 static obs_properties_t *rc_get_properties(void *data)
@@ -752,6 +952,14 @@ static obs_properties_t *rc_get_properties(void *data)
 	obs_properties_add_text(props, "url",
 				"服务端地址（http://ip:8080/video 或 tcp://ip:9000）",
 				OBS_TEXT_DEFAULT);
+
+	obs_properties_add_bool(
+		props, "log_feed",
+		"主动抓服务端日志（/api/log/stream）→ 打到 OBS 日志和 Termux 终端");
+
+	obs_properties_add_bool(
+		props, "log_err_only",
+		"只输出错误（过滤掉状态类日志，只看报错/异常/失败/看门狗）");
 
 	obs_property_t *scale = obs_properties_add_list(
 		props, "scale", "解码缩放",
@@ -849,6 +1057,8 @@ struct obs_source_info remote_camera_source = {
 	.create = rc_create,
 	.destroy = rc_destroy,
 	.update = rc_update,
+	.save = rc_save,
+	.load = rc_load,
 	.get_defaults = rc_get_defaults,
 	.get_properties = rc_get_properties,
 	.activate = rc_activate,

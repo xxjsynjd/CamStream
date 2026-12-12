@@ -136,6 +136,10 @@ public class HttpServer {
             } else if ("/api/log".equals(route)) {
                 send(s, "text/plain; charset=utf-8",
                         host.logTail(24000).getBytes("UTF-8"), true);
+            } else if ("/api/log/stream".equals(route)) {
+                streamLog(s, false);
+            } else if ("/api/log/sse".equals(route)) {
+                streamLog(s, true);
             } else if ("/api/config".equals(route)) {
                 String cam = param(query, "cam");
                 String preset = param(query, "preset");
@@ -184,6 +188,72 @@ public class HttpServer {
             out.write(frame);
             out.write("\r\n".getBytes("UTF-8"));
             out.flush();
+        }
+    }
+
+    /**
+     * 日志实时推送：连上来先补最近 30 行，然后每新增一行立刻发出去。
+     * 纯文本模式给终端 curl 用，SSE 模式给浏览器用。
+     */
+    private void streamLog(Socket s, boolean sse) throws Exception {
+        OutputStream out = s.getOutputStream();
+        String hdr = sse
+                ? "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\n"
+                + "Cache-Control: no-store\r\nX-Accel-Buffering: no\r\nConnection: close\r\n\r\n"
+                : "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\n"
+                + "Cache-Control: no-store\r\nConnection: close\r\n\r\n";
+        out.write(hdr.getBytes("UTF-8"));
+        out.flush();
+
+        String p = DiagLog.path();
+        java.io.File f = (p == null || p.startsWith("未")) ? null : new java.io.File(p);
+        if (f == null || !f.exists()) {
+            out.write("(日志尚未就绪，先在手机上打开 CamStream)\n".getBytes("UTF-8"));
+            out.flush();
+            return;
+        }
+
+        String tail = host.logTail(6000);
+        String[] hist = tail.split("\n");
+        int from = Math.max(0, hist.length - 30);
+        for (int i = from; i < hist.length; i++) {
+            String ln = hist[i].trim();
+            if (ln.isEmpty())
+                continue;
+            out.write((sse ? "data: " + ln + "\n\n" : ln + "\n").getBytes("UTF-8"));
+        }
+        if (sse)
+            out.write(": connected\n\n".getBytes("UTF-8"));
+        out.flush();
+
+        long pos = f.length();
+        long lastPing = System.currentTimeMillis();
+        while (running && !s.isClosed()) {
+            long len = f.length();
+            if (len < pos)
+                pos = 0; /* 日志轮转，从头再来 */
+            if (len > pos) {
+                java.io.RandomAccessFile raf = new java.io.RandomAccessFile(f, "r");
+                byte[] buf = new byte[(int) (len - pos)];
+                raf.seek(pos);
+                raf.readFully(buf);
+                raf.close();
+                pos = len;
+                String txt = new String(buf, "UTF-8");
+                for (String ln : txt.split("\n")) {
+                    String t = ln.trim();
+                    if (t.isEmpty())
+                        continue;
+                    out.write((sse ? "data: " + t + "\n\n" : t + "\n").getBytes("UTF-8"));
+                }
+                out.flush();
+            }
+            if (sse && System.currentTimeMillis() - lastPing > 15000) {
+                out.write(": ping\n\n".getBytes("UTF-8"));
+                out.flush();
+                lastPing = System.currentTimeMillis();
+            }
+            Thread.sleep(150);
         }
     }
 
