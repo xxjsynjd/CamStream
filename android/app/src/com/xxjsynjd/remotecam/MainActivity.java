@@ -42,9 +42,7 @@ public class MainActivity extends Activity {
         root.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText(L.t(
-                "手机摄像头 → 局域网 MJPEG 服务\nOBS 的「Camera Streaming Service」源直接拉这个地址\n\n作者：沈诗淳（xxjsynjd）",
-                "Phone camera → LAN MJPEG service\nAdd the \"Camera Streaming Service\" source in OBS and pull this address\n\nAuthor: 沈诗淳 (xxjsynjd)"));
+        sub.setText(L.t("sub"));
         sub.setTextColor(Color.parseColor("#9AA3B2"));
         sub.setTextSize(13);
         sub.setPadding(0, pad / 2, 0, pad);
@@ -58,7 +56,7 @@ public class MainActivity extends Activity {
         root.addView(status);
 
         toggle = new Button(this);
-        toggle.setText(L.t("启动服务", "Start service"));
+        toggle.setText(L.t("start"));
         toggle.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -80,7 +78,7 @@ public class MainActivity extends Activity {
         root.addView(toggle);
 
         Button open = new Button(this);
-        open.setText(L.t("在浏览器打开管理界面", "Open console in browser"));
+        open.setText(L.t("openConsole"));
         open.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -91,7 +89,7 @@ public class MainActivity extends Activity {
         root.addView(open);
 
         Button update = new Button(this);
-        update.setText(L.t("检查更新", "Check for updates"));
+        update.setText(L.t("checkUpdate"));
         update.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -108,7 +106,7 @@ public class MainActivity extends Activity {
         root.addView(sdSt);
 
         Button sdBtn = new Button(this);
-        sdBtn.setText(L.t("授权写入 SD 卡", "Grant SD card write"));
+        sdBtn.setText(L.t("grantSd"));
         sdBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -123,9 +121,7 @@ public class MainActivity extends Activity {
                                 Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
                     }
                 } else {
-                    Toast.makeText(MainActivity.this, L.t(
-                            "该版本系统不需要单独授权，日志已在 /sdcard/CamStream/",
-                            "This Android version needs no extra grant; logs are in /sdcard/CamStream/"),
+                    Toast.makeText(MainActivity.this, L.t("sdNoNeed"),
                             Toast.LENGTH_LONG).show();
                 }
             }
@@ -133,17 +129,7 @@ public class MainActivity extends Activity {
         root.addView(sdBtn);
 
         TextView hint = new TextView(this);
-        hint.setText(L.t(
-                "\n管理界面里可以改分辨率、切前后摄、看实时帧率和在线客户端；"
-                        + "参数改完立刻生效，不用重启。"
-                        + "\n日志与崩溃堆栈会写到 /sdcard/CamStream/camstream.log，"
-                        + "没授权时退回应用目录。"
-                        + "\n更新从本项目的 GitHub Release 拉取。",
-                "\nThe console lets you change resolution, switch cameras, watch FPS and clients;"
-                        + " changes take effect immediately."
-                        + "\nLogs and crash traces go to /sdcard/CamStream/camstream.log,"
-                        + " falling back to the app directory without the grant."
-                        + "\nUpdates come from this project's GitHub Release."));
+        hint.setText(L.t("hint"));
         hint.setTextColor(Color.parseColor("#6B7280"));
         hint.setTextSize(12);
         root.addView(hint);
@@ -173,24 +159,23 @@ public class MainActivity extends Activity {
             if (res.length > 0 && res[0] == 0) {
                 startCamService();
             } else {
-                Toast.makeText(this, L.t("没有相机权限没法干活",
-                        "Camera permission is required"), Toast.LENGTH_LONG).show();
+                Toast.makeText(this, L.t("noPerm"), Toast.LENGTH_LONG).show();
             }
         }
     }
 
     private void updateUi() {
         boolean on = CameraServerService.running;
-        toggle.setText(on ? L.t("停止服务", "Stop service") : L.t("启动服务", "Start service"));
+        toggle.setText(on ? L.t("stop") : L.t("start"));
         if (on) {
             String ip = HttpServer.localIp();
-            status.setText(L.t("● 运行中", "● Running")
-                    + "\n\n" + L.t("OBS 地址：", "OBS URL: ")
+            status.setText(L.t("running")
+                    + "\n\n" + L.t("obsUrl")
                     + "http://" + ip + ":" + cfg.port() + "/video"
-                    + "\n" + L.t("管理界面：", "Console: ")
+                    + "\n" + L.t("consoleUrl")
                     + "http://" + ip + ":" + cfg.port() + "/");
         } else {
-            status.setText(L.t("○ 未启动", "○ Not running"));
+            status.setText(L.t("notRunning"));
         }
     }
 
@@ -201,8 +186,8 @@ public class MainActivity extends Activity {
         updateUi();
         if (sdStatusView != null) {
             boolean ok = DiagLog.canWriteSd();
-            sdStatusView.setText((ok ? L.t("● SD 卡可写：", "● SD card writable: ")
-                    : L.t("○ 未授权 SD 卡，日志现在写 ", "○ No SD grant, logs go to "))
+            sdStatusView.setText((ok ? L.t("sdOk")
+                    : L.t("sdNo"))
                     + DiagLog.path());
             sdStatusView.setTextColor(Color.parseColor(ok ? "#6EE7A8" : "#F0B429"));
         }

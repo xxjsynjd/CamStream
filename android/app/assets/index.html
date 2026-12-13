@@ -14,7 +14,7 @@
   body{margin:0;background:var(--bg);color:var(--txt);
        font:14px/1.6 -apple-system,"Noto Sans SC",system-ui,sans-serif}
   header{padding:18px 22px;border-bottom:1px solid var(--line);
-         display:flex;align-items:center;gap:12px}
+         display:flex;align-items:center;gap:12px;flex-wrap:wrap}
   header h1{font-size:16px;margin:0;font-weight:600;letter-spacing:.5px}
   .dot{width:8px;height:8px;border-radius:50%;background:var(--dim)}
   .dot.on{background:var(--ok);box-shadow:0 0 8px var(--ok)}
@@ -37,7 +37,8 @@
   button{background:var(--accent);color:#fff;border:none;border-radius:8px;
          padding:9px 16px;font-size:13px;cursor:pointer}
   button:active{opacity:.85}
-  .lang{margin-left:auto;background:#21262d;padding:6px 12px;font-size:12px}
+  .lang{margin-left:auto;background:#21262d;color:var(--txt);border:1px solid var(--line);
+        border-radius:8px;padding:6px 10px;font-size:12px;min-width:0}
   .url{font-family:ui-monospace,Menlo,monospace;font-size:12px;color:#79c0ff;
        word-break:break-all;background:#0f141b;border:1px solid var(--line);
        border-radius:8px;padding:8px 10px;margin-top:6px}
@@ -49,7 +50,16 @@
   <span class="dot" id="dot"></span>
   <h1>Camera Stream Service Console</h1>
   <span class="muted" id="hdr" data-t="connecting">连接中…</span>
-  <button class="lang" id="langBtn">EN</button>
+  <select class="lang" id="langSel" title="Language">
+    <option value="zh">中文</option>
+    <option value="en">English</option>
+    <option value="ru">Русский</option>
+    <option value="fr">Français</option>
+    <option value="ja">日本語</option>
+    <option value="de">Deutsch</option>
+    <option value="es">Español</option>
+    <option value="pt">Português</option>
+  </select>
 </header>
 
 <div class="wrap">
@@ -170,43 +180,144 @@ var I18N = {
     tip:"Changing camera / resolution / quality / mode / FPS / rotation restarts capture; the preview blinks briefly.",
     access:"Endpoints", obsHint:"OBS → add source → Camera Streaming Service",
     snap:"Single snapshot (debug)"
+  },
+  ru: {
+    connecting:"Подключение…", running:"Работает", notRunning:"Остановлено", dead:"Нет отклика",
+    preview:"Изображение", status:"Состояние", fps:"Кадр/с", res:"Разрешение",
+    clients:"Клиенты", frames:"Кадров выдано", size:"Размер кадра", uptime:"Время работы",
+    params:"Параметры съёмки", cam:"Камера", camBack:"Задняя (id 0)", camFront:"Передняя (id 1)",
+    max:"Максимум", mode:"Режим захвата", modeYuv:"YUV-перекодирование (стабильно, рекомендуется)",
+    modeJpeg:"JPEG напрямую из HAL (быстро, на части телефонов падает)", rot:"Ориентация",
+    rotAuto:"Авто (по датчику)", rot90:"90° по часовой", rot270:"270° по часовой",
+    maxfps:"Предел кадр/с", port:"Порт", apply:"Применить", reload:"Обновить",
+    tip:"Смена камеры / разрешения / качества / режима / кадров / ориентации перезапускает захват, изображение мигнёт — это нормально.",
+    access:"Адреса доступа", obsHint:"OBS → добавить источник → Camera Streaming Service",
+    snap:"Одиночный снимок (для отладки)"
+  },
+  fr: {
+    connecting:"Connexion…", running:"En cours", notRunning:"Arrêté", dead:"Aucune réponse",
+    preview:"Aperçu", status:"État", fps:"i/s", res:"Résolution",
+    clients:"Clients", frames:"Images", size:"Taille d’image", uptime:"Durée",
+    params:"Paramètres de capture", cam:"Caméra", camBack:"Arrière (id 0)", camFront:"Avant (id 1)",
+    max:"Max", mode:"Mode de capture", modeYuv:"Transcodage YUV (stable, recommandé)",
+    modeJpeg:"JPEG direct du HAL (rapide, peut planter sur certains téléphones)", rot:"Orientation",
+    rotAuto:"Auto (capteur)", rot90:"90° horaire", rot270:"270° horaire",
+    maxfps:"Limite i/s", port:"Port", apply:"Appliquer", reload:"Rafraîchir",
+    tip:"Changer la caméra / la résolution / la qualité / le mode / les i/s / l’orientation relance la capture ; l’aperçu clignote un instant, c’est normal.",
+    access:"Adresses d’accès", obsHint:"OBS → ajouter une source → Camera Streaming Service",
+    snap:"Instantané unique (débogage)"
+  },
+  ja: {
+    connecting:"接続中…", running:"実行中", notRunning:"停止中", dead:"応答なし",
+    preview:"プレビュー", status:"状態", fps:"fps", res:"解像度",
+    clients:"接続クライアント", frames:"出力フレーム", size:"フレームサイズ", uptime:"稼働時間",
+    params:"撮影設定", cam:"カメラ", camBack:"背面（id 0）", camFront:"前面（id 1）",
+    max:"最大", mode:"撮影モード", modeYuv:"YUV 変換（安定・推奨）",
+    modeJpeg:"HAL 直接 JPEG（高速・一部機種で落ちる）", rot:"向き",
+    rotAuto:"自動（センサー）", rot90:"90° 時計回り", rot270:"270° 時計回り",
+    maxfps:"fps 上限", port:"ポート", apply:"適用", reload:"更新",
+    tip:"カメラ / 解像度 / 品質 / モード / fps / 向きを変えると撮影が再起動し、プレビューが一瞬暗くなります（正常）。",
+    access:"接続先", obsHint:"OBS → ソースを追加 → Camera Streaming Service",
+    snap:"単発スナップショット（デバッグ用）"
+  },
+  de: {
+    connecting:"Verbinden…", running:"Läuft", notRunning:"Nicht gestartet", dead:"Keine Antwort",
+    preview:"Vorschau", status:"Status", fps:"FPS", res:"Auflösung",
+    clients:"Clients", frames:"Bilder", size:"Bildgröße", uptime:"Laufzeit",
+    params:"Aufnahmeeinstellungen", cam:"Kamera", camBack:"Hinten (id 0)", camFront:"Vorne (id 1)",
+    max:"Maximum", mode:"Aufnahmemodus", modeYuv:"YUV-Transkodierung (stabil, empfohlen)",
+    modeJpeg:"JPEG direkt aus dem HAL (schnell, stürzt auf manchen Geräten ab)", rot:"Ausrichtung",
+    rotAuto:"Auto (Sensor)", rot90:"90° im Uhrzeigersinn", rot270:"270° im Uhrzeigersinn",
+    maxfps:"FPS-Limit", port:"Port", apply:"Anwenden", reload:"Aktualisieren",
+    tip:"Ein Wechsel von Kamera / Auflösung / Qualität / Modus / FPS / Ausrichtung startet die Aufnahme neu, die Vorschau blinkt kurz – das ist normal.",
+    access:"Zugriffsadressen", obsHint:"OBS → Quelle hinzufügen → Camera Streaming Service",
+    snap:"Einzelaufnahme (Debug)"
+  },
+  es: {
+    connecting:"Conectando…", running:"En ejecución", notRunning:"Detenido", dead:"Sin respuesta",
+    preview:"Vista previa", status:"Estado", fps:"FPS", res:"Resolución",
+    clients:"Clientes", frames:"Fotogramas", size:"Tamaño de fotograma", uptime:"Tiempo activo",
+    params:"Ajustes de captura", cam:"Cámara", camBack:"Trasera (id 0)", camFront:"Delantera (id 1)",
+    max:"Máx.", mode:"Modo de captura", modeYuv:"Transcodificación YUV (estable, recomendado)",
+    modeJpeg:"JPEG directo del HAL (rápido, puede fallar en algunos móviles)", rot:"Orientación",
+    rotAuto:"Auto (sensor)", rot90:"90° horario", rot270:"270° horario",
+    maxfps:"Límite de FPS", port:"Puerto", apply:"Aplicar", reload:"Actualizar",
+    tip:"Cambiar cámara / resolución / calidad / modo / FPS / orientación reinicia la captura; la vista previa parpadea un instante, es normal.",
+    access:"Direcciones de acceso", obsHint:"OBS → añadir fuente → Camera Streaming Service",
+    snap:"Instantánea única (depuración)"
+  },
+  pt: {
+    connecting:"Conectando…", running:"Em execução", notRunning:"Parado", dead:"Sem resposta",
+    preview:"Pré-visualização", status:"Estado", fps:"FPS", res:"Resolução",
+    clients:"Clientes", frames:"Quadros", size:"Tamanho do quadro", uptime:"Tempo ativo",
+    params:"Parâmetros de captura", cam:"Câmera", camBack:"Traseira (id 0)", camFront:"Frontal (id 1)",
+    max:"Máx.", mode:"Modo de captura", modeYuv:"Transcodificação YUV (estável, recomendado)",
+    modeJpeg:"JPEG direto do HAL (rápido, pode travar em alguns aparelhos)", rot:"Orientação",
+    rotAuto:"Auto (sensor)", rot90:"90° horário", rot270:"270° horário",
+    maxfps:"Limite de FPS", port:"Porta", apply:"Aplicar", reload:"Atualizar",
+    tip:"Trocar câmera / resolução / qualidade / modo / FPS / orientação reinicia a captura; a prévia pisca por um instante, é normal.",
+    access:"Endereços de acesso", obsHint:"OBS → adicionar fonte → Camera Streaming Service",
+    snap:"Instantâneo único (depuração)"
   }
 };
 
-var LANG = "zh";
+var LANGS = ["zh","en","ru","fr","ja","de","es","pt"];
+var LANG = "en";
+
+function pickLang(list){
+  try {
+    for (var i = 0; i < list.length; i++) {
+      var c = String(list[i] || "").toLowerCase();
+      for (var j = 0; j < LANGS.length; j++) {
+        if (c.indexOf(LANGS[j]) === 0) return LANGS[j];
+      }
+      if (c.indexOf("zh") === 0) return "zh";
+    }
+  } catch (e) {}
+  return "en";
+}
 
 (function initLang(){
   try {
     var saved = localStorage.getItem("css_lang");
-    if (saved === "zh" || saved === "en") { LANG = saved; return; }
-  } catch (e) { /* localStorage 被禁用也不能崩 */ }
-  var nav = (navigator.language || navigator.userLanguage || "en").toLowerCase();
-  LANG = nav.indexOf("zh") === 0 ? "zh" : "en";
+    if (saved && I18N[saved]) { LANG = saved; return; }
+  } catch (e) {}
+  var list = [];
+  try {
+    if (navigator.languages && navigator.languages.length) list = navigator.languages;
+    else list = [navigator.language || navigator.userLanguage || "en"];
+  } catch (e) { list = ["en"]; }
+  LANG = pickLang(list);
+  if (!I18N[LANG]) LANG = "en";
 })();
 
 function T(k){
   var d = I18N[LANG] || I18N.en;
-  return d[k] !== undefined ? d[k] : k;
+  var v = d ? d[k] : undefined;
+  if (v === undefined) {
+    var e = I18N.en[k];
+    return e !== undefined ? e : k;
+  }
+  return v;
 }
 
 function applyLang(){
   try {
-    document.documentElement.lang = LANG === "zh" ? "zh-CN" : "en";
+    var tag = {zh:"zh-CN",en:"en",ru:"ru",fr:"fr",ja:"ja",de:"de",es:"es",pt:"pt"};
+    document.documentElement.lang = tag[LANG] || "en";
     var els = document.querySelectorAll("[data-t]");
     for (var i = 0; i < els.length; i++) {
       var k = els[i].getAttribute("data-t");
       els[i].textContent = T(k);
     }
-    var b = document.getElementById("langBtn");
-    if (b) b.textContent = LANG === "zh" ? "EN" : "中文";
+    var s = document.getElementById("langSel");
+    if (s) s.value = LANG;
     try { localStorage.setItem("css_lang", LANG); } catch (e) {}
-  } catch (e) {
-    /* 任何异常都不许挡住后面的渲染 */
-  }
+  } catch (e) {}
 }
 
-function switchLang(){
-  LANG = LANG === "zh" ? "en" : "zh";
+function switchLang(code){
+  if (code && I18N[code]) LANG = code;
   applyLang();
   try { refresh(); } catch (e) {}
 }
@@ -266,7 +377,7 @@ function applyCfg(){
   }).catch(function(){});
 }
 
-document.getElementById("langBtn").onclick = switchLang;
+document.getElementById("langSel").onchange = function(){ switchLang(this.value); };
 document.getElementById("applyBtn").onclick = applyCfg;
 document.getElementById("reloadBtn").onclick = refresh;
 
@@ -276,7 +387,7 @@ refresh();
 setInterval(refresh, 1000);
 </script>
 <div style="text-align:center;color:#5c6577;font-size:12px;margin:18px 0 6px">
-  沈诗淳 (xxjsynjd) · github.com/xxjsynjd/CamStream · <span id="build">web 1.6.5</span>
+  沈诗淳 (xxjsynjd) · github.com/xxjsynjd/CamStream · <span id="build">web 1.6.6</span>
 </div>
 </body>
 </html>

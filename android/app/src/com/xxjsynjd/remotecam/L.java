@@ -1,26 +1,86 @@
 package com.xxjsynjd.remotecam;
 
+import java.util.HashMap;
 import java.util.Locale;
 
 /**
- * 极简界面语言：跟随系统语言，中文环境用中文，其余一律英文。
- * 不依赖 res/values，纯 Java 判断，避免打包时资源适配的复杂度。
+ * 界面多语言：中文 / English / Русский / Français / 日本語 / Deutsch / Español / Português。
+ * 跟随系统语言，认不出就退回英文。不依赖 res/values，避免打包资源适配。
  */
 public final class L {
+
+    public static final int ZH = 0, EN = 1, RU = 2, FR = 3, JA = 4, DE = 5, ES = 6, PT = 7;
+    public static final String[] CODES = {"zh", "en", "ru", "fr", "ja", "de", "es", "pt"};
+
+    private static final HashMap<String, String[]> M = new HashMap<String, String[]>();
+
+    static {
+        M.put("sub", new String[]{"手机摄像头 → 局域网 MJPEG 服务\nOBS 的「Camera Streaming Service」源直接拉这个地址\n\n作者：沈诗淳（xxjsynjd）","Phone camera → LAN MJPEG service\nAdd the \"Camera Streaming Service\" source in OBS and pull this address\n\nAuthor: 沈诗淳 (xxjsynjd)","Камера телефона → MJPEG-сервис в локальной сети\nВ OBS добавьте источник «Camera Streaming Service» и укажите этот адрес\n\nАвтор: 沈诗淳 (xxjsynjd)","Caméra du téléphone → service MJPEG sur le réseau local\nDans OBS, ajoutez la source « Camera Streaming Service » et pointez vers cette adresse\n\nAuteur : 沈诗淳 (xxjsynjd)","スマホのカメラ → LAN 内 MJPEG 配信\nOBS で「Camera Streaming Service」ソースを追加し、このアドレスを指定\n\n作者：沈诗淳（xxjsynjd）","Handykamera → MJPEG-Dienst im lokalen Netz\nIn OBS die Quelle „Camera Streaming Service“ hinzufügen und diese Adresse eintragen\n\nAutor: 沈诗淳 (xxjsynjd)","Cámara del móvil → servicio MJPEG en la red local\nEn OBS añade la fuente «Camera Streaming Service» y apunta a esta dirección\n\nAutor: 沈诗淳 (xxjsynjd)","Câmera do celular → serviço MJPEG na rede local\nNo OBS, adicione a fonte «Camera Streaming Service» e aponte para este endereço\n\nAutor: 沈诗淳 (xxjsynjd)"});
+        M.put("start", new String[]{"启动服务","Start service","Запустить","Démarrer","開始","Starten","Iniciar","Iniciar"});
+        M.put("openConsole", new String[]{"在浏览器打开管理界面","Open console in browser","Открыть консоль в браузере","Ouvrir la console dans le navigateur","ブラウザでコンソールを開く","Konsole im Browser öffnen","Abrir consola en el navegador","Abrir console no navegador"});
+        M.put("checkUpdate", new String[]{"检查更新","Check for updates","Проверить обновления","Vérifier les mises à jour","アップデートを確認","Nach Updates suchen","Buscar actualizaciones","Verificar atualizações"});
+        M.put("grantSd", new String[]{"授权写入 SD 卡","Grant SD card write","Разрешить запись на SD","Autoriser l’écriture sur la carte SD","SD カードへの書き込みを許可","SD-Schreibzugriff erlauben","Permitir escritura en SD","Permitir gravação no SD"});
+        M.put("sdNoNeed", new String[]{"该版本系统不需要单独授权，日志已在 /sdcard/CamStream/","This Android version needs no extra grant; logs are in /sdcard/CamStream/","Эта версия Android не требует отдельного разрешения — журнал уже в /sdcard/CamStream/","Cette version d’Android ne demande aucune autorisation supplémentaire ; les journaux sont dans /sdcard/CamStream/","この Android バージョンでは個別の許可は不要です。ログは /sdcard/CamStream/ にあります","Diese Android-Version braucht keine zusätzliche Freigabe; Logs liegen in /sdcard/CamStream/","Esta versión de Android no necesita permiso adicional; los registros están en /sdcard/CamStream/","Esta versão do Android não exige permissão extra; os logs ficam em /sdcard/CamStream/"});
+        M.put("hint", new String[]{"\n管理界面里可以改分辨率、切前后摄、看实时帧率和在线客户端；参数改完立刻生效，不用重启。\n日志与崩溃堆栈会写到 /sdcard/CamStream/camstream.log，没授权时退回应用目录。\n更新从本项目的 GitHub Release 拉取。","\nThe console lets you change resolution, switch cameras, watch FPS and clients; changes take effect immediately.\nLogs and crash traces go to /sdcard/CamStream/camstream.log, falling back to the app directory without the grant.\nUpdates come from this project's GitHub Release.","\nВ консоли можно менять разрешение, переключать камеры, смотреть кадр/с и число клиентов; изменения применяются сразу, перезапуск не нужен.\nЖурнал и стек падения пишутся в /sdcard/CamStream/camstream.log, без разрешения — в каталог приложения.\nОбновления берутся из GitHub Release этого проекта.","\nLa console permet de changer la résolution, de basculer entre les caméras, de suivre les i/s et les clients ; les réglages s’appliquent aussitôt, sans redémarrage.\nLes journaux et traces de plantage vont dans /sdcard/CamStream/camstream.log, ou dans le dossier de l’application sans autorisation.\nLes mises à jour viennent du GitHub Release du projet.","\nコンソールで解像度の変更、前面/背面カメラの切り替え、fps とクライアント数の確認ができます。設定は即時反映され、再起動は不要です。\nログとクラッシュトレースは /sdcard/CamStream/camstream.log に書き込まれ、権限がない場合はアプリ領域に退避します。\n更新は本プロジェクトの GitHub Release から取得します。","\nIn der Konsole lassen sich Auflösung ändern, Kameras wechseln sowie FPS und Clients beobachten; Änderungen wirken sofort, kein Neustart nötig.\nLogs und Absturzspuren gehen nach /sdcard/CamStream/camstream.log, ohne Freigabe in das App-Verzeichnis.\nUpdates kommen aus dem GitHub-Release dieses Projekts.","\nLa consola permite cambiar la resolución, alternar cámaras y ver los FPS y los clientes; los cambios se aplican al instante, sin reiniciar.\nLos registros y trazas de fallo se escriben en /sdcard/CamStream/camstream.log, o en la carpeta de la app sin permiso.\nLas actualizaciones vienen del GitHub Release del proyecto.","\nA consola permite mudar a resolução, alternar câmeras e acompanhar FPS e clientes; as alterações valem na hora, sem reiniciar.\nLogs e rastros de falha vão para /sdcard/CamStream/camstream.log, ou para a pasta do app sem permissão.\nAs atualizações vêm do GitHub Release do projeto."});
+        M.put("noPerm", new String[]{"没有相机权限没法干活","Camera permission is required","Без разрешения на камеру работать нельзя","L’autorisation caméra est indispensable","カメラ権限がないと動作できません","Ohne Kamera-Berechtigung geht es nicht","Sin permiso de cámara no puede funcionar","Sem permissão de câmera não funciona"});
+        M.put("stop", new String[]{"停止服务","Stop service","Остановить","Arrêter","停止","Stoppen","Detener","Parar"});
+        M.put("running", new String[]{"● 运行中","● Running","● Работает","● En cours","● 実行中","● Läuft","● En ejecución","● Em execução"});
+        M.put("obsUrl", new String[]{"OBS 地址：","OBS URL: ","Адрес OBS: ","URL OBS : ","OBS アドレス：","OBS-Adresse: ","Dirección OBS: ","Endereço OBS: "});
+        M.put("consoleUrl", new String[]{"管理界面：","Console: ","Консоль: ","Console : ","コンソール：","Konsole: ","Consola: ","Console: "});
+        M.put("notRunning", new String[]{"○ 未启动","○ Not running","○ Остановлено","○ Arrêté","○ 停止中","○ Nicht gestartet","○ Detenido","○ Parado"});
+        M.put("sdOk", new String[]{"● SD 卡可写：","● SD card writable: ","● Запись на SD разрешена: ","● Carte SD inscriptible : ","● SD カード書き込み可：","● SD-Karte beschreibbar: ","● SD escribible: ","● SD gravável: "});
+        M.put("sdNo", new String[]{"○ 未授权 SD 卡，日志现在写 ","○ No SD grant, logs go to ","○ Нет разрешения на SD, журнал пишется в ","○ Pas d’accès SD, journaux dans ","○ SD 未許可、ログは次に書き込み ","○ Keine SD-Freigabe, Logs nach ","○ Sin permiso SD, registros en ","○ Sem permissão de SD, logs em "});
+        M.put("checking", new String[]{"正在检查更新…","Checking for updates…","Проверка обновлений…","Vérification des mises à jour…","アップデートを確認中…","Suche nach Updates…","Buscando actualizaciones…","Verificando atualizações…"});
+        M.put("checkFailPrefix", new String[]{"检查更新失败：","Update check failed: ","Не удалось проверить обновления: ","Échec de la vérification : ","アップデート確認に失敗：","Update-Prüfung fehlgeschlagen: ","Error al buscar actualizaciones: ","Falha ao verificar atualizações: "});
+        M.put("noRelease", new String[]{"仓库里还没有发布版本（Release）","No release published in the repository yet","В репозитории ещё нет ни одного релиза","Aucune version publiée dans le dépôt","リポジトリにまだリリースがありません","Im Repository gibt es noch kein Release","El repositorio aún no tiene ninguna versión","O repositório ainda não tem nenhuma versão"});
+        M.put("upToDatePrefix", new String[]{"已是最新版本 v","Already up to date: v","Уже последняя версия: v","Déjà à jour : v","最新バージョンです v","Bereits aktuell: v","Ya está al día: v","Já está atualizado: v"});
+        M.put("currentPrefix", new String[]{"当前版本：v","Current: v","Текущая версия: v","Version actuelle : v","現在のバージョン：v","Aktuell: v","Versión actual: v","Versão atual: v"});
+        M.put("latestPrefix", new String[]{"最新版本：v","Latest: v","Последняя версия: v","Dernière version : v","最新バージョン：v","Neueste: v","Última versión: v","Última versão: v"});
+        M.put("availTitle", new String[]{"发现新版本","Update available","Доступно обновление","Mise à jour disponible","新しいバージョンがあります","Update verfügbar","Actualización disponible","Atualização disponível"});
+        M.put("download", new String[]{"下载安装","Download","Скачать","Télécharger","ダウンロード","Herunterladen","Descargar","Baixar"});
+        M.put("releasePage", new String[]{"打开发布页","Release page","Открыть страницу релиза","Page de publication","リリースページを開く","Release-Seite öffnen","Abrir página de versión","Abrir página da versão"});
+        M.put("later", new String[]{"以后再说","Later","Позже","Plus tard","後で","Später","Más tarde","Depois"});
+        M.put("pkgDesc", new String[]{"新版本安装包","New version package","Пакет новой версии","Paquet de la nouvelle version","新バージョンのパッケージ","Paket der neuen Version","Paquete de la nueva versión","Pacote da nova versão"});
+        M.put("downloading", new String[]{"已开始下载，完成后在通知栏点安装","Downloading — tap the notification to install","Загрузка начата — нажмите на уведомление, чтобы установить","Téléchargement lancé — touchez la notification pour installer","ダウンロード開始。通知をタップしてインストール","Download läuft — zum Installieren auf die Benachrichtigung tippen","Descargando — toca la notificación para instalar","Baixando — toque na notificação para instalar"});
+        M.put("dlFailPrefix", new String[]{"下载失败：","Download failed: ","Не удалось скачать: ","Échec du téléchargement : ","ダウンロード失敗：","Download fehlgeschlagen: ","Error al descargar: ","Falha no download: "});
+    }
 
     private L() {
     }
 
-    public static boolean zh() {
+    /** 当前语言索引，按系统语言判断 */
+    public static int lang() {
         Locale l = Locale.getDefault();
-        if (l == null) return false;
-        String code = l.getLanguage();
-        if (code == null) return false;
-        return code.toLowerCase(Locale.ROOT).startsWith("zh");
+        if (l == null) return EN;
+        String c = l.getLanguage();
+        if (c == null) return EN;
+        c = c.toLowerCase(Locale.ROOT);
+        if (c.startsWith("zh")) return ZH;
+        if (c.startsWith("ru")) return RU;
+        if (c.startsWith("fr")) return FR;
+        if (c.startsWith("ja")) return JA;
+        if (c.startsWith("de")) return DE;
+        if (c.startsWith("es")) return ES;
+        if (c.startsWith("pt")) return PT;
+        return EN;
     }
 
-    /** 中文环境返回 zh，否则返回 en */
-    public static String t(String zh, String en) {
-        return zh() ? zh : en;
+    /** 按 key 取当前语言文案；缺词退回英文，再退回 key 本身。 */
+    public static String t(String key) {
+        String[] v = M.get(key);
+        if (v == null) return key;
+        int i = lang();
+        String s = v[i];
+        if (s == null || s.length() == 0) s = v[EN];
+        return s;
+    }
+
+    /** 指定语言取文案，供预览/调试用 */
+    public static String t(String key, int lang) {
+        String[] v = M.get(key);
+        if (v == null) return key;
+        if (lang < 0 || lang >= v.length) lang = EN;
+        String s = v[lang];
+        return (s == null || s.length() == 0) ? v[EN] : s;
     }
 }

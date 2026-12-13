@@ -1,6 +1,7 @@
 #!/bin/bash
 # 不依赖 gradle 的纯命令行打包：aapt2 → javac → d8 → zipalign → apksigner
 set -e
+set -o pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SDK="${ANDROID_HOME:-$HOME/android-sdk}"
@@ -38,10 +39,11 @@ echo "==> 2/6 链接资源与清单"
 
 echo "==> 3/6 编译 Java"
 find "$APP/src" "$WORK/gen" -name "*.java" > "$WORK/sources.txt"
-"$JAVA_HOME/bin/javac" -source 8 -target 8 -nowarn \
+"$JAVA_HOME/bin/javac" -encoding UTF-8 -source 8 -target 8 -nowarn \
   -bootclasspath "$PLATFORM" \
   -d "$WORK/classes" \
-  @"$WORK/sources.txt" 2>&1 | grep -v "bootstrap class path" || true
+  @"$WORK/sources.txt" > "$WORK/javac.log" 2>&1
+grep -v "bootstrap class path" "$WORK/javac.log" | head -20
 
 echo "==> 4/6 dex"
 find "$WORK/classes" -name "*.class" > "$WORK/classes.txt"
@@ -75,8 +77,8 @@ fi
 "$BT/apksigner" sign \
   --ks "$KS" --ks-pass pass:camstream --key-pass pass:camstream \
   --ks-key-alias camstream \
-  --out "$OUT/CameraStreamingService-1.6.5.apk" \
+  --out "$OUT/CameraStreamingService-1.6.7.apk" \
   "$WORK/aligned.apk"
 
-"$BT/apksigner" verify --print-certs "$OUT/CameraStreamingService-1.6.5.apk" | head -3
-ls -lh "$OUT/CameraStreamingService-1.6.5.apk" | awk '{print "产出：" $9 "  " $5}'
+"$BT/apksigner" verify --print-certs "$OUT/CameraStreamingService-1.6.7.apk" | head -3
+ls -lh "$OUT/CameraStreamingService-1.6.7.apk" | awk '{print "产出：" $9 "  " $5}'

@@ -103,8 +103,7 @@ static void rc_set_recv_timeout(rc_sock_t fd, int sec)
 #endif
 
 /* 语言判定（定义在文件后段，这里先声明，供属性面板提前调用） */
-static bool rc_zh(void);
-static const char *rc_tr(const char *zh, const char *en);
+static const char *rc_tr(const char *zh);
 
 #define RC_ID "remote_camera_source"
 #define RC_MAX_BUF (8 * 1024 * 1024)
@@ -465,7 +464,7 @@ static obs_property_t *rc_add_cfg_list(obs_properties_t *props, const char *name
 {
 	obs_property_t *p = obs_properties_add_list(
 		props, name, label, OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
-	obs_property_list_add_string(p, rc_tr("保持不变", "Keep unchanged"), "");
+	obs_property_list_add_string(p, rc_tr("保持不变"), "");
 	obs_property_set_modified_callback(p, rc_on_cfg_modified);
 	return p;
 }
@@ -820,17 +819,270 @@ static void rc_start_thread(struct rc_data *ctx)
 
 /* ---------------- obs 接口 ---------------- */
 
-static bool rc_zh(void)
+struct rc_tr_entry {
+	const char *zh, *en, *ru, *fr, *ja, *de, *es, *pt;
+};
+
+/* 全部界面文案：中 / 英 / 俄 / 法 / 日 / 德 / 西 / 葡 */
+static const struct rc_tr_entry RC_TR_TAB[] = {
+	{"服务端地址（http://ip:8080/video 或 tcp://ip:9000）",
+	 "Server URL (http://ip:8080/video or tcp://ip:9000)",
+	 "Адрес сервера (http://ip:8080/video или tcp://ip:9000)",
+	 "Adresse du serveur (http://ip:8080/video ou tcp://ip:9000)",
+	 "サーバー URL（http://ip:8080/video または tcp://ip:9000）",
+	 "Server-URL (http://ip:8080/video oder tcp://ip:9000)",
+	 "Dirección del servidor (http://ip:8080/video o tcp://ip:9000)",
+	 "Endereço do servidor (http://ip:8080/video ou tcp://ip:9000)"},
+	{"主动抓服务端日志（/api/log/stream）→ 打到 OBS 日志和 Termux 终端",
+	 "Pull server log (/api/log/stream) → OBS log and terminal",
+	 "Тянуть журнал сервера (/api/log/stream) → в журнал OBS и терминал",
+	 "Récupérer le journal du serveur (/api/log/stream) → journal OBS et terminal",
+	 "サーバーログを取得（/api/log/stream）→ OBS ログとターミナルへ",
+	 "Server-Log abrufen (/api/log/stream) → OBS-Log und Terminal",
+	 "Traer el registro del servidor (/api/log/stream) → registro de OBS y terminal",
+	 "Puxar o log do servidor (/api/log/stream) → log do OBS e terminal"},
+	{"只输出错误（过滤掉状态类日志，只看报错/异常/失败/看门狗）",
+	 "Errors only (drop status lines, keep errors/exceptions/watchdog)",
+	 "Только ошибки (без статусных строк: ошибки/исключения/сбои/вотчдог)",
+	 "Erreurs uniquement (sans les lignes d’état : erreurs/exceptions/échecs/watchdog)",
+	 "エラーのみ（状態行を除外し、エラー/例外/失敗/ウォッチドッグだけ表示）",
+	 "Nur Fehler (Statuszeilen ausblenden, nur Fehler/Ausnahmen/Abstürze/Watchdog)",
+	 "Solo errores (oculta líneas de estado; errores/excepciones/fallos/watchdog)",
+	 "Só erros (oculta linhas de status; erros/exceções/falhas/watchdog)"},
+	{"解码缩放",
+	 "Decode scale",
+	 "Масштаб декодирования",
+	 "Échelle de décodage",
+	 "デコード倍率",
+	 "Dekodier-Skalierung",
+	 "Escala de decodificación",
+	 "Escala de decodificação"},
+	{"1/1（原尺寸，最清晰也最吃 CPU）",
+	 "1/1 (native, sharpest, heaviest)",
+	 "1/1 (нативно, чётче всего и тяжелее для CPU)",
+	 "1/1 (native, la plus nette et la plus lourde)",
+	 "1/1（原寸・最も精細／最も CPU 負荷大）",
+	 "1/1 (nativ, schärfste und CPU-lastigste)",
+	 "1/1 (nativa, la más nítida y la que más CPU consume)",
+	 "1/1 (nativa, mais nítida e mais pesada)"},
+	{"1/2（推荐）",
+	 "1/2 (recommended)",
+	 "1/2 (рекомендуется)",
+	 "1/2 (recommandé)",
+	 "1/2（推奨）",
+	 "1/2 (empfohlen)",
+	 "1/2 (recomendado)",
+	 "1/2 (recomendado)"},
+	{"1/4（省 CPU）",
+	 "1/4 (lighter CPU)",
+	 "1/4 (легче для CPU)",
+	 "1/4 (plus léger pour le CPU)",
+	 "1/4（CPU 負荷を抑える）",
+	 "1/4 (weniger CPU)",
+	 "1/4 (menos CPU)",
+	 "1/4 (menos CPU)"},
+	{"1/8（最省）",
+	 "1/8 (lightest)",
+	 "1/8 (самый лёгкий)",
+	 "1/8 (le plus léger)",
+	 "1/8（最も軽い）",
+	 "1/8 (leichteste)",
+	 "1/8 (la más ligera)",
+	 "1/8 (mais leve)"},
+	{"读超时（秒）",
+	 "Read timeout (s)",
+	 "Тайм-аут чтения (с)",
+	 "Délai de lecture (s)",
+	 "読み取りタイムアウト（秒）",
+	 "Lese-Timeout (s)",
+	 "Tiempo de espera de lectura (s)",
+	 "Tempo limite de leitura (s)"},
+	{"服务端：摄像头",
+	 "Server: camera",
+	 "Сервер: камера",
+	 "Serveur : caméra",
+	 "サーバー：カメラ",
+	 "Server: Kamera",
+	 "Servidor: cámara",
+	 "Servidor: câmera"},
+	{"后摄（id 0）",
+	 "Back (id 0)",
+	 "Задняя (id 0)",
+	 "Arrière (id 0)",
+	 "背面（id 0）",
+	 "Hinten (id 0)",
+	 "Trasera (id 0)",
+	 "Traseira (id 0)"},
+	{"前摄（id 1）",
+	 "Front (id 1)",
+	 "Передняя (id 1)",
+	 "Avant (id 1)",
+	 "前面（id 1）",
+	 "Vorne (id 1)",
+	 "Delantera (id 1)",
+	 "Frontal (id 1)"},
+	{"服务端：分辨率",
+	 "Server: resolution",
+	 "Сервер: разрешение",
+	 "Serveur : résolution",
+	 "サーバー：解像度",
+	 "Server: Auflösung",
+	 "Servidor: resolución",
+	 "Servidor: resolução"},
+	{"最高（max）",
+	 "Max",
+	 "Максимум (max)",
+	 "Max",
+	 "最大（max）",
+	 "Maximum (max)",
+	 "Máx.",
+	 "Máx."},
+	{"服务端：JPEG 质量",
+	 "Server: JPEG quality",
+	 "Сервер: качество JPEG",
+	 "Serveur : qualité JPEG",
+	 "サーバー：JPEG 品質",
+	 "Server: JPEG-Qualität",
+	 "Servidor: calidad JPEG",
+	 "Servidor: qualidade JPEG"},
+	{"服务端：采集模式",
+	 "Server: capture mode",
+	 "Сервер: режим захвата",
+	 "Serveur : mode de capture",
+	 "サーバー：撮影モード",
+	 "Server: Aufnahmemodus",
+	 "Servidor: modo de captura",
+	 "Servidor: modo de captura"},
+	{"yuv（App 内转码，稳）",
+	 "yuv (in-app transcode, stable)",
+	 "yuv (перекодирование в приложении, стабильно)",
+	 "yuv (transcodage dans l’app, stable)",
+	 "yuv（アプリ内で変換・安定）",
+	 "yuv (Transkodierung in der App, stabil)",
+	 "yuv (transcodificación en la app, estable)",
+	 "yuv (transcodificação no app, estável)"},
+	{"jpeg（HAL 直出，部分机型会崩）",
+	 "jpeg (direct HAL, may crash on some phones)",
+	 "jpeg (напрямую из HAL, на части телефонов падает)",
+	 "jpeg (direct du HAL, plante sur certains téléphones)",
+	 "jpeg（HAL 直接・一部機種で落ちる）",
+	 "jpeg (direkt aus HAL, stürzt auf manchen Geräten ab)",
+	 "jpeg (directo del HAL, puede fallar en algunos móviles)",
+	 "jpeg (direto do HAL, pode travar em alguns aparelhos)"},
+	{"服务端：帧率上限",
+	 "Server: FPS limit",
+	 "Сервер: предел кадр/с",
+	 "Serveur : limite i/s",
+	 "サーバー：fps 上限",
+	 "Server: FPS-Limit",
+	 "Servidor: límite de FPS",
+	 "Servidor: limite de FPS"},
+	{"服务端：画面方向",
+	 "Server: rotation",
+	 "Сервер: ориентация",
+	 "Serveur : orientation",
+	 "サーバー：向き",
+	 "Server: Ausrichtung",
+	 "Servidor: orientación",
+	 "Servidor: orientação"},
+	{"自动（按传感器）",
+	 "Auto (sensor)",
+	 "Авто (по датчику)",
+	 "Auto (capteur)",
+	 "自動（センサー）",
+	 "Auto (Sensor)",
+	 "Auto (sensor)",
+	 "Auto (sensor)"},
+	{"90° 顺时针",
+	 "90° clockwise",
+	 "90° по часовой",
+	 "90° horaire",
+	 "90° 時計回り",
+	 "90° im Uhrzeigersinn",
+	 "90° horario",
+	 "90° horário"},
+	{"270° 顺时针",
+	 "270° clockwise",
+	 "270° по часовой",
+	 "270° horaire",
+	 "270° 時計回り",
+	 "270° im Uhrzeigersinn",
+	 "270° horario",
+	 "270° horário"},
+	{"保持不变",
+	 "Keep unchanged",
+	 "Не менять",
+	 "Inchangé",
+	 "変更しない",
+	 "Unverändert",
+	 "Sin cambios",
+	 "Manter"},
+	{"Camera Streaming Service · 作者：沈诗淳（xxjsynjd）\ngithub.com/xxjsynjd/CamStream",
+	 "Camera Streaming Service · by 沈诗淳 (xxjsynjd)\ngithub.com/xxjsynjd/CamStream",
+	 "Camera Streaming Service · автор: 沈诗淳 (xxjsynjd)\ngithub.com/xxjsynjd/CamStream",
+	 "Camera Streaming Service · par 沈诗淳 (xxjsynjd)\ngithub.com/xxjsynjd/CamStream",
+	 "Camera Streaming Service · 作者：沈诗淳（xxjsynjd）\ngithub.com/xxjsynjd/CamStream",
+	 "Camera Streaming Service · von 沈诗淳 (xxjsynjd)\ngithub.com/xxjsynjd/CamStream",
+	 "Camera Streaming Service · por 沈诗淳 (xxjsynjd)\ngithub.com/xxjsynjd/CamStream",
+	 "Camera Streaming Service · por 沈诗淳 (xxjsynjd)\ngithub.com/xxjsynjd/CamStream"},
+	{"http:// 走 MJPEG（兼容 IP Webcam / mjpg-streamer）；tcp:// 走 [4字节长度][JPEG] 裸帧。下面几项直接调服务端的 /api/config，改完服务端会重启采集，画面断一两秒后自动重连。",
+	 "http:// streams MJPEG (works with IP Webcam / mjpg-streamer); tcp:// streams [4-byte length][JPEG] raw frames. The items below post to the server's /api/config; the server restarts capture and the feed reconnects in a second or two.",
+	 "http:// — MJPEG (совместимо с IP Webcam / mjpg-streamer); tcp:// — сырые кадры [4 байта длины][JPEG]. Пункты ниже пишут в /api/config сервера; сервер перезапускает захват, поток переподключается через секунду-две.",
+	 "http:// diffuse du MJPEG (compatible IP Webcam / mjpg-streamer) ; tcp:// diffuse des images brutes [4 octets de longueur][JPEG]. Les réglages ci-dessous écrivent dans /api/config du serveur ; le serveur relance la capture et le flux se reconnecte en une ou deux secondes.",
+	 "http:// は MJPEG（IP Webcam / mjpg-streamer 互換）、tcp:// は [4 バイト長][JPEG] の生フレーム。以下の項目はサーバーの /api/config を直接叩きます。変更後サーバーが撮影を再起動し、1〜2 秒で自動再接続します。",
+	 "http:// nutzt MJPEG (kompatibel zu IP Webcam / mjpg-streamer); tcp:// nutzt rohe Frames als [4-Byte-Länge][JPEG]. Die Einträge unten schreiben in /api/config des Servers; der Server startet die Aufnahme neu, der Stream verbindet sich nach ein bis zwei Sekunden wieder.",
+	 "http:// transmite MJPEG (compatible con IP Webcam / mjpg-streamer); tcp:// transmite fotogramas crudos [4 bytes de longitud][JPEG]. Los ajustes de abajo escriben en /api/config del servidor; el servidor reinicia la captura y el flujo se reconecta en uno o dos segundos.",
+	 "http:// envia MJPEG (compatível com IP Webcam / mjpg-streamer); tcp:// envia quadros crus [4 bytes de tamanho][JPEG]. Os itens abaixo gravam em /api/config do servidor; o servidor reinicia a captura e o fluxo reconecta em um ou dois segundos."},
+	{"Camera Streaming Service — OBS 摄像头拉流源（MJPEG over HTTP / 长度前缀 TCP）",
+	 "Camera Streaming Service — OBS camera source (MJPEG over HTTP / length-prefixed TCP)",
+	 "Camera Streaming Service — источник камеры для OBS (MJPEG over HTTP / TCP с префиксом длины)",
+	 "Camera Streaming Service — source caméra pour OBS (MJPEG sur HTTP / TCP avec préfixe de longueur)",
+	 "Camera Streaming Service — OBS 用カメラ取り込みソース（MJPEG over HTTP / 長さ前置 TCP）",
+	 "Camera Streaming Service — OBS-Kameraquelle (MJPEG über HTTP / längenpräfixiertes TCP)",
+	 "Camera Streaming Service — fuente de cámara para OBS (MJPEG por HTTP / TCP con prefijo de longitud)",
+	 "Camera Streaming Service — fonte de câmera para OBS (MJPEG via HTTP / TCP com prefixo de tamanho)"},
+};
+
+/* 界面语言索引：0 中文 1 英文 2 俄文 3 法文 4 日文 5 德文 6 西文 7 葡文 */
+static int rc_lang(void)
 {
 	const char *loc = obs_get_locale();
 	if (!loc || !loc[0])
 		loc = getenv("LANG");
-	return loc && strncmp(loc, "zh", 2) == 0;
+	if (!loc || !loc[0])
+		return 1;
+	if (!strncmp(loc, "zh", 2)) return 0;
+	if (!strncmp(loc, "ru", 2)) return 2;
+	if (!strncmp(loc, "fr", 2)) return 3;
+	if (!strncmp(loc, "ja", 2)) return 4;
+	if (!strncmp(loc, "de", 2)) return 5;
+	if (!strncmp(loc, "es", 2)) return 6;
+	if (!strncmp(loc, "pt", 2)) return 7;
+	return 1;
 }
 
-static const char *rc_tr(const char *zh, const char *en)
+/* 按中文原文查表，取当前语言；查不到就原样返回中文。 */
+static const char *rc_tr(const char *zh)
 {
-	return rc_zh() ? zh : en;
+	int i = rc_lang();
+	int n = (int)(sizeof(RC_TR_TAB) / sizeof(RC_TR_TAB[0]));
+	for (int k = 0; k < n; k++) {
+		if (strcmp(RC_TR_TAB[k].zh, zh) != 0)
+			continue;
+		const char *s = RC_TR_TAB[k].en;
+		switch (i) {
+		case 0: s = RC_TR_TAB[k].zh; break;
+		case 2: s = RC_TR_TAB[k].ru; break;
+		case 3: s = RC_TR_TAB[k].fr; break;
+		case 4: s = RC_TR_TAB[k].ja; break;
+		case 5: s = RC_TR_TAB[k].de; break;
+		case 6: s = RC_TR_TAB[k].es; break;
+		case 7: s = RC_TR_TAB[k].pt; break;
+		}
+		if (!s || !s[0]) s = RC_TR_TAB[k].en;
+		return s;
+	}
+	return zh;
 }
 
 static const char *rc_get_name(void *unused)
@@ -967,46 +1219,42 @@ static obs_properties_t *rc_get_properties(void *data)
 	obs_properties_t *props = obs_properties_create();
 
 	obs_properties_add_text(props, "url",
-				rc_tr("服务端地址（http://ip:8080/video 或 tcp://ip:9000）",
-				      "Server URL (http://ip:8080/video or tcp://ip:9000)"),
+				rc_tr("服务端地址（http://ip:8080/video 或 tcp://ip:9000）"),
 				OBS_TEXT_DEFAULT);
 
 	obs_properties_add_bool(
 		props, "log_feed",
-		rc_tr("主动抓服务端日志（/api/log/stream）→ 打到 OBS 日志和 Termux 终端",
-		      "Pull server log (/api/log/stream) → OBS log and terminal"));
+		rc_tr("主动抓服务端日志（/api/log/stream）→ 打到 OBS 日志和 Termux 终端"));
 
 	obs_properties_add_bool(
 		props, "log_err_only",
-		rc_tr("只输出错误（过滤掉状态类日志，只看报错/异常/失败/看门狗）",
-		      "Errors only (drop status lines, keep errors/exceptions/watchdog)"));
+		rc_tr("只输出错误（过滤掉状态类日志，只看报错/异常/失败/看门狗）"));
 
 	obs_property_t *scale = obs_properties_add_list(
-		props, "scale", rc_tr("解码缩放", "Decode scale"),
+		props, "scale", rc_tr("解码缩放"),
 		OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
 	obs_property_list_add_string(scale,
-				     rc_tr("1/1（原尺寸，最清晰也最吃 CPU）",
-					   "1/1 (native, sharpest, heaviest)"), "1");
-	obs_property_list_add_string(scale, rc_tr("1/2（推荐）", "1/2 (recommended)"), "2");
-	obs_property_list_add_string(scale, rc_tr("1/4（省 CPU）", "1/4 (lighter CPU)"), "4");
-	obs_property_list_add_string(scale, rc_tr("1/8（最省）", "1/8 (lightest)"), "8");
+				     rc_tr("1/1（原尺寸，最清晰也最吃 CPU）"), "1");
+	obs_property_list_add_string(scale, rc_tr("1/2（推荐）"), "2");
+	obs_property_list_add_string(scale, rc_tr("1/4（省 CPU）"), "4");
+	obs_property_list_add_string(scale, rc_tr("1/8（最省）"), "8");
 
-	obs_properties_add_int(props, "timeout", rc_tr("读超时（秒）", "Read timeout (s)"), 1, 30, 1);
+	obs_properties_add_int(props, "timeout", rc_tr("读超时（秒）"), 1, 30, 1);
 
 	obs_property_t *cam = rc_add_cfg_list(props, "cfg_cam",
-					      rc_tr("服务端：摄像头", "Server: camera"));
-	obs_property_list_add_string(cam, rc_tr("后摄（id 0）", "Back (id 0)"), "0");
-	obs_property_list_add_string(cam, rc_tr("前摄（id 1）", "Front (id 1)"), "1");
+					      rc_tr("服务端：摄像头"));
+	obs_property_list_add_string(cam, rc_tr("后摄（id 0）"), "0");
+	obs_property_list_add_string(cam, rc_tr("前摄（id 1）"), "1");
 
 	obs_property_t *preset = rc_add_cfg_list(
-		props, "cfg_preset", rc_tr("服务端：分辨率", "Server: resolution"));
+		props, "cfg_preset", rc_tr("服务端：分辨率"));
 	obs_property_list_add_string(preset, "480p", "480p");
 	obs_property_list_add_string(preset, "720p", "720p");
 	obs_property_list_add_string(preset, "1080p", "1080p");
-	obs_property_list_add_string(preset, rc_tr("最高（max）", "Max"), "max");
+	obs_property_list_add_string(preset, rc_tr("最高（max）"), "max");
 
 	obs_property_t *quality = rc_add_cfg_list(
-		props, "cfg_quality", rc_tr("服务端：JPEG 质量", "Server: JPEG quality"));
+		props, "cfg_quality", rc_tr("服务端：JPEG 质量"));
 	obs_property_list_add_string(quality, "50", "50");
 	obs_property_list_add_string(quality, "60", "60");
 	obs_property_list_add_string(quality, "70", "70");
@@ -1015,12 +1263,12 @@ static obs_properties_t *rc_get_properties(void *data)
 	obs_property_list_add_string(quality, "100", "100");
 
 	obs_property_t *mode = rc_add_cfg_list(props, "cfg_mode",
-					       rc_tr("服务端：采集模式", "Server: capture mode"));
-	obs_property_list_add_string(mode, rc_tr("yuv（App 内转码，稳）", "yuv (in-app transcode, stable)"), "yuv");
-	obs_property_list_add_string(mode, rc_tr("jpeg（HAL 直出，部分机型会崩）", "jpeg (direct HAL, may crash on some phones)"), "jpeg");
+					       rc_tr("服务端：采集模式"));
+	obs_property_list_add_string(mode, rc_tr("yuv（App 内转码，稳）"), "yuv");
+	obs_property_list_add_string(mode, rc_tr("jpeg（HAL 直出，部分机型会崩）"), "jpeg");
 
 	obs_property_t *fps = rc_add_cfg_list(props, "cfg_fps",
-					      rc_tr("服务端：帧率上限", "Server: FPS limit"));
+					      rc_tr("服务端：帧率上限"));
 	obs_property_list_add_string(fps, "5 fps", "5");
 	obs_property_list_add_string(fps, "10 fps", "10");
 	obs_property_list_add_string(fps, "15 fps", "15");
@@ -1028,18 +1276,16 @@ static obs_properties_t *rc_get_properties(void *data)
 	obs_property_list_add_string(fps, "30 fps", "30");
 
 	obs_property_t *rot = rc_add_cfg_list(props, "cfg_rot",
-					      rc_tr("服务端：画面方向", "Server: rotation"));
-	obs_property_list_add_string(rot, rc_tr("自动（按传感器）", "Auto (sensor)"), "auto");
+					      rc_tr("服务端：画面方向"));
+	obs_property_list_add_string(rot, rc_tr("自动（按传感器）"), "auto");
 	obs_property_list_add_string(rot, "0°", "0");
-	obs_property_list_add_string(rot, rc_tr("90° 顺时针", "90° clockwise"), "90");
+	obs_property_list_add_string(rot, rc_tr("90° 顺时针"), "90");
 	obs_property_list_add_string(rot, "180°", "180");
-	obs_property_list_add_string(rot, rc_tr("270° 顺时针", "270° clockwise"), "270");
+	obs_property_list_add_string(rot, rc_tr("270° 顺时针"), "270");
 
 	obs_properties_add_text(
 		props, "about_author",
 		rc_tr("Camera Streaming Service · 作者：沈诗淳（xxjsynjd）\n"
-		      "github.com/xxjsynjd/CamStream",
-		      "Camera Streaming Service · by 沈诗淳 (xxjsynjd)\n"
 		      "github.com/xxjsynjd/CamStream"),
 		OBS_TEXT_INFO);
 
@@ -1048,11 +1294,7 @@ static obs_properties_t *rc_get_properties(void *data)
 		rc_tr("http:// 走 MJPEG（兼容 IP Webcam / mjpg-streamer）；"
 		      "tcp:// 走 [4字节长度][JPEG] 裸帧。"
 		      "下面几项直接调服务端的 /api/config，改完服务端会重启采集，"
-		      "画面断一两秒后自动重连。",
-		      "http:// streams MJPEG (works with IP Webcam / mjpg-streamer); "
-		      "tcp:// streams [4-byte length][JPEG] raw frames. "
-		      "The items below post to the server's /api/config; the server restarts "
-		      "capture and the feed reconnects in a second or two."),
+		      "画面断一两秒后自动重连。"),
 		OBS_TEXT_INFO);
 
 	return props;
@@ -1134,6 +1376,5 @@ const char *obs_module_author(void)
 
 const char *obs_module_description(void)
 {
-	return rc_tr("Camera Streaming Service — OBS 摄像头拉流源（MJPEG over HTTP / 长度前缀 TCP）",
-		      "Camera Streaming Service — OBS camera streaming source (MJPEG over HTTP / length-prefixed TCP)");
+	return rc_tr("Camera Streaming Service — OBS 摄像头拉流源（MJPEG over HTTP / 长度前缀 TCP）");
 }

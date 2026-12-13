@@ -45,7 +45,7 @@ public final class Updater {
 
     public static void check(final Activity act) {
         final Handler ui = new Handler(Looper.getMainLooper());
-        Toast.makeText(act, L.t("正在检查更新…", "Checking for updates…"), Toast.LENGTH_SHORT).show();
+        Toast.makeText(act, L.t("checking"), Toast.LENGTH_SHORT).show();
 
         new Thread(new Runnable() {
             public void run() {
@@ -73,13 +73,12 @@ public final class Updater {
                         apkName = "CameraStreamingService.apk";
                         html = REPO_URL + "/releases/tag/" + tag;
                     } catch (Exception e2) {
-                        err = L.t("检查更新失败：" + msg(e2), "Update check failed: " + msg(e2));
+                        err = L.t("checkFailPrefix") + msg(e2);
                     }
                 }
                 if (tag == null || tag.length() == 0) {
                     if (err == null)
-                        err = L.t("仓库里还没有发布版本（Release）",
-                                "No release published in the repository yet");
+                        err = L.t("noRelease");
                 }
 
                 final String ft = tag, fh = html, fa = apk, fn = apkName, fe = err, fb = body;
@@ -91,8 +90,7 @@ public final class Updater {
                         }
                         String cur = currentVersion(act);
                         if (cmp(cur, ft) >= 0) {
-                            Toast.makeText(act, L.t("已是最新版本 v" + cur,
-                                    "Already up to date: v" + cur), Toast.LENGTH_SHORT).show();
+                            Toast.makeText(act, L.t("upToDatePrefix") + cur, Toast.LENGTH_SHORT).show();
                             return;
                         }
                         showNew(act, cur, ft, fh, fa, fn, fb);
@@ -162,8 +160,8 @@ public final class Updater {
                                 final String html, final String apk, final String apkName,
                                 String notes) {
         StringBuilder m = new StringBuilder();
-        m.append(L.t("当前版本：v" + cur, "Current: v" + cur)).append("\n");
-        m.append(L.t("最新版本：v", "Latest: v")).append(tag).append("\n");
+        m.append(L.t("currentPrefix") + cur).append("\n");
+        m.append(L.t("latestPrefix")).append(tag).append("\n");
         if (notes != null && notes.length() > 0) {
             String t = notes.trim();
             if (t.length() > 400) t = t.substring(0, 400) + "…";
@@ -171,16 +169,16 @@ public final class Updater {
         }
 
         AlertDialog.Builder b = new AlertDialog.Builder(act);
-        b.setTitle(L.t("发现新版本", "Update available"));
+        b.setTitle(L.t("availTitle"));
         b.setMessage(m.toString());
         if (apk != null && apkName != null) {
-            b.setPositiveButton(L.t("下载安装", "Download"),
+            b.setPositiveButton(L.t("download"),
                     new DialogInterface.OnClickListener() {
                         public void onClick(DialogInterface d, int w) {
                             download(act, apk, apkName);
                         }
                     });
-            b.setNeutralButton(L.t("打开发布页", "Release page"),
+            b.setNeutralButton(L.t("releasePage"),
                     new DialogInterface.OnClickListener() {
                         public void onClick(DialogInterface d, int w) {
                             try {
@@ -190,7 +188,7 @@ public final class Updater {
                         }
                     });
         } else {
-            b.setPositiveButton(L.t("打开发布页", "Release page"),
+            b.setPositiveButton(L.t("releasePage"),
                     new DialogInterface.OnClickListener() {
                         public void onClick(DialogInterface d, int w) {
                             try {
@@ -200,7 +198,7 @@ public final class Updater {
                         }
                     });
         }
-        b.setNegativeButton(L.t("以后再说", "Later"), null);
+        b.setNegativeButton(L.t("later"), null);
         b.show();
     }
 
@@ -209,15 +207,14 @@ public final class Updater {
             DownloadManager dm = (DownloadManager) act.getSystemService(Context.DOWNLOAD_SERVICE);
             DownloadManager.Request r = new DownloadManager.Request(Uri.parse(url));
             r.setTitle(name);
-            r.setDescription(L.t("新版本安装包", "New version package"));
+            r.setDescription(L.t("pkgDesc"));
             r.setMimeType("application/vnd.android.package-archive");
             r.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
             r.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name);
             dm.enqueue(r);
-            Toast.makeText(act, L.t("已开始下载，完成后在通知栏点安装",
-                    "Downloading — tap the notification to install"), Toast.LENGTH_LONG).show();
+            Toast.makeText(act, L.t("downloading"), Toast.LENGTH_LONG).show();
         } catch (Exception e) {
-            Toast.makeText(act, L.t("下载失败：" + msg(e), "Download failed: " + msg(e)),
+            Toast.makeText(act, L.t("dlFailPrefix") + msg(e),
                     Toast.LENGTH_LONG).show();
             try {
                 act.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
