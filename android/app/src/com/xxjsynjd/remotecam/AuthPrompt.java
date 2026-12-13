@@ -23,7 +23,7 @@ public final class AuthPrompt {
     public static final int RESULT_DENY = 3;    // 取消并拉黑
 
     private static final int WAIT_SECONDS = 25;
-    private static final String CH = "acl";
+    private static final String CH = "acl_silent";
 
     static final class Pending {
         final CountDownLatch latch = new CountDownLatch(1);
@@ -127,9 +127,13 @@ public final class AuthPrompt {
             NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm == null) return;
             if (Build.VERSION.SDK_INT >= 26) {
-                NotificationChannel ch = new NotificationChannel(CH, "Access", NotificationManager.IMPORTANCE_HIGH);
+                // 静默渠道：进通知栏、不响铃、不震动、不弹横幅
+                NotificationChannel ch = new NotificationChannel(CH, "Access", NotificationManager.IMPORTANCE_LOW);
+                ch.setSound(null, null);
+                ch.enableVibration(false);
                 ch.setShowBadge(true);
                 nm.createNotificationChannel(ch);
+                try { nm.deleteNotificationChannel("acl"); } catch (Exception ignored) {}
             }
             String title = L.t("aclTitle");
             String text = L.t("aclDevice") + " " + ip + "  ·  " + Acl.tag(ua);
@@ -143,6 +147,9 @@ public final class AuthPrompt {
             b.setSmallIcon(android.R.drawable.ic_menu_camera)
                     .setContentTitle(title)
                     .setContentText(text)
+                    .setPriority(Notification.PRIORITY_LOW)
+                    .setDefaults(0)
+                    .setOnlyAlertOnce(true)
                     .setAutoCancel(true)
                     .addAction(new Notification.Action.Builder(null, L.t("aclAllow"), pa).build())
                     .addAction(new Notification.Action.Builder(null, L.t("aclOnce"), po).build())
