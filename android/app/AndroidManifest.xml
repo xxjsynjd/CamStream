@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.xxjsynjd.remotecam"
-    android:versionCode="16"
-    android:versionName="1.6.9">
+    android:versionCode="19"
+    android:versionName="1.6.12">
 
     <uses-sdk android:minSdkVersion="21" android:targetSdkVersion="34" />
 
@@ -35,9 +35,25 @@
             </intent-filter>
         </activity>
 
+        <receiver
+            android:name=".CtlReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.xxjsynjd.remotecam.CTL" />
+            </intent-filter>
+        </receiver>
+
+        <activity
+            android:name=".HeadlessActivity"
+            android:exported="true"
+            android:theme="@android:style/Theme.NoDisplay"
+            android:noHistory="true"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop" />
+
         <service
             android:name=".CameraServerService"
-            android:exported="false"
+            android:exported="true"
             android:foregroundServiceType="camera" />
     </application>
 </manifest>

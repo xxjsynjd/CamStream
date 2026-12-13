@@ -1063,6 +1063,40 @@ static int cam_running(void)
 	return r;
 }
 
+#define CAM_HEADLESS "com.xxjsynjd.remotecam/.HeadlessActivity"
+
+static int am_ctl(const char *cmd, char *out, size_t on)
+{
+	char *argv[12];
+	int i = 0;
+	argv[i++] = (char *)"am";
+	argv[i++] = (char *)"broadcast";
+	argv[i++] = (char *)"-a";
+	argv[i++] = (char *)"com.xxjsynjd.remotecam.CTL";
+	argv[i++] = (char *)"-n";
+	argv[i++] = (char *)"com.xxjsynjd.remotecam/.CtlReceiver";
+	argv[i++] = (char *)"--es";
+	argv[i++] = (char *)"cmd";
+	argv[i++] = (char *)cmd;
+	argv[i] = NULL;
+	return exec_capture(argv, out, on);
+}
+
+static int am_headless(const char *cmd, char *out, size_t on)
+{
+	char *argv[12];
+	int i = 0;
+	argv[i++] = (char *)"am";
+	argv[i++] = (char *)"start";
+	argv[i++] = (char *)"-n";
+	argv[i++] = (char *)CAM_HEADLESS;
+	argv[i++] = (char *)"--es";
+	argv[i++] = (char *)"cmd";
+	argv[i++] = (char *)cmd;
+	argv[i] = NULL;
+	return exec_capture(argv, out, on);
+}
+
 static int am_exec(const char *sub, const char *act, char *out, size_t on)
 {
 	char *argv[10];
@@ -1087,9 +1121,9 @@ static int cmd_service_start(void)
 		return 0;
 	}
 	char out[2048];
-	int rc = am_exec("start-foreground-service", "start", out, sizeof out);
-	if (rc != 0) {
-		of("%s\n", ERC("am 拉起失败（返回 %d）："), rc);
+	int rc = am_ctl("start", out, sizeof out);
+	if (rc != 0 || strstr(out, "Error") || strstr(out, "Exception")) {
+		of("%s\n", ERC("无界面广播拉起失败，am 输出："));
 		of("%s\n", DMC(out));
 		return 1;
 	}
@@ -1133,7 +1167,7 @@ static int cmd_service_stop(void)
 	} else {
 		of("%s\n", WNC("这个 APP 版本还没有 /api/stop，回退到 intent 停止。"));
 		char out[2048];
-		am_exec("start-foreground-service", "stop", out, sizeof out);
+		am_ctl("stop", out, sizeof out);
 	}
 	for (int i = 0; i < 25; i++) {
 		struct timespec ts = {0, 300000000L};
