@@ -73,7 +73,7 @@ public class AuthActivity extends Activity {
         allow.setText(L.t("aclAllow"));
         allow.setOnClickListener(new View.OnClickListener() {
             @Override
-            public void onClick(View v) { done(AuthPrompt.RESULT_ALLOW); }
+            public void onClick(View v) { gateThen(AuthPrompt.RESULT_ALLOW); }
         });
         root.addView(allow, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -82,7 +82,7 @@ public class AuthActivity extends Activity {
         once.setText(L.t("aclOnce"));
         once.setOnClickListener(new View.OnClickListener() {
             @Override
-            public void onClick(View v) { done(AuthPrompt.RESULT_ONCE); }
+            public void onClick(View v) { gateThen(AuthPrompt.RESULT_ONCE); }
         });
         root.addView(once, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -127,6 +127,33 @@ public class AuthActivity extends Activity {
 
         setContentView(root);
         h.postDelayed(tick, 1000);
+    }
+
+    /** 放行前先过系统身份校验；取消就当作本次未处理（超时拒绝，不拉黑） */
+    private void gateThen(final int result) {
+        BiometricGate.verify(this, new BiometricGate.Cb() {
+            @Override
+            public void onResult(final boolean ok, boolean cancelled) {
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (ok) {
+                            done(result);
+                        } else {
+                            DiagLog.log("身份校验未通过，按未处理结束");
+                            h.removeCallbacks(tick);
+                            finish();
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    @Override
+    protected void onActivityResult(int req, int res, android.content.Intent data) {
+        if (BiometricGate.onActivityResult(req, res)) return;
+        super.onActivityResult(req, res, data);
     }
 
     private void showLevelDialog() {
