@@ -22,3 +22,8 @@ obs_source_showing
 obs_source_update
 os_gettime_ns
 os_sleep_ms
+obs_data_get_bool
+obs_data_set_bool
+obs_data_set_default_bool
+obs_get_locale
+obs_properties_add_bool
