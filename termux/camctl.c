@@ -1173,7 +1173,7 @@ static int cmd_service_stop(void)
 		struct timespec ts = {0, 300000000L};
 		nanosleep(&ts, NULL);
 		if (cam_running() != 1) {
-			of("%s\n", DMC("  服务已停，端口已释放。"));
+				of("%s\n", DMC("  服务已停，端口已释放。"));
 			return 0;
 		}
 	}

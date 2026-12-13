@@ -55,6 +55,7 @@ public class CameraServerService extends Service implements HttpServer.Host {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        gen++;
         String act = intent == null ? null : intent.getAction();
         if ("stop".equals(act)) {
             DiagLog.log("收到停止指令");
@@ -180,14 +181,19 @@ public class CameraServerService extends Service implements HttpServer.Host {
     }
 
     /** 给 HTTP /api/stop 用：回到主线程再收摊，避免在 IO 线程里动采集状态 */
+    private volatile int gen = 0;
+
     public boolean requestStop() {
         if (!running) {
             stopSelf();
             return false;
         }
+        final int g = gen;
         new android.os.Handler(android.os.Looper.getMainLooper()).post(new Runnable() {
             @Override
             public void run() {
+                // 排队期间又被拉起过，这次停止请求就作废，否则会把刚起的服务再打死
+                if (g != gen) return;
                 stopEverything();
                 stopSelf();
             }
