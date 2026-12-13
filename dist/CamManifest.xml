@@ -1,9 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
-<camstream-manifest version="1">
-  <client id="camstream-client" />
+<!--
+  CamStream 权限声明文件（CamManifest.xml）
+  作用：客户端向服务端声明自己有权请求哪些资源。服务端在每个取流/抓帧请求上
+        校验本文件的内容（HTTP 头 X-Cam-Manifest 或 ?m=，base64/原文均可）。
+        没带、或没声明对应权限，服务端只回 No Signal Input 画面。
+  放置位置：
+    Windows 插件   %APPDATA%\obs-studio\plugins\remote-camera\CamManifest.xml
+    Windows 浏览器源 同目录下 browser\CamManifest.xml
+    Android 服务端   /sdcard/CamStream/CamManifest.xml（服务启动时自动生成一份）
+    网页控制台     用页面底部「导入 CamManifest.xml」存入浏览器沙箱
+-->
+<camstream-manifest version="1" issued="2026-12-13">
+  <client id="camstream-client" name="CamStream Client" os="any" />
   <permissions>
-    <permission name="stream" />
-    <permission name="snapshot" />
-    <permission name="log" />
+    <permission name="stream" desc="读取摄像头视频流：/video、/stream" />
+    <permission name="snapshot" desc="抓取单帧：/snapshot、/shot.jpg" />
+    <permission name="log" desc="读取服务端日志：/api/log" />
   </permissions>
 </camstream-manifest>
