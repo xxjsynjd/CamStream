@@ -116,6 +116,7 @@ public final class L {
         M.put("rulesUp", new String[]{"上一级","up","вверх","niveau supérieur","上位","übergeordnet","subir","subir"});
         M.put("rulesFsOffline", new String[]{"camctl web 没在跑，先用离线清单（建议在 Termux 执行 camctl web 后重试）","camctl web is not running, using the offline list (start camctl web and retry)","camctl web не запущен, используется офлайн-список (запустите camctl web)","camctl web inactif, liste hors ligne utilisée (lancez camctl web)","camctl web 未実行のためオフライン一覧を使用（camctl web を起動してください）","camctl web läuft nicht, Offline-Liste wird genutzt (camctl web starten)","camctl web no está activo, se usa la lista offline (inicia camctl web)","camctl web não está ativo, usando a lista offline (inicie camctl web)"});
         M.put("rulesOffline", new String[]{"离线","offline","офлайн","hors ligne","オフライン","offline","sin conexión","offline"});
+        M.put("rulesScanning", new String[]{"正在扫描…","scanning…","сканирование…","analyse…","スキャン中…","wird gescannt…","escaneando…","verificando…"});
     }
 
 

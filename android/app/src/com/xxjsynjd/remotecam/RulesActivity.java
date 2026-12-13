@@ -2,6 +2,7 @@ package com.xxjsynjd.remotecam;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.ProgressDialog;
 import android.content.DialogInterface;
 import android.graphics.Color;
 import android.os.Bundle;
@@ -405,7 +406,42 @@ public class RulesActivity extends Activity {
         }
     }
 
+    private android.app.ProgressDialog scanDlg;
+
+    /** 扫描期的等待框 */
+    private void showScan(final String path) {
+        runOnUiThread(new Runnable() {
+            @Override public void run() {
+                hideScanNow();
+                scanDlg = new android.app.ProgressDialog(RulesActivity.this);
+                scanDlg.setMessage(L.t("rulesScanning") + "\n" + path);
+                scanDlg.setIndeterminate(true);
+                scanDlg.setCancelable(true);
+                scanDlg.setCanceledOnTouchOutside(false);
+                try { scanDlg.show(); } catch (Throwable ignored) {}
+            }
+        });
+    }
+
+    private void hideScan() {
+        runOnUiThread(new Runnable() {
+            @Override public void run() { hideScanNow(); }
+        });
+    }
+
+    private void hideScanNow() {
+        if (scanDlg != null) {
+            try { if (scanDlg.isShowing()) scanDlg.dismiss(); } catch (Throwable ignored) {}
+            scanDlg = null;
+        }
+    }
+
     private void browseRemote(final EditText addr, final String path) {
+        showScan(path);
+        browseRemote0(addr, path);
+    }
+
+    private void browseRemote0(final EditText addr, final String path) {
         new Thread(new Runnable() {
             @Override public void run() {
                 String viaIntent = TermuxFs.list(RulesActivity.this, path, 4500);
@@ -413,6 +449,7 @@ public class RulesActivity extends Activity {
                 final String body = viaIntent;
                 runOnUiThread(new Runnable() {
                     @Override public void run() {
+                        hideScanNow();
                         if (body == null || body.trim().isEmpty()) {
                             Toast.makeText(RulesActivity.this, L.t("rulesFsOffline"), Toast.LENGTH_LONG).show();
                             browseFallbackList(addr);
