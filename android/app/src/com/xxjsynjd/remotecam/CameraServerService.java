@@ -55,9 +55,24 @@ public class CameraServerService extends Service implements HttpServer.Host {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        if (intent != null && "stop".equals(intent.getAction())) {
+        String act = intent == null ? null : intent.getAction();
+        if ("stop".equals(act)) {
             DiagLog.log("收到停止指令");
             stopEverything();
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        // 无头拉起（camctl startservice / am start-foreground-service）走这里：
+        // 没有相机权限就先占位通知再退出，避免在无人看着的时候反复报错
+        if (!hasCameraPermission(this)) {
+            DiagLog.log("无相机权限，无头启动中止；请在 APP 里授权");
+            createChannel();
+            startForeground(NOTI_ID, buildNotification("缺少相机权限，请在 APP 里授权"));
+            if (Build.VERSION.SDK_INT >= 24) {
+                stopForeground(STOP_FOREGROUND_REMOVE);
+            } else {
+                stopForeground(true);
+            }
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -162,6 +177,22 @@ public class CameraServerService extends Service implements HttpServer.Host {
             }
         }, "watchdog");
         watchdog.start();
+    }
+
+    /** 给 HTTP /api/stop 用：回到主线程再收摊，避免在 IO 线程里动采集状态 */
+    public boolean requestStop() {
+        if (!running) {
+            stopSelf();
+            return false;
+        }
+        new android.os.Handler(android.os.Looper.getMainLooper()).post(new Runnable() {
+            @Override
+            public void run() {
+                stopEverything();
+                stopSelf();
+            }
+        });
+        return true;
     }
 
     private void stopEverything() {

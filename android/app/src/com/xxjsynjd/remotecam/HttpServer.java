@@ -35,6 +35,7 @@ public class HttpServer {
         String applyConfig(String cam, String preset, String quality, String port,
                           String mode, String fps, String rot);
         String logTail(int maxChars);
+        boolean requestStop();
         Context context();
     }
 
@@ -133,6 +134,11 @@ public class HttpServer {
             } else if ("/api/status".equals(route)) {
                 send(s, "application/json; charset=utf-8",
                         host.statusJson().getBytes("UTF-8"), true);
+            } else if ("/api/stop".equals(route)) {
+                // 供 camctl stopservice 用：让服务自己走 stopEverything + stopSelf
+                boolean want = host.requestStop();
+                send(s, "text/plain; charset=utf-8",
+                        (want ? "stopping" : "not running").getBytes("UTF-8"), true);
             } else if ("/api/log".equals(route)) {
                 send(s, "text/plain; charset=utf-8",
                         host.logTail(24000).getBytes("UTF-8"), true);

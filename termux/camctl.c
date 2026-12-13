@@ -1049,6 +1049,104 @@ static int cmd_obs(int argc, char **argv)
 	return 2;
 }
 
+/* ------------------------------------------------------------------ service */
+/* 无头拉起 APP 的摄像头服务：am start-foreground-service，不需要点界面 */
+static const char *CAM_SVC = "com.xxjsynjd.remotecam/.CameraServerService";
+
+static int cam_running(void)
+{
+	char *b; size_t n;
+	int rc = http_req("GET", "/api/status", NULL, &b, &n, 3000);
+	if (rc != 200) { free(b); return -1; }
+	int r = json_bool(b, "running", 0);
+	free(b);
+	return r;
+}
+
+static int am_exec(const char *sub, const char *act, char *out, size_t on)
+{
+	char *argv[10];
+	int i = 0;
+	argv[i++] = (char *)"am";
+	argv[i++] = (char *)sub;
+	argv[i++] = (char *)"-n";
+	argv[i++] = (char *)CAM_SVC;
+	if (act) {
+		argv[i++] = (char *)"-a";
+		argv[i++] = (char *)act;
+	}
+	argv[i] = NULL;
+	return exec_capture(argv, out, on);
+}
+
+static int cmd_service_start(void)
+{
+	int st = cam_running();
+	if (st == 1) {
+		of("%s\n", OKC("摄像头服务已在运行，不用重复拉。"));
+		return 0;
+	}
+	char out[2048];
+	int rc = am_exec("start-foreground-service", "start", out, sizeof out);
+	if (rc != 0) {
+		of("%s\n", ERC("am 拉起失败（返回 %d）："), rc);
+		of("%s\n", DMC(out));
+		return 1;
+	}
+	of("%s\n", DMC("已下发启动指令，等采集就绪…"));
+	for (int i = 0; i < 20; i++) {
+		struct timespec ts = {0, 500000000L};
+		nanosleep(&ts, NULL);
+		if (cam_running() == 1) {
+			char *b; size_t n;
+			char ip[64] = "";
+			if (http_req("GET", "/api/status", NULL, &b, &n, 3000) == 200) {
+				json_str(b, "ip", ip, sizeof ip);
+				of("%s %s\n", OKC("● 已启动"), BDC(ip));
+				of("  %dx%d  %.0f fps  端口 %.0f  客户端 %.0f\n",
+				   (int)json_num(b, "width", 0), (int)json_num(b, "height", 0),
+				   json_num(b, "fps", 0), json_num(b, "port", 0),
+				   json_num(b, "clients", 0));
+				free(b);
+			}
+			return 0;
+		}
+	}
+	of("%s\n", WNC("指令已下发，但采集没起来。"));
+	of("%s\n", DMC("  多半是没相机权限或传感器被占用；camctl log 看原因"));
+	return 1;
+}
+
+static int cmd_service_stop(void)
+{
+	if (cam_running() != 1) {
+		of("%s\n", DMC("服务本来就没在运行。"));
+		return 0;
+	}
+	/* 优先让服务自己收摊（/api/stop），旧版本没有这个端点再退回 intent */
+	char *b; size_t n;
+	int rc = http_req("GET", "/api/stop", NULL, &b, &n, 5000);
+	int api_ok = (rc == 200);
+	free(b);
+	if (api_ok) {
+		of("%s\n", OKC("已请求服务自行停止。"));
+	} else {
+		of("%s\n", WNC("这个 APP 版本还没有 /api/stop，回退到 intent 停止。"));
+		char out[2048];
+		am_exec("start-foreground-service", "stop", out, sizeof out);
+	}
+	for (int i = 0; i < 25; i++) {
+		struct timespec ts = {0, 300000000L};
+		nanosleep(&ts, NULL);
+		if (cam_running() != 1) {
+			of("%s\n", DMC("  服务已停，端口已释放。"));
+			return 0;
+		}
+	}
+	of("%s\n", ERC("没停下来：请把 APP 升到 1.6.9（带 /api/stop），或手动关掉 APP。"));
+	return 1;
+}
+
 /* ------------------------------------------------------------------ doctor */
 static int cmd_doctor(int argc, char **argv)
 {
@@ -1101,6 +1199,9 @@ static const char *CMD_HELP =
 "\n"
 "  status                      看运行状态\n"
 "  url                         打印 OBS / 快照 / 网页地址\n"
+"  startservice                无头拉起 APP 摄像头服务（不用点界面）\n"
+"  stopservice                 停止该服务\n"
+"  restartservice              先停再起\n"
 "  config -q 85 -f 20          改参数（-c 摄像头 -p 档位 -q 质量 -m 模式 -f 帧率 -r 方向 -P 端口）\n"
 "  log                         最近 200 行日志\n"
 "  log -f                      持续跟踪（Ctrl+C 退出）\n"
@@ -1150,6 +1251,7 @@ static int run_cmd(int argc, char **argv);
 /* 白名单子命令 */
 static const char *ALLOW[] = {
 	"status", "config", "log", "snap", "url", "update-app", "plugin", "obs",
+	"startservice", "stopservice", "restartservice",
 	"doctor", "help", "?", "-h", "--help", NULL
 };
 
@@ -1346,6 +1448,14 @@ static int run_cmd(int argc, char **argv)
 	if (!strcmp(c, "plugin")) return cmd_plugin(argc, argv);
 	if (!strcmp(c, "obs")) return cmd_obs(argc, argv);
 	if (!strcmp(c, "doctor")) return cmd_doctor(argc, argv);
+	if (!strcmp(c, "startservice")) return cmd_service_start();
+	if (!strcmp(c, "stopservice")) return cmd_service_stop();
+	if (!strcmp(c, "restartservice")) {
+		cmd_service_stop();
+		struct timespec ts = {2, 0};
+		nanosleep(&ts, NULL);
+		return cmd_service_start();
+	}
 	if (!strcmp(c, "web")) return cmd_web(argc, argv);
 	of("%s\n", ERC("不认识的命令，输入 help"));
 	return 2;
