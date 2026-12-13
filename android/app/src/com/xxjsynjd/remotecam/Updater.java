@@ -51,44 +51,35 @@ public final class Updater {
             public void run() {
                 String tag = null, html = REPO_URL, apk = null, apkName = null, err = null, body = null;
                 try {
-                    HttpURLConnection c = (HttpURLConnection) new URL(API).openConnection();
-                    c.setConnectTimeout(8000);
-                    c.setReadTimeout(10000);
-                    c.setRequestProperty("Accept", "application/vnd.github+json");
-                    c.setRequestProperty("User-Agent", "CameraStreamingService");
-                    int code = c.getResponseCode();
-                    if (code == 404) {
-                        err = L.t("仓库里还没有发布版本（Release）",
-                                "No release published in the repository yet");
-                    } else if (code != 200) {
-                        err = L.t("检查更新失败：HTTP " + code,
-                                "Update check failed: HTTP " + code);
+                    Object[] r = viaApi();
+                    if (r != null) {
+                        tag = (String) r[0];
+                        html = (String) r[1];
+                        apk = (String) r[2];
+                        apkName = (String) r[3];
+                        body = (String) r[4];
                     } else {
-                        BufferedReader r = new BufferedReader(
-                                new InputStreamReader(c.getInputStream(), "UTF-8"));
-                        StringBuilder sb = new StringBuilder();
-                        String ln;
-                        while ((ln = r.readLine()) != null) sb.append(ln);
-                        r.close();
-                        JSONObject o = new JSONObject(sb.toString());
-                        tag = o.optString("tag_name", "");
-                        html = o.optString("html_url", REPO_URL);
-                        body = o.optString("body", "");
-                        JSONArray as = o.optJSONArray("assets");
-                        if (as != null) {
-                            for (int i = 0; i < as.length(); i++) {
-                                JSONObject a = as.getJSONObject(i);
-                                String n = a.optString("name", "");
-                                if (n.toLowerCase().endsWith(".apk")) {
-                                    apk = a.optString("browser_download_url", "");
-                                    apkName = n;
-                                    break;
-                                }
-                            }
-                        }
+                        Object[] w = viaWeb();
+                        tag = (String) w[0];
+                        apk = (String) w[1];
+                        apkName = "CameraStreamingService.apk";
+                        html = REPO_URL + "/releases/tag/" + tag;
                     }
                 } catch (Exception e) {
-                    err = L.t("检查更新失败：" + msg(e), "Update check failed: " + msg(e));
+                    try {
+                        Object[] w = viaWeb();
+                        tag = (String) w[0];
+                        apk = (String) w[1];
+                        apkName = "CameraStreamingService.apk";
+                        html = REPO_URL + "/releases/tag/" + tag;
+                    } catch (Exception e2) {
+                        err = L.t("检查更新失败：" + msg(e2), "Update check failed: " + msg(e2));
+                    }
+                }
+                if (tag == null || tag.length() == 0) {
+                    if (err == null)
+                        err = L.t("仓库里还没有发布版本（Release）",
+                                "No release published in the repository yet");
                 }
 
                 final String ft = tag, fh = html, fa = apk, fn = apkName, fe = err, fb = body;
@@ -109,6 +100,62 @@ public final class Updater {
                 });
             }
         }).start();
+    }
+
+    /** GitHub API：拿 tag / 说明 / 资产。限流或失败返回 null，交给 viaWeb 兜底 */
+    private static Object[] viaApi() throws Exception {
+        HttpURLConnection c = (HttpURLConnection) new URL(API).openConnection();
+        c.setConnectTimeout(8000);
+        c.setReadTimeout(10000);
+        c.setRequestProperty("Accept", "application/vnd.github+json");
+        c.setRequestProperty("User-Agent", "CameraStreamingService");
+        int code = c.getResponseCode();
+        if (code != 200) return null;
+        BufferedReader r = new BufferedReader(new InputStreamReader(c.getInputStream(), "UTF-8"));
+        StringBuilder sb = new StringBuilder();
+        String ln;
+        while ((ln = r.readLine()) != null) sb.append(ln);
+        r.close();
+        JSONObject o = new JSONObject(sb.toString());
+        String tag = o.optString("tag_name", "");
+        if (tag.length() == 0) return null;
+        String html = o.optString("html_url", REPO_URL);
+        String body = o.optString("body", "");
+        String apk = null, apkName = null;
+        JSONArray as = o.optJSONArray("assets");
+        if (as != null) {
+            for (int i = 0; i < as.length(); i++) {
+                JSONObject a = as.getJSONObject(i);
+                String n = a.optString("name", "");
+                if (n.toLowerCase().endsWith(".apk")) {
+                    apk = a.optString("browser_download_url", "");
+                    apkName = n;
+                    break;
+                }
+            }
+        }
+        return new Object[]{tag, html, apk, apkName, body};
+    }
+
+    /**
+     * 不走 API 的兜底：跟 releases/latest 的 302 重定向拿到 tag，
+     * 下载走固定资产名，不受 60 次/小时的未认证限流影响。
+     */
+    private static Object[] viaWeb() throws Exception {
+        HttpURLConnection c = (HttpURLConnection) new URL(REPO_URL + "/releases/latest").openConnection();
+        c.setInstanceFollowRedirects(true);
+        c.setConnectTimeout(8000);
+        c.setReadTimeout(10000);
+        c.setRequestProperty("User-Agent", "CameraStreamingService");
+        c.getResponseCode();
+        String u = c.getURL().toString();
+        c.disconnect();
+        String tag = "";
+        int i = u.indexOf("/tag/");
+        if (i > 0) tag = java.net.URLDecoder.decode(u.substring(i + 5), "UTF-8");
+        if (tag.length() == 0) throw new Exception("no tag in " + u);
+        return new Object[]{tag,
+                REPO_URL + "/releases/latest/download/CameraStreamingService.apk"};
     }
 
     private static void showNew(final Activity act, String cur, String tag,
