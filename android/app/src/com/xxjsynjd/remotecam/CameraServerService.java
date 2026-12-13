@@ -51,6 +51,19 @@ public class CameraServerService extends Service implements HttpServer.Host {
         Acl.init(this);
         Rules.init(this);
         DiagLog.log("服务创建");
+        /* 探一次：APP 能不能借 Termux 的外部执行通道列目录 */
+        new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    String probe = TermuxFs.list(getApplicationContext(),
+                            "/data/data/com.termux/files/usr/bin", 5000);
+                    int n = probe == null ? -1 : probe.split("\n").length;
+                    DiagLog.log("TermuxFs 探测：外部执行 " + (n < 0 ? "不可用" : "可用，条目 " + n));
+                } catch (Throwable t) {
+                    DiagLog.log("TermuxFs 探测异常：" + t);
+                }
+            }
+        }).start();
     }
 
     // ---------------- 生命周期 ----------------
