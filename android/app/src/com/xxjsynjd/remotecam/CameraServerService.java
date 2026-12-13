@@ -83,11 +83,13 @@ public class CameraServerService extends Service implements HttpServer.Host {
         if (!hasCameraPermission(this)) {
             DiagLog.log("无相机权限，无头启动中止；请在 APP 里授权");
             createChannel();
-            startForeground(NOTI_ID, buildNotification("缺少相机权限，请在 APP 里授权"));
-            if (Build.VERSION.SDK_INT >= 24) {
-                stopForeground(STOP_FOREGROUND_REMOVE);
-            } else {
-                stopForeground(true);
+            boolean fgOk = startForegroundSafe(NOTI_ID, buildNotification("缺少相机权限，请在 APP 里授权"));
+            if (fgOk) {
+                if (Build.VERSION.SDK_INT >= 24) {
+                    stopForeground(STOP_FOREGROUND_REMOVE);
+                } else {
+                    stopForeground(true);
+                }
             }
             stopSelf();
             return START_NOT_STICKY;
@@ -97,6 +99,24 @@ public class CameraServerService extends Service implements HttpServer.Host {
     }
 
     /** 把实际端口写到公共目录，camctl 就不用每台设备手打 -P */
+
+    /** Android 12+ 从后台启动前台服务会被拒；捕获后给明确指引，别让服务直接崩 */
+    private boolean startForegroundSafe(int id, android.app.Notification n) {
+        try {
+            startForeground(id, n);
+            return true;
+        } catch (Throwable t) {
+            DiagLog.log("前台服务被系统拒绝：" + t);
+            DiagLog.log("→ 需要在系统里给「显示在其他应用上层」和「电池优化豁免」，或先手动打开 APP 一次再拉起");
+            try {
+                android.app.NotificationManager nm =
+                        (android.app.NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+                if (nm != null) nm.notify(1002, buildNotification("后台启动被系统拦截：请授予悬浮窗/电池豁免，或手动打开 APP"));
+            } catch (Throwable ignored) {}
+            return false;
+        }
+    }
+
     private void writePortHint(int port) {
         try {
             java.io.File f = new java.io.File("/sdcard/CamStream/port.txt");
@@ -112,7 +132,11 @@ public class CameraServerService extends Service implements HttpServer.Host {
 
     private void startEverything() {
         createChannel();
-        startForeground(NOTI_ID, buildNotification("正在启动…"));
+        if (!startForegroundSafe(NOTI_ID, buildNotification("正在启动…"))) {
+            DiagLog.log("前台服务被拒，放弃本次启动");
+            stopSelf();
+            return;
+        }
 
         PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
         if (pm != null) {

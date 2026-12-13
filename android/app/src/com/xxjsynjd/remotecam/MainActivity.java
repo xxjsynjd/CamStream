@@ -111,18 +111,39 @@ public class MainActivity extends Activity {
         // 后台弹窗需要「显示在其他应用上层」，否则系统会把授权对话框静默丢掉
         if (Build.VERSION.SDK_INT >= 23) {
             Button popupBtn = new Button(this);
-            boolean can = android.provider.Settings.canDrawOverlays(this);
-            popupBtn.setText(can ? L.t("allowPopup") + "  ✓" : L.t("allowPopup"));
+            refreshFgsBtn(popupBtn);
             popupBtn.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
                     try {
-                        android.content.Intent i = new android.content.Intent(
-                                android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                android.net.Uri.parse("package:" + getPackageName()));
-                        startActivity(i);
+                        if (!android.provider.Settings.canDrawOverlays(MainActivity.this)) {
+                            startActivity(new android.content.Intent(
+                                    android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                    android.net.Uri.parse("package:" + getPackageName())));
+                            return;
+                        }
+                        android.os.PowerManager pm = (android.os.PowerManager) getSystemService(POWER_SERVICE);
+                        if (pm != null && !pm.isIgnoringBatteryOptimizations(getPackageName())) {
+                            try {
+                                startActivity(new android.content.Intent(
+                                        android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                        android.net.Uri.parse("package:" + getPackageName())));
+                            } catch (Exception e) {
+                                startActivity(new android.content.Intent(
+                                        android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+                            }
+                            return;
+                        }
+                        /* 悬浮窗 + 电池都给了，最后带他去 MIUI 自启动页 */
+                        try {
+                            startActivity(new android.content.Intent().setComponent(
+                                    new android.content.ComponentName("com.miui.securitycenter",
+                                            "com.miui.permcenter.autostart.AutoStartManagementActivity")));
+                        } catch (Exception e) {
+                            DiagLog.log("已就绪，自启动页打不开：" + e);
+                        }
                     } catch (Exception e) {
-                        DiagLog.log("打不开悬浮窗设置：" + e);
+                        DiagLog.log("打开授权设置失败：" + e);
                     }
                 }
             });
@@ -228,5 +249,14 @@ public class MainActivity extends Activity {
                     + DiagLog.path());
             sdStatusView.setTextColor(Color.parseColor(ok ? "#6EE7A8" : "#F0B429"));
         }
+    }
+
+    /** 后台启动服务的三项前提：悬浮窗、电池豁免（MIUI 还要自启动） */
+    private void refreshFgsBtn(Button b) {
+        boolean ov = android.provider.Settings.canDrawOverlays(this);
+        boolean batt = false;
+        android.os.PowerManager pm = (android.os.PowerManager) getSystemService(POWER_SERVICE);
+        if (pm != null) batt = pm.isIgnoringBatteryOptimizations(getPackageName());
+        b.setText("后台启动授权：悬浮窗" + (ov ? " ✓" : " ✗") + " / 电池" + (batt ? " ✓" : " ✗"));
     }
 }
