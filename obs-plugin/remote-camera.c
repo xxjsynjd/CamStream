@@ -102,6 +102,10 @@ static void rc_set_recv_timeout(rc_sock_t fd, int sec)
 #  define OBS_TEXT_INFO OBS_TEXT_DEFAULT
 #endif
 
+/* 语言判定（定义在文件后段，这里先声明，供属性面板提前调用） */
+static bool rc_zh(void);
+static const char *rc_tr(const char *zh, const char *en);
+
 #define RC_ID "remote_camera_source"
 #define RC_MAX_BUF (8 * 1024 * 1024)
 
@@ -461,7 +465,7 @@ static obs_property_t *rc_add_cfg_list(obs_properties_t *props, const char *name
 {
 	obs_property_t *p = obs_properties_add_list(
 		props, name, label, OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
-	obs_property_list_add_string(p, "保持不变", "");
+	obs_property_list_add_string(p, rc_tr("保持不变", "Keep unchanged"), "");
 	obs_property_set_modified_callback(p, rc_on_cfg_modified);
 	return p;
 }
@@ -816,6 +820,19 @@ static void rc_start_thread(struct rc_data *ctx)
 
 /* ---------------- obs 接口 ---------------- */
 
+static bool rc_zh(void)
+{
+	const char *loc = obs_get_locale();
+	if (!loc || !loc[0])
+		loc = getenv("LANG");
+	return loc && strncmp(loc, "zh", 2) == 0;
+}
+
+static const char *rc_tr(const char *zh, const char *en)
+{
+	return rc_zh() ? zh : en;
+}
+
 static const char *rc_get_name(void *unused)
 {
 	UNUSED_PARAMETER(unused);
@@ -950,40 +967,46 @@ static obs_properties_t *rc_get_properties(void *data)
 	obs_properties_t *props = obs_properties_create();
 
 	obs_properties_add_text(props, "url",
-				"服务端地址（http://ip:8080/video 或 tcp://ip:9000）",
+				rc_tr("服务端地址（http://ip:8080/video 或 tcp://ip:9000）",
+				      "Server URL (http://ip:8080/video or tcp://ip:9000)"),
 				OBS_TEXT_DEFAULT);
 
 	obs_properties_add_bool(
 		props, "log_feed",
-		"主动抓服务端日志（/api/log/stream）→ 打到 OBS 日志和 Termux 终端");
+		rc_tr("主动抓服务端日志（/api/log/stream）→ 打到 OBS 日志和 Termux 终端",
+		      "Pull server log (/api/log/stream) → OBS log and terminal"));
 
 	obs_properties_add_bool(
 		props, "log_err_only",
-		"只输出错误（过滤掉状态类日志，只看报错/异常/失败/看门狗）");
+		rc_tr("只输出错误（过滤掉状态类日志，只看报错/异常/失败/看门狗）",
+		      "Errors only (drop status lines, keep errors/exceptions/watchdog)"));
 
 	obs_property_t *scale = obs_properties_add_list(
-		props, "scale", "解码缩放",
+		props, "scale", rc_tr("解码缩放", "Decode scale"),
 		OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
-	obs_property_list_add_string(scale, "1/1（原尺寸，最清晰也最吃 CPU）", "1");
-	obs_property_list_add_string(scale, "1/2（推荐）", "2");
-	obs_property_list_add_string(scale, "1/4（省 CPU）", "4");
-	obs_property_list_add_string(scale, "1/8（最省）", "8");
+	obs_property_list_add_string(scale,
+				     rc_tr("1/1（原尺寸，最清晰也最吃 CPU）",
+					   "1/1 (native, sharpest, heaviest)"), "1");
+	obs_property_list_add_string(scale, rc_tr("1/2（推荐）", "1/2 (recommended)"), "2");
+	obs_property_list_add_string(scale, rc_tr("1/4（省 CPU）", "1/4 (lighter CPU)"), "4");
+	obs_property_list_add_string(scale, rc_tr("1/8（最省）", "1/8 (lightest)"), "8");
 
-	obs_properties_add_int(props, "timeout", "读超时（秒）", 1, 30, 1);
+	obs_properties_add_int(props, "timeout", rc_tr("读超时（秒）", "Read timeout (s)"), 1, 30, 1);
 
-	obs_property_t *cam = rc_add_cfg_list(props, "cfg_cam", "服务端：摄像头");
-	obs_property_list_add_string(cam, "后摄（id 0）", "0");
-	obs_property_list_add_string(cam, "前摄（id 1）", "1");
+	obs_property_t *cam = rc_add_cfg_list(props, "cfg_cam",
+					      rc_tr("服务端：摄像头", "Server: camera"));
+	obs_property_list_add_string(cam, rc_tr("后摄（id 0）", "Back (id 0)"), "0");
+	obs_property_list_add_string(cam, rc_tr("前摄（id 1）", "Front (id 1)"), "1");
 
-	obs_property_t *preset =
-		rc_add_cfg_list(props, "cfg_preset", "服务端：分辨率");
+	obs_property_t *preset = rc_add_cfg_list(
+		props, "cfg_preset", rc_tr("服务端：分辨率", "Server: resolution"));
 	obs_property_list_add_string(preset, "480p", "480p");
 	obs_property_list_add_string(preset, "720p", "720p");
 	obs_property_list_add_string(preset, "1080p", "1080p");
-	obs_property_list_add_string(preset, "最高（max）", "max");
+	obs_property_list_add_string(preset, rc_tr("最高（max）", "Max"), "max");
 
-	obs_property_t *quality =
-		rc_add_cfg_list(props, "cfg_quality", "服务端：JPEG 质量");
+	obs_property_t *quality = rc_add_cfg_list(
+		props, "cfg_quality", rc_tr("服务端：JPEG 质量", "Server: JPEG quality"));
 	obs_property_list_add_string(quality, "50", "50");
 	obs_property_list_add_string(quality, "60", "60");
 	obs_property_list_add_string(quality, "70", "70");
@@ -991,36 +1014,46 @@ static obs_properties_t *rc_get_properties(void *data)
 	obs_property_list_add_string(quality, "90", "90");
 	obs_property_list_add_string(quality, "100", "100");
 
-	obs_property_t *mode = rc_add_cfg_list(props, "cfg_mode", "服务端：采集模式");
-	obs_property_list_add_string(mode, "yuv（App 内转码，稳）", "yuv");
-	obs_property_list_add_string(mode, "jpeg（HAL 直出，部分机型会崩）", "jpeg");
+	obs_property_t *mode = rc_add_cfg_list(props, "cfg_mode",
+					       rc_tr("服务端：采集模式", "Server: capture mode"));
+	obs_property_list_add_string(mode, rc_tr("yuv（App 内转码，稳）", "yuv (in-app transcode, stable)"), "yuv");
+	obs_property_list_add_string(mode, rc_tr("jpeg（HAL 直出，部分机型会崩）", "jpeg (direct HAL, may crash on some phones)"), "jpeg");
 
-	obs_property_t *fps = rc_add_cfg_list(props, "cfg_fps", "服务端：帧率上限");
+	obs_property_t *fps = rc_add_cfg_list(props, "cfg_fps",
+					      rc_tr("服务端：帧率上限", "Server: FPS limit"));
 	obs_property_list_add_string(fps, "5 fps", "5");
 	obs_property_list_add_string(fps, "10 fps", "10");
 	obs_property_list_add_string(fps, "15 fps", "15");
 	obs_property_list_add_string(fps, "20 fps", "20");
 	obs_property_list_add_string(fps, "30 fps", "30");
 
-	obs_property_t *rot = rc_add_cfg_list(props, "cfg_rot", "服务端：画面方向");
-	obs_property_list_add_string(rot, "自动（按传感器）", "auto");
+	obs_property_t *rot = rc_add_cfg_list(props, "cfg_rot",
+					      rc_tr("服务端：画面方向", "Server: rotation"));
+	obs_property_list_add_string(rot, rc_tr("自动（按传感器）", "Auto (sensor)"), "auto");
 	obs_property_list_add_string(rot, "0°", "0");
-	obs_property_list_add_string(rot, "90° 顺时针", "90");
+	obs_property_list_add_string(rot, rc_tr("90° 顺时针", "90° clockwise"), "90");
 	obs_property_list_add_string(rot, "180°", "180");
-	obs_property_list_add_string(rot, "270° 顺时针", "270");
+	obs_property_list_add_string(rot, rc_tr("270° 顺时针", "270° clockwise"), "270");
 
 	obs_properties_add_text(
 		props, "about_author",
-		"Camera Streaming Service · 作者：沈诗淳（xxjsynjd）\n"
-		"github.com/xxjsynjd/CamStream",
+		rc_tr("Camera Streaming Service · 作者：沈诗淳（xxjsynjd）\n"
+		      "github.com/xxjsynjd/CamStream",
+		      "Camera Streaming Service · by 沈诗淳 (xxjsynjd)\n"
+		      "github.com/xxjsynjd/CamStream"),
 		OBS_TEXT_INFO);
 
-	obs_properties_add_text(props, "hint",
-				"http:// 走 MJPEG（兼容 IP Webcam / mjpg-streamer）；"
-				"tcp:// 走 [4字节长度][JPEG] 裸帧。"
-				"下面几项直接调 CamStream 的 /api/config，改完服务端会重启采集，"
-				"画面断一两秒后自动重连；下拉框选完会自动回到「保持不变」。",
-				OBS_TEXT_INFO);
+	obs_properties_add_text(
+		props, "hint",
+		rc_tr("http:// 走 MJPEG（兼容 IP Webcam / mjpg-streamer）；"
+		      "tcp:// 走 [4字节长度][JPEG] 裸帧。"
+		      "下面几项直接调服务端的 /api/config，改完服务端会重启采集，"
+		      "画面断一两秒后自动重连。",
+		      "http:// streams MJPEG (works with IP Webcam / mjpg-streamer); "
+		      "tcp:// streams [4-byte length][JPEG] raw frames. "
+		      "The items below post to the server's /api/config; the server restarts "
+		      "capture and the feed reconnects in a second or two."),
+		OBS_TEXT_INFO);
 
 	return props;
 }
@@ -1101,5 +1134,6 @@ const char *obs_module_author(void)
 
 const char *obs_module_description(void)
 {
-	return "Camera streaming source for OBS (MJPEG over HTTP / length-prefixed TCP)";
+	return rc_tr("Camera Streaming Service — OBS 摄像头拉流源（MJPEG over HTTP / 长度前缀 TCP）",
+		      "Camera Streaming Service — OBS camera streaming source (MJPEG over HTTP / length-prefixed TCP)");
 }
