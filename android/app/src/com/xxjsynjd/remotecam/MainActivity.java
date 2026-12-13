@@ -37,7 +37,7 @@ public class MainActivity extends Activity {
         root.setBackgroundColor(Color.parseColor("#111318"));
 
         TextView title = new TextView(this);
-        title.setText("CamStream");
+        title.setText("Camera Streaming Service");
         title.setTextColor(Color.WHITE);
         title.setTextSize(26);
         root.addView(title);

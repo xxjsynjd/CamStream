@@ -819,7 +819,7 @@ static void rc_start_thread(struct rc_data *ctx)
 static const char *rc_get_name(void *unused)
 {
 	UNUSED_PARAMETER(unused);
-	return "远端摄像头（网络取流）";
+	return "Camera Streaming Service";
 }
 
 static void *rc_create(obs_data_t *settings, obs_source_t *source)
@@ -1011,7 +1011,7 @@ static obs_properties_t *rc_get_properties(void *data)
 
 	obs_properties_add_text(
 		props, "about_author",
-		"CamStream 远端摄像头 · 作者：沈诗淳（xxjsynjd）\n"
+		"Camera Streaming Service · 作者：沈诗淳（xxjsynjd）\n"
 		"github.com/xxjsynjd/CamStream",
 		OBS_TEXT_INFO);
 
@@ -1089,6 +1089,11 @@ bool obs_module_load(void)
 	return true;
 }
 
+const char *obs_module_name(void)
+{
+	return "Camera Streaming Service";
+}
+
 const char *obs_module_author(void)
 {
 	return "沈诗淳（xxjsynjd）";
@@ -1096,5 +1101,5 @@ const char *obs_module_author(void)
 
 const char *obs_module_description(void)
 {
-	return "网络摄像头接收源（MJPEG over HTTP / 裸 TCP 长度前缀）";
+	return "Camera streaming source for OBS (MJPEG over HTTP / length-prefixed TCP)";
 }
