@@ -9,6 +9,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.LinearLayout;
+import android.widget.SeekBar;
 import android.widget.TextView;
 
 /**
@@ -95,8 +96,80 @@ public class AuthActivity extends Activity {
         root.addView(deny, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
+        // 底部：提醒时机（滑块）+ 为什么看到这条通知（超链接）
+        TextView when = new TextView(this);
+        when.setText(L.t("aclWhen"));
+        when.setTextSize(13f);
+        when.setTextColor(0xff1a73e8);
+        when.setPadding(0, pad / 2, 0, pad / 2);
+        when.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) { showLevelDialog(); }
+        });
+        root.addView(when);
+
+        TextView why = new TextView(this);
+        why.setText(L.t("aclWhy"));
+        why.setTextSize(13f);
+        why.setTextColor(0xff1a73e8);
+        why.setPaintFlags(why.getPaintFlags() | android.graphics.Paint.UNDERLINE_TEXT_FLAG);
+        why.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                new android.app.AlertDialog.Builder(AuthActivity.this)
+                        .setTitle(L.t("aclWhy"))
+                        .setMessage(L.t("aclWhyBody"))
+                        .setPositiveButton(L.t("ok"), null)
+                        .show();
+            }
+        });
+        root.addView(why);
+
         setContentView(root);
         h.postDelayed(tick, 1000);
+    }
+
+    private void showLevelDialog() {
+        final int cur = getSharedPreferences("acl", MODE_PRIVATE).getInt("notify_level", 1);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pad = (int) (getResources().getDisplayMetrics().density * 16);
+        box.setPadding(pad, pad, pad, pad);
+
+        final TextView label = new TextView(this);
+        label.setText(levelName(cur));
+        box.addView(label);
+
+        SeekBar sb = new SeekBar(this);
+        sb.setMax(3);
+        sb.setProgress(cur);
+        sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar s, int p, boolean fromUser) { label.setText(levelName(p)); }
+            @Override public void onStartTrackingTouch(SeekBar s) {}
+            @Override public void onStopTrackingTouch(SeekBar s) {}
+        });
+        box.addView(sb);
+
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(L.t("aclWhen"))
+                .setView(box)
+                .setPositiveButton(L.t("ok"), new android.content.DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(android.content.DialogInterface d, int w) {
+                        getSharedPreferences("acl", MODE_PRIVATE).edit()
+                                .putInt("notify_level", sb.getProgress()).apply();
+                        DiagLog.log("授权提醒时机改为 " + sb.getProgress());
+                    }
+                })
+                .setNegativeButton(L.t("cancel"), null)
+                .show();
+    }
+
+    private String levelName(int p) {
+        if (p <= 0) return L.t("aclLevel0");
+        if (p == 1) return L.t("aclLevel1");
+        if (p == 2) return L.t("aclLevel2");
+        return L.t("aclLevel3");
     }
 
     private void done(int r) {

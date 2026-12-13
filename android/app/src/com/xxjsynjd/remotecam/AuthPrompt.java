@@ -124,13 +124,24 @@ public final class AuthPrompt {
 
     private static void notifyAsk(Context ctx, String k, String ip, String ua, boolean silentTitle) {
         try {
+            int lvl = ctx.getSharedPreferences("acl", Context.MODE_PRIVATE).getInt("notify_level", 1);
+            if (lvl <= 0) {
+                DiagLog.log("提醒时机设为不通知，跳过通知栏");
+                return;
+            }
             NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm == null) return;
             if (Build.VERSION.SDK_INT >= 26) {
-                // 静默渠道：进通知栏、不响铃、不震动、不弹横幅
-                NotificationChannel ch = new NotificationChannel(CH, "Access", NotificationManager.IMPORTANCE_LOW);
-                ch.setSound(null, null);
-                ch.enableVibration(false);
+                // 四个渠道对应滑块四档，importance 在渠道创建时确定
+                String id = "acl_l" + lvl;
+                int imp = lvl >= 3 ? NotificationManager.IMPORTANCE_HIGH
+                        : (lvl == 2 ? NotificationManager.IMPORTANCE_DEFAULT
+                        : NotificationManager.IMPORTANCE_LOW);
+                NotificationChannel ch = new NotificationChannel(id, "Access", imp);
+                if (lvl <= 1) {
+                    ch.setSound(null, null);
+                    ch.enableVibration(false);
+                }
                 ch.setShowBadge(true);
                 nm.createNotificationChannel(ch);
                 try { nm.deleteNotificationChannel("acl"); } catch (Exception ignored) {}
@@ -142,8 +153,9 @@ public final class AuthPrompt {
             PendingIntent po = action(ctx, k, RESULT_ONCE, 1);
             PendingIntent pd = action(ctx, k, RESULT_DENY, 2);
 
+            final String CHID = "acl_l" + Math.max(1, lvl);
             Notification.Builder b = (Build.VERSION.SDK_INT >= 26)
-                    ? new Notification.Builder(ctx, CH) : new Notification.Builder(ctx);
+                    ? new Notification.Builder(ctx, CHID) : new Notification.Builder(ctx);
             b.setSmallIcon(android.R.drawable.ic_menu_camera)
                     .setContentTitle(title)
                     .setContentText(text)
