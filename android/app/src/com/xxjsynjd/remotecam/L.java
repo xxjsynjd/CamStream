@@ -105,6 +105,15 @@ public final class L {
         M.put("rulesDeleteConfirm", new String[]{"确定删除 ","Delete ","Удалить ","Supprimer ","削除しますか： ","Löschen: ","Eliminar ","Excluir "});
         M.put("rulesSettings", new String[]{"设置","Settings","Настройки","Réglages","設定","Einstellungen","Ajustes","Configurações"});
         M.put("rulesOutBlocked", new String[]{"被出站规则拒绝","Blocked by an outbound rule","Заблокировано исходящим правилом","Bloqué par une règle sortante","送信規則でブロック","Durch ausgehende Regel blockiert","Bloqueado por regla saliente","Bloqueado por regra de saída"});
+        M.put("rulesFilter", new String[]{"筛选条件","Filter by","Условие отбора","Filtrer par","絞り込み条件","Filter nach","Filtrar por","Filtrar por"});
+        M.put("rulesKindWeb", new String[]{"网站","Website","Сайт","Site web","ウェブサイト","Website","Sitio web","Site"});
+        M.put("rulesKindProgram", new String[]{"程序","Program","Программа","Programme","プログラム","Programm","Programa","Programa"});
+        M.put("rulesBrowse", new String[]{"浏览","Browse","Обзор","Parcourir","参照","Durchsuchen","Examinar","Procurar"});
+        M.put("rulesBrowseTermux", new String[]{"Termux 二进制列表","Termux binaries","Список бинарников Termux","Binaires Termux","Termux のバイナリ一覧","Termux-Binärdateien","Binarios de Termux","Binários do Termux"});
+        M.put("rulesBrowseLocal", new String[]{"本地文件（/sdcard/CamStream）","Local files (/sdcard/CamStream)","Локальные файлы (/sdcard/CamStream)","Fichiers locaux (/sdcard/CamStream)","ローカルファイル（/sdcard/CamStream）","Lokale Dateien (/sdcard/CamStream)","Archivos locales (/sdcard/CamStream)","Arquivos locais (/sdcard/CamStream)"});
+        M.put("rulesProgramHint", new String[]{"/data/data/com.termux/files/usr/bin/curl","/data/data/com.termux/files/usr/bin/curl","/data/data/com.termux/files/usr/bin/curl","/data/data/com.termux/files/usr/bin/curl","/data/data/com.termux/files/usr/bin/curl","/data/data/com.termux/files/usr/bin/curl","/data/data/com.termux/files/usr/bin/curl","/data/data/com.termux/files/usr/bin/curl"});
+        M.put("rulesBinListMissing", new String[]{"还没有二进制清单：先在 camctl 里执行 binlist","No binary list yet — run binlist in camctl","Списка ещё нет: выполните binlist в camctl","Pas encore de liste : lancez binlist dans camctl","一覧がありません：camctl で binlist を実行","Noch keine Liste: binlist in camctl ausführen","Aún no hay lista: ejecuta binlist en camctl","Ainda sem lista: rode binlist no camctl"});
+        M.put("rulesUp", new String[]{"上一级","up","вверх","niveau supérieur","上位","übergeordnet","subir","subir"});
     }
 
 

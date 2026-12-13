@@ -260,10 +260,52 @@ public class RulesActivity extends Activity {
         name.setText(r.name);
         box.addView(name);
 
+        // 筛选条件：网站（按域名/IP）/ 程序（按 Termux 里的二进制路径）
+        TextView fl = new TextView(this);
+        fl.setText(L.t("rulesFilter"));
+        fl.setTextSize(13f);
+        fl.setPadding(0, 10, 0, 2);
+        box.addView(fl);
+
+        final RadioGroup kg = new RadioGroup(this);
+        kg.setOrientation(RadioGroup.HORIZONTAL);
+        RadioButton kw = new RadioButton(this);
+        kw.setText(L.t("rulesKindWeb"));
+        kw.setId(200);
+        RadioButton kp = new RadioButton(this);
+        kp.setText(L.t("rulesKindProgram"));
+        kp.setId(201);
+        kg.addView(kw);
+        kg.addView(kp);
+        kg.check(r.kind == Rules.KIND_PROGRAM ? 201 : 200);
+        box.addView(kg);
+
+        LinearLayout addrRow = new LinearLayout(this);
+        addrRow.setOrientation(LinearLayout.HORIZONTAL);
         final EditText addr = new EditText(this);
-        addr.setHint(L.t("rulesAddrHint"));
         addr.setText(r.addr);
-        box.addView(addr);
+        addrRow.addView(addr, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        final Button browse = new Button(this);
+        browse.setText(L.t("rulesBrowse"));
+        browse.setVisibility(r.kind == Rules.KIND_PROGRAM ? View.VISIBLE : View.GONE);
+        browse.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) { browseFor(addr); }
+        });
+        addrRow.addView(browse);
+        box.addView(addrRow);
+
+        addr.setHint(r.kind == Rules.KIND_PROGRAM ? L.t("rulesProgramHint") : L.t("rulesAddrHint"));
+        kg.setOnCheckedChangeListener(new RadioGroup.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(RadioGroup g, int id) {
+                boolean prog = (id == 201);
+                browse.setVisibility(prog ? View.VISIBLE : View.GONE);
+                addr.setHint(prog ? L.t("rulesProgramHint") : L.t("rulesAddrHint"));
+            }
+        });
 
         final EditText ports = new EditText(this);
         ports.setHint(L.t("rulesPortsHint"));
@@ -311,12 +353,100 @@ public class RulesActivity extends Activity {
                         if (r.ports.length() == 0) r.ports = "*";
                         r.note = note.getText().toString();
                         r.enabled = en.isChecked();
+                        r.kind = (kg.getCheckedRadioButtonId() == 201)
+                                ? Rules.KIND_PROGRAM : Rules.KIND_WEB;
                         int id = rg.getCheckedRadioButtonId();
                         r.action = id == 100 ? Rules.ALLOW : (id == 101 ? Rules.DENY : Rules.ASK);
                         if (index >= 0) Rules.set(index, r);
                         else Rules.add(r);
                         DiagLog.log("规则保存：" + r.name + " dir=" + r.dir + " act=" + r.action);
                         render();
+                    }
+                })
+                .setNegativeButton(L.t("cancel"), null)
+                .show();
+    }
+
+    /** 浏览：Termux 二进制清单（camctl binlist 生成）/ 本地文件 */
+    private void browseFor(final EditText addr) {
+        String[] src = {L.t("rulesBrowseTermux"), L.t("rulesBrowseLocal")};
+        new AlertDialog.Builder(this)
+                .setTitle(L.t("rulesBrowse"))
+                .setItems(src, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        if (w == 0) browseTermuxBin(addr);
+                        else browseDir(addr, "/sdcard/CamStream");
+                    }
+                })
+                .setNegativeButton(L.t("cancel"), null)
+                .show();
+    }
+
+    private void browseTermuxBin(final EditText addr) {
+        File f = new File("/sdcard/CamStream/bin-list.txt");
+        if (!f.exists()) {
+            Toast.makeText(this, L.t("rulesBinListMissing"), Toast.LENGTH_LONG).show();
+            return;
+        }
+        try {
+            FileInputStream in = new FileInputStream(f);
+            byte[] buf = new byte[(int) f.length()];
+            int n = in.read(buf);
+            in.close();
+            String[] lines = new String(buf, 0, Math.max(0, n), "UTF-8").split("\n");
+            final String prefix = "/data/data/com.termux/files/usr/bin/";
+            java.util.ArrayList<String> names = new java.util.ArrayList<String>();
+            for (String ln : lines) {
+                String t = ln.trim();
+                if (t.length() > 0) names.add(t);
+            }
+            final String[] items = names.toArray(new String[names.size()]);
+            new AlertDialog.Builder(this)
+                    .setTitle(L.t("rulesBrowseTermux") + " (" + items.length + ")")
+                    .setItems(items, new DialogInterface.OnClickListener() {
+                        @Override
+                        public void onClick(DialogInterface d, int w) {
+                            addr.setText(prefix + items[w]);
+                        }
+                    })
+                    .setNegativeButton(L.t("cancel"), null)
+                    .show();
+        } catch (Exception e) {
+            Toast.makeText(this, L.t("rulesImportFail") + e, Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void browseDir(final EditText addr, String path) {
+        File dir = new File(path);
+        File[] fs = dir.listFiles();
+        if (fs == null) {
+            Toast.makeText(this, L.t("rulesImportFail") + path, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        java.util.Arrays.sort(fs, new java.util.Comparator<File>() {
+            @Override
+            public int compare(File a, File b) { return a.getName().compareToIgnoreCase(b.getName()); }
+        });
+        final String[] names = new String[fs.length + 1];
+        names[0] = "..  " + L.t("rulesUp");
+        for (int i = 0; i < fs.length; i++) {
+            names[i + 1] = fs[i].isDirectory() ? fs[i].getName() + "/" : fs[i].getName();
+        }
+        final File[] dirs = fs;
+        new AlertDialog.Builder(this)
+                .setTitle(path)
+                .setItems(names, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        if (w == 0) {
+                            File parent = new File(path).getParentFile();
+                            if (parent != null) browseDir(addr, parent.getAbsolutePath());
+                            return;
+                        }
+                        File f = dirs[w - 1];
+                        if (f.isDirectory()) browseDir(addr, f.getAbsolutePath());
+                        else addr.setText(f.getAbsolutePath());
                     }
                 })
                 .setNegativeButton(L.t("cancel"), null)

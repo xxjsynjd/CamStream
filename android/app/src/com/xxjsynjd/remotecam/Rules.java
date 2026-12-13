@@ -17,6 +17,7 @@ public final class Rules {
 
     public static final int IN = 0, OUT = 1;
     public static final int ALLOW = 1, DENY = 2, ASK = 3;
+    public static final int KIND_WEB = 0, KIND_PROGRAM = 1;
 
     public static class Rule {
         public int dir = IN;
@@ -26,6 +27,7 @@ public final class Rules {
         public String addr = "*";
         public String ports = "*";
         public String note = "";
+        public int kind = KIND_WEB;
     }
 
     private static final ArrayList<Rule> LIST = new ArrayList<Rule>();
@@ -52,6 +54,7 @@ public final class Rules {
                     r.addr = o.optString("addr", "*");
                     r.ports = o.optString("ports", "*");
                     r.note = o.optString("note", "");
+                    r.kind = o.optInt("kind", KIND_WEB);
                     LIST.add(r);
                 }
             } catch (Exception ignored) {
@@ -73,6 +76,7 @@ public final class Rules {
                 o.put("addr", r.addr);
                 o.put("ports", r.ports);
                 o.put("note", r.note);
+                o.put("kind", r.kind);
                 a.put(o);
             }
         } catch (Exception ignored) {
@@ -133,6 +137,7 @@ public final class Rules {
                 r.addr = o.optString("addr", "*");
                 r.ports = o.optString("ports", "*");
                 r.note = o.optString("note", "");
+                r.kind = o.optInt("kind", KIND_WEB);
                 LIST.add(r);
             }
             save();
@@ -144,16 +149,30 @@ public final class Rules {
 
     // ---------------- 匹配 ----------------
 
-    /** 返回命中的 action，0 表示没有规则命中 */
-    public static int evaluate(int dir, String host, int port) {
+    /** 返回命中的 action，0 表示没有规则命中。程序类规则用 User-Agent 认程序。 */
+    public static int evaluate(int dir, String host, int port, String ua) {
         List<Rule> ls = list();
         for (Rule r : ls) {
             if (!r.enabled || r.dir != dir) continue;
-            if (!addrMatch(r.addr, host)) continue;
+            if (r.kind == KIND_PROGRAM) {
+                if (!programMatch(r.addr, ua)) continue;
+            } else if (!addrMatch(r.addr, host)) continue;
             if (!portMatch(r.ports, port)) continue;
             return r.action;
         }
         return 0;
+    }
+
+    static boolean programMatch(String path, String ua) {
+        if (path == null) return true;
+        String p = path.trim();
+        if (p.length() == 0 || "*".equals(p)) return true;
+        String base = p;
+        int slash = p.lastIndexOf('/');
+        if (slash >= 0) base = p.substring(slash + 1);
+        if (base.endsWith(".so")) base = base.substring(0, base.length() - 3);
+        if (ua == null || ua.length() == 0) return false;
+        return ua.toLowerCase(java.util.Locale.ROOT).contains(base.toLowerCase(java.util.Locale.ROOT));
     }
 
     static boolean addrMatch(String rule, String ip) {

@@ -133,7 +133,7 @@ public class HttpServer {
                 send(s, "text/html; charset=utf-8", html, false);
             } else if ("/video".equals(route) || "/stream".equals(route)) {
                 // 第一层：站点规则（Windows 防火墙式前置拦截）
-                int rule = Rules.evaluate(Rules.IN, ip, s.getLocalPort());
+                int rule = Rules.evaluate(Rules.IN, ip, s.getLocalPort(), ua);
                 if (rule == Rules.DENY) {
                     DiagLog.log("入站规则拒绝：" + ip);
                     if (streamDenied(s, ip, ua)) streamMjpeg(s);
@@ -150,7 +150,7 @@ public class HttpServer {
                     streamMjpeg(s);
                 }
             } else if ("/snapshot".equals(route) || "/shot.jpg".equals(route)) {
-                int rule2 = Rules.evaluate(Rules.IN, ip, s.getLocalPort());
+                int rule2 = Rules.evaluate(Rules.IN, ip, s.getLocalPort(), ua);
                 if (rule2 == Rules.DENY || (rule2 != Rules.ALLOW
                         && AuthPrompt.decide(host.context(), ip, ua) != Acl.ALLOW)) {
                     send(s, "image/jpeg", DenyFrame.jpeg(ip, ua), true);

@@ -102,7 +102,7 @@ public final class Updater {
 
     /** GitHub API：拿 tag / 说明 / 资产。限流或失败返回 null，交给 viaWeb 兜底 */
     private static Object[] viaApi() throws Exception {
-        if (Rules.evaluate(Rules.OUT, "api.github.com", 443) == Rules.DENY)
+        if (Rules.evaluate(Rules.OUT, "api.github.com", 443, "") == Rules.DENY)
             throw new Exception(L.t("rulesOutBlocked"));
         HttpURLConnection c = (HttpURLConnection) new URL(API).openConnection();
         c.setConnectTimeout(8000);
@@ -142,7 +142,7 @@ public final class Updater {
      * 下载走固定资产名，不受 60 次/小时的未认证限流影响。
      */
     private static Object[] viaWeb() throws Exception {
-        if (Rules.evaluate(Rules.OUT, "github.com", 443) == Rules.DENY)
+        if (Rules.evaluate(Rules.OUT, "github.com", 443, "") == Rules.DENY)
             throw new Exception(L.t("rulesOutBlocked"));
         HttpURLConnection c = (HttpURLConnection) new URL(REPO_URL + "/releases/latest").openConnection();
         c.setInstanceFollowRedirects(true);

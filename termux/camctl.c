@@ -28,6 +28,7 @@
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <arpa/inet.h>
+#include <dirent.h>
 
 #include "page_html.h"   /* unsigned char page_html[]; unsigned int page_html_len; */
 
@@ -1214,6 +1215,43 @@ static int cmd_service_stop(void)
 }
 
 /* ------------------------------------------------------------------ doctor */
+
+/* 把 Termux 的 $PREFIX/bin 清单写到公共目录，供 APP 的「程序」规则浏览用 */
+static int cmd_binlist(int argc, char **argv)
+{
+	(void)argc; (void)argv;
+	const char *prefix = getenv("PREFIX");
+	if (!prefix || !*prefix) prefix = "/data/data/com.termux/files/usr";
+	char dir[512];
+	snprintf(dir, sizeof dir, "%s/bin", prefix);
+	DIR *d = opendir(dir);
+	if (!d) {
+		of("%s\n", ERC("打不开 $PREFIX/bin"));
+		return 1;
+	}
+	char out[512];
+	snprintf(out, sizeof out, "/sdcard/CamStream/bin-list.txt");
+	mkdir("/sdcard/CamStream", 0777);
+	FILE *f = fopen(out, "w");
+	if (!f) {
+		closedir(d);
+		of("%s\n", ERC("写不进 /sdcard/CamStream/bin-list.txt"));
+		return 1;
+	}
+	int n = 0;
+	struct dirent *e;
+	while ((e = readdir(d)) != NULL) {
+		if (e->d_name[0] == '.') continue;
+		fprintf(f, "%s\n", e->d_name);
+		n++;
+	}
+	fclose(f);
+	closedir(d);
+	of("%s %d\n", OKC("已写出"), n);
+	of("%s\n", DMC(out));
+	return 0;
+}
+
 static int cmd_doctor(int argc, char **argv)
 {
 	(void)argc; (void)argv;
@@ -1514,6 +1552,7 @@ static int run_cmd(int argc, char **argv)
 	if (!strcmp(c, "plugin")) return cmd_plugin(argc, argv);
 	if (!strcmp(c, "obs")) return cmd_obs(argc, argv);
 	if (!strcmp(c, "doctor")) return cmd_doctor(argc, argv);
+	if (!strcmp(c, "binlist")) return cmd_binlist(argc, argv);
 	if (!strcmp(c, "startservice")) return cmd_service_start();
 	if (!strcmp(c, "stopservice")) return cmd_service_stop();
 	if (!strcmp(c, "restartservice")) {
