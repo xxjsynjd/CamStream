@@ -406,24 +406,48 @@ public class RulesActivity extends Activity {
     }
 
     private void browseRemote(final EditText addr, final String path) {
-        final String body = fetchFs(path);
-        if (body == null) {
-            Toast.makeText(this, L.t("rulesFsOffline"), Toast.LENGTH_LONG).show();
-            browseFallbackList(addr);
-            return;
-        }
+        new Thread(new Runnable() {
+            @Override public void run() {
+                String viaIntent = TermuxFs.list(RulesActivity.this, path, 4500);
+                if (viaIntent == null || viaIntent.trim().isEmpty()) viaIntent = fetchFs(path);
+                final String body = viaIntent;
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        if (body == null || body.trim().isEmpty()) {
+                            Toast.makeText(RulesActivity.this, L.t("rulesFsOffline"), Toast.LENGTH_LONG).show();
+                            browseFallbackList(addr);
+                            return;
+                        }
+                        showRemoteList(addr, path, body);
+                    }
+                });
+            }
+        }).start();
+    }
+
+    /** 兼容两种输出：Termux 的 ls -1p（目录带 /）与 camctl /fs 的 "D/F 名字 大小" */
+    private void showRemoteList(final EditText addr, final String path, String body) {
         java.util.ArrayList<String> names = new java.util.ArrayList<String>();
         java.util.ArrayList<Boolean> dirs = new java.util.ArrayList<Boolean>();
         names.add("..  " + L.t("rulesUp"));
         dirs.add(Boolean.TRUE);
         for (String ln : body.split("\n")) {
-            String t = ln.trim();
-            if (t.length() < 3) continue;
-            char k = t.charAt(0);
-            int sp = t.indexOf(' ', 2);
-            String nm = sp > 0 ? t.substring(2, sp) : t.substring(2);
-            if ("D".equals(String.valueOf(k))) { names.add(nm + "/"); dirs.add(Boolean.TRUE); }
-            else { names.add(nm); dirs.add(Boolean.FALSE); }
+            String t = ln.replace("\r", "").trim();
+            if (t.length() == 0) continue;
+            boolean isDir;
+            String nm;
+            if ((t.startsWith("D ") || t.startsWith("F ")) && t.length() > 2) {
+                isDir = t.charAt(0) == 'D';
+                String rest = t.substring(2);
+                int sp = rest.indexOf(' ');
+                nm = sp > 0 ? rest.substring(0, sp) : rest;
+            } else {
+                isDir = t.endsWith("/");
+                nm = isDir ? t.substring(0, t.length() - 1) : t;
+            }
+            if (nm.length() == 0) continue;
+            names.add(isDir ? nm + "/" : nm);
+            dirs.add(Boolean.valueOf(isDir));
         }
         final String[] items = names.toArray(new String[names.size()]);
         new AlertDialog.Builder(this)
@@ -437,8 +461,7 @@ public class RulesActivity extends Activity {
                             return;
                         }
                         String nm = items[w];
-                        boolean isDir = dirs.get(w).booleanValue();
-                        if (isDir) browseRemote(addr, path + "/" + nm.substring(0, nm.length() - 1));
+                        if (dirs.get(w).booleanValue()) browseRemote(addr, path + "/" + nm.substring(0, nm.length() - 1));
                         else addr.setText(path + "/" + nm);
                     }
                 })
