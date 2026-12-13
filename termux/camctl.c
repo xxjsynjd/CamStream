@@ -188,7 +188,7 @@ static int sh_capture(const char *cmd, char *out, size_t n)
 }
 
 /* 直接 exec 参数数组，捕获输出 */
-static int exec_capture(char *const argv[], char *out, size_t n)
+static int exec_capture_t(char *const argv[], char *out, size_t n, int timeout_ms)
 {
 	int fd[2];
 	if (pipe(fd) != 0) return -1;
@@ -203,7 +203,22 @@ static int exec_capture(char *const argv[], char *out, size_t n)
 	}
 	close(fd[1]);
 	size_t len = 0;
+	long waited = 0;
 	while (len + 1 < n) {
+		fd_set rs;
+		FD_ZERO(&rs);
+		FD_SET(fd[0], &rs);
+		struct timeval tv;
+		tv.tv_sec = 0;
+		tv.tv_usec = 200000;
+		int sr = select(fd[0] + 1, &rs, NULL, NULL, &tv);
+		if (sr == 0) {
+			/* 子进程不吐字也不退出：多半是 am 被 ROM 挂住了 */
+			waited += 200;
+			if (waited >= timeout_ms) break;
+			continue;
+		}
+		if (sr < 0) break;
 		ssize_t r = read(fd[0], out + len, n - len - 1);
 		if (r <= 0) break;
 		len += (size_t)r;
@@ -211,8 +226,23 @@ static int exec_capture(char *const argv[], char *out, size_t n)
 	out[len] = 0;
 	close(fd[0]);
 	int st = 0;
-	waitpid(pid, &st, 0);
+	int done = 0;
+	for (int i = 0; i < 20; i++) {
+		pid_t w = waitpid(pid, &st, WNOHANG);
+		if (w == pid || w < 0) { done = 1; break; }
+		usleep(100000);
+	}
+	if (!done) {
+		kill(pid, SIGKILL);
+		waitpid(pid, &st, 0);
+		return 124;      /* 124 = 超时收掉 */
+	}
 	return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+}
+
+static int exec_capture(char *const argv[], char *out, size_t n)
+{
+	return exec_capture_t(argv, out, n, 25000);
 }
 
 /* ------------------------------------------------------------------ HTTP */
@@ -1079,7 +1109,7 @@ static int am_ctl(const char *cmd, char *out, size_t on)
 	argv[i++] = (char *)"cmd";
 	argv[i++] = (char *)cmd;
 	argv[i] = NULL;
-	return exec_capture(argv, out, on);
+	return exec_capture_t(argv, out, on, 8000);
 }
 
 static int am_headless(const char *cmd, char *out, size_t on)
@@ -1122,7 +1152,9 @@ static int cmd_service_start(void)
 	}
 	char out[2048];
 	int rc = am_ctl("start", out, sizeof out);
-	if (rc != 0 || strstr(out, "Error") || strstr(out, "Exception")) {
+	if (rc == 124) {
+		of("%s\n", WNC("广播已发出，但 am 8 秒没返回（这台 ROM 把广播挂住了），不算失败，继续等采集。"));
+	} else if (rc != 0 || strstr(out, "Error") || strstr(out, "Exception")) {
 		of("%s\n", ERC("无界面广播拉起失败，am 输出："));
 		of("%s\n", DMC(out));
 		return 1;
@@ -1498,8 +1530,18 @@ static int run_cmd(int argc, char **argv)
 int main(int argc, char **argv)
 {
 	int start = 1;
+	int port_explicit = 0;
 	if (argc > 1 && (!strcmp(argv[1], "-P") || !strcmp(argv[1], "--port"))) {
-		if (argc > 2) { g_app_port = atoi(argv[2]); start = 3; }
+		if (argc > 2) { g_app_port = atoi(argv[2]); start = 3; port_explicit = 1; }
+	}
+	if (!port_explicit) {
+		/* APP 启动时把实际端口写在这，换手机或改端口后不必再手打 -P */
+		FILE *pf = fopen("/sdcard/CamStream/port.txt", "r");
+		if (pf) {
+			int p = 0;
+			if (fscanf(pf, "%d", &p) == 1 && p > 0 && p < 65536) g_app_port = p;
+			fclose(pf);
+		}
 	}
 	if (argc > start && (!strcmp(argv[start], "help") || !strcmp(argv[start], "?") ||
 			     !strcmp(argv[start], "-h") || !strcmp(argv[start], "--help"))) {

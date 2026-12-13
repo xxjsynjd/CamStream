@@ -81,6 +81,20 @@ public class CameraServerService extends Service implements HttpServer.Host {
         return START_STICKY;
     }
 
+    /** 把实际端口写到公共目录，camctl 就不用每台设备手打 -P */
+    private void writePortHint(int port) {
+        try {
+            java.io.File f = new java.io.File("/sdcard/CamStream/port.txt");
+            java.io.File dir = f.getParentFile();
+            if (dir != null) dir.mkdirs();
+            java.io.FileOutputStream o = new java.io.FileOutputStream(f);
+            o.write((port + "\n").getBytes("UTF-8"));
+            o.close();
+        } catch (Exception e) {
+            DiagLog.log("写端口提示失败：" + e);
+        }
+    }
+
     private void startEverything() {
         createChannel();
         startForeground(NOTI_ID, buildNotification("正在启动…"));
@@ -97,6 +111,7 @@ public class CameraServerService extends Service implements HttpServer.Host {
         startedAt = System.currentTimeMillis();
         http.start(cfg.port());
         DiagLog.log("HTTP 服务启动 port=" + cfg.port() + " ip=" + HttpServer.localIp());
+        writePortHint(cfg.port());
 
         camera.setErrorListener(new CameraCore.ErrorListener() {
             @Override
