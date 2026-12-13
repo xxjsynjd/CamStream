@@ -68,6 +68,21 @@ public class AclActivity extends Activity {
         render();
     }
 
+    @Override
+    public boolean onCreateOptionsMenu(android.view.Menu menu) {
+        menu.add(0, 9, 0, L.t("rulesSettings"));
+        return true;
+    }
+
+    @Override
+    public boolean onOptionsItemSelected(android.view.MenuItem item) {
+        if (item.getItemId() == 9) {
+            startActivity(new android.content.Intent(this, RulesActivity.class));
+            return true;
+        }
+        return super.onOptionsItemSelected(item);
+    }
+
     private void render() {
         list.removeAllViews();
         String[][] es = Acl.entries();

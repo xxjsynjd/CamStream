@@ -49,6 +49,7 @@ public class CameraServerService extends Service implements HttpServer.Host {
         http = new HttpServer(this);
         DiagLog.init(this);
         Acl.init(this);
+        Rules.init(this);
         DiagLog.log("服务创建");
     }
 

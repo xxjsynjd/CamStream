@@ -71,6 +71,40 @@ public final class L {
         M.put("aclLevel1", new String[]{"静默进通知栏（不响）","Silent, notification bar only","Тихо, только в панель","Silencieux, barre seulement","通知バーのみ（無音）","Still, nur Leiste","Silencioso, solo barra","Silencioso, só na barra"});
         M.put("aclLevel2", new String[]{"默认提醒","Default alert","Обычное напоминание","Alerte par défaut","標準の通知","Standardhinweis","Aviso normal","Aviso padrão"});
         M.put("aclLevel3", new String[]{"优先：横幅并响一声","Priority: banner and a sound","Приоритет: баннер и звук","Priorité : bannière et son","優先：バナーと音","Priorität: Banner und Ton","Prioridad: banner y sonido","Prioridade: banner e som"});
+        M.put("rulesTitle", new String[]{"站点与请求规则","Site & request rules","Правила сайтов и запросов","Règles de sites et de requêtes","サイトとリクエストの規則","Website- und Anforderungsregeln","Reglas de sitios y solicitudes","Regras de sites e solicitações"});
+        M.put("rulesIn", new String[]{"入站请求","Inbound requests","Входящие запросы","Requêtes entrantes","受信リクエスト","Eingehende Anfragen","Solicitudes entrantes","Solicitações de entrada"});
+        M.put("rulesOut", new String[]{"出站请求","Outbound requests","Исходящие запросы","Requêtes sortantes","送信リクエスト","Ausgehende Anfragen","Solicitudes salientes","Solicitações de saída"});
+        M.put("rulesNone", new String[]{"无","none","нет","aucune","なし","keine","ninguna","nenhuma"});
+        M.put("rulesEmpty", new String[]{"还没有任何规则","No rules yet","Правил пока нет","Aucune règle","規則はまだありません","Noch keine Regeln","Aún no hay reglas","Ainda sem regras"});
+        M.put("rulesNewIn", new String[]{"新建入站规则","New inbound rule","Новое входящее правило","Nouvelle règle entrante","受信規則を新規作成","Neue eingehende Regel","Nueva regla entrante","Nova regra de entrada"});
+        M.put("rulesNewOut", new String[]{"新建出站规则","New outbound rule","Новое исходящее правило","Nouvelle règle sortante","送信規則を新規作成","Neue ausgehende Regel","Nueva regla saliente","Nova regra de saída"});
+        M.put("rulesDel", new String[]{"删除","Delete","Удалить","Supprimer","削除","Löschen","Eliminar","Excluir"});
+        M.put("rulesRename", new String[]{"重命名","Rename","Переименовать","Renommer","名前を変更","Umbenennen","Renombrar","Renomear"});
+        M.put("rulesRenameOne", new String[]{"重命名只能选一条规则","Select exactly one rule to rename","Для переименования выберите одну запись","Sélectionnez une seule règle","名前変更は1件のみ選択","Zum Umbenennen genau eine Regel wählen","Selecciona una sola regla","Selecione apenas uma regra"});
+        M.put("rulesExport", new String[]{"导出规则","Export rules","Экспорт правил","Exporter les règles","規則をエクスポート","Regeln exportieren","Exportar reglas","Exportar regras"});
+        M.put("rulesImport", new String[]{"导入规则","Import rules","Импорт правил","Importer les règles","規則をインポート","Regeln importieren","Importar reglas","Importar regras"});
+        M.put("rulesExportOk", new String[]{"已导出到 ","Exported to ","Экспортировано в ","Exporté vers ","エクスポート先： ","Exportiert nach ","Exportado a ","Exportado para "});
+        M.put("rulesExportFail", new String[]{"导出失败： ","Export failed: ","Ошибка экспорта: ","Échec de l’export : ","エクスポート失敗： ","Export fehlgeschlagen: ","Error al exportar: ","Falha ao exportar: "});
+        M.put("rulesImportOk", new String[]{"已导入","Imported","Импортировано","Importé","インポートしました","Importiert","Importado","Importado"});
+        M.put("rulesImportFail", new String[]{"导入失败： ","Import failed: ","Ошибка импорта: ","Échec de l’import : ","インポート失敗： ","Import fehlgeschlagen: ","Error al importar: ","Falha ao importar: "});
+        M.put("rulesSelected", new String[]{"已选 ","Selected: ","Выбрано: ","Sélection : ","選択： ","Ausgewählt: ","Seleccionados: ","Selecionados: "});
+        M.put("rulesName", new String[]{"名称","Name","Имя","Nom","名前","Name","Nombre","Nome"});
+        M.put("rulesAddr", new String[]{"地址","Address","Адрес","Adresse","アドレス","Adresse","Dirección","Endereço"});
+        M.put("rulesPorts", new String[]{"端口","Ports","Порты","Ports","ポート","Ports","Puertos","Portas"});
+        M.put("rulesNote", new String[]{"备注","Note","Примечание","Note","メモ","Notiz","Nota","Nota"});
+        M.put("rulesEnabled", new String[]{"启用","Enabled","Включено","Activée","有効","Aktiv","Activada","Ativada"});
+        M.put("rulesSave", new String[]{"保存","Save","Сохранить","Enregistrer","保存","Speichern","Guardar","Salvar"});
+        M.put("rulesAllow", new String[]{"允许","Allow","Разрешить","Autoriser","許可","Erlauben","Permitir","Permitir"});
+        M.put("rulesDeny", new String[]{"拒绝","Block","Запретить","Refuser","拒否","Sperren","Denegar","Negar"});
+        M.put("rulesAsk", new String[]{"质询","Ask","Спрашивать","Demander","確認","Nachfragen","Preguntar","Perguntar"});
+        M.put("rulesAddrHint", new String[]{"192.168.0.0/24、192.168.0.5 或 *","192.168.0.0/24, 192.168.0.5 or *","192.168.0.0/24, 192.168.0.5 или *","192.168.0.0/24, 192.168.0.5 ou *","192.168.0.0/24、192.168.0.5 または *","192.168.0.0/24, 192.168.0.5 oder *","192.168.0.0/24, 192.168.0.5 o *","192.168.0.0/24, 192.168.0.5 ou *"});
+        M.put("rulesPortsHint", new String[]{"12569、1000-2000 或 *","12569, 1000-2000 or *","12569, 1000-2000 или *","12569, 1000-2000 ou *","12569、1000-2000 または *","12569, 1000-2000 oder *","12569, 1000-2000 o *","12569, 1000-2000 ou *"});
+        M.put("rulesUnnamed", new String[]{"(未命名)","(unnamed)","(без имени)","(sans nom)","(無題)","(ohne Namen)","(sin nombre)","(sem nome)"});
+        M.put("rulesEdit", new String[]{"编辑","Edit","Изменить","Modifier","編集","Bearbeiten","Editar","Editar"});
+        M.put("rulesNew", new String[]{"新建","New","Создать","Nouveau","新規","Neu","Nueva","Nova"});
+        M.put("rulesDeleteConfirm", new String[]{"确定删除 ","Delete ","Удалить ","Supprimer ","削除しますか： ","Löschen: ","Eliminar ","Excluir "});
+        M.put("rulesSettings", new String[]{"设置","Settings","Настройки","Réglages","設定","Einstellungen","Ajustes","Configurações"});
+        M.put("rulesOutBlocked", new String[]{"被出站规则拒绝","Blocked by an outbound rule","Заблокировано исходящим правилом","Bloqué par une règle sortante","送信規則でブロック","Durch ausgehende Regel blockiert","Bloqueado por regla saliente","Bloqueado por regra de saída"});
     }
 
 

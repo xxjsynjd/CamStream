@@ -132,14 +132,27 @@ public class HttpServer {
                 byte[] html = readAsset("index.html");
                 send(s, "text/html; charset=utf-8", html, false);
             } else if ("/video".equals(route) || "/stream".equals(route)) {
-                // 没记录的设备先问一句；被拒就推黑屏字幕帧，用户后来放行自动接回真实流
+                // 第一层：站点规则（Windows 防火墙式前置拦截）
+                int rule = Rules.evaluate(Rules.IN, ip, s.getLocalPort());
+                if (rule == Rules.DENY) {
+                    DiagLog.log("入站规则拒绝：" + ip);
+                    if (streamDenied(s, ip, ua)) streamMjpeg(s);
+                    return;
+                }
+                if (rule == Rules.ALLOW) {
+                    streamMjpeg(s);
+                    return;
+                }
+                // 第二层：设备授权；被拒就推黑屏字幕帧，用户后来放行自动接回真实流
                 if (AuthPrompt.decide(host.context(), ip, ua) != Acl.ALLOW) {
                     if (streamDenied(s, ip, ua)) streamMjpeg(s);
                 } else {
                     streamMjpeg(s);
                 }
             } else if ("/snapshot".equals(route) || "/shot.jpg".equals(route)) {
-                if (AuthPrompt.decide(host.context(), ip, ua) != Acl.ALLOW) {
+                int rule2 = Rules.evaluate(Rules.IN, ip, s.getLocalPort());
+                if (rule2 == Rules.DENY || (rule2 != Rules.ALLOW
+                        && AuthPrompt.decide(host.context(), ip, ua) != Acl.ALLOW)) {
                     send(s, "image/jpeg", DenyFrame.jpeg(ip, ua), true);
                     return;
                 }
