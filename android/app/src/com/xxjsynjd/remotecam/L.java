@@ -43,7 +43,30 @@ public final class L {
         M.put("pkgDesc", new String[]{"新版本安装包","New version package","Пакет новой версии","Paquet de la nouvelle version","新バージョンのパッケージ","Paket der neuen Version","Paquete de la nueva versión","Pacote da nova versão"});
         M.put("downloading", new String[]{"已开始下载，完成后在通知栏点安装","Downloading — tap the notification to install","Загрузка начата — нажмите на уведомление, чтобы установить","Téléchargement lancé — touchez la notification pour installer","ダウンロード開始。通知をタップしてインストール","Download läuft — zum Installieren auf die Benachrichtigung tippen","Descargando — toca la notificación para instalar","Baixando — toque na notificação para instalar"});
         M.put("dlFailPrefix", new String[]{"下载失败：","Download failed: ","Не удалось скачать: ","Échec du téléchargement : ","ダウンロード失敗：","Download fehlgeschlagen: ","Error al descargar: ","Falha no download: "});
+        M.put("aclTitle", new String[]{"允许使用摄像头吗？","Allow camera access?","Разрешить доступ к камере?","Autoriser l’accès à la caméra ?","カメラの使用を許可しますか？","Kamerazugriff erlauben?","¿Permitir el acceso a la cámara?","Permitir acesso à câmera?"});
+        M.put("aclDevice", new String[]{"设备：","Device: ","Устройство: ","Appareil : ","デバイス：","Gerät: ","Dispositivo: ","Dispositivo: "});
+        M.put("aclProgram", new String[]{"程序：","Program: ","Программа: ","Programme : ","プログラム：","Programm: ","Programa: ","Programa: "});
+        M.put("aclAllow", new String[]{"允许","Allow","Разрешить","Autoriser","許可","Erlauben","Permitir","Permitir"});
+        M.put("aclOnce", new String[]{"仅本次使用","Just this once","Только сейчас","Cette fois seulement","今回のみ","Nur diesmal","Solo esta vez","Só desta vez"});
+        M.put("aclDeny", new String[]{"取消并拉黑","Cancel & block","Отмена и в чёрный список","Annuler et bloquer","キャンセルしてブロック","Abbrechen & sperren","Cancelar y bloquear","Cancelar e bloquear"});
+        M.put("aclTimeoutPrefix", new String[]{"","","","","","","",""});
+        M.put("aclTimeoutSuffix", new String[]{" 秒后自动拒绝"," s left, then auto-deny"," с — затем автозапрет"," s avant refus automatique"," 秒後に自動拒否"," s bis zur automatischen Ablehnung"," s para rechazo automático"," s até negar automaticamente"});
+        M.put("aclDeniedHint", new String[]{"该设备未获授权访问摄像头","This device is not allowed to access the camera","Этому устройству доступ к камере запрещён","Cet appareil n’est pas autorisé à accéder à la caméra","このデバイスはカメラへのアクセスを許可されていません","Dieses Gerät darf nicht auf die Kamera zugreifen","Este dispositivo no tiene permiso para acceder a la cámara","Este dispositivo não tem permissão para acessar a câmera"});
+        M.put("aclManage", new String[]{"权限管理","Access control","Доступ","Autorisations","アクセス権限","Zugriffskontrolle","Control de acceso","Controle de acesso"});
+        M.put("aclEmpty", new String[]{"还没有任何设备记录","No devices recorded yet","Записей пока нет","Aucun appareil enregistré","まだ記録がありません","Noch keine Geräte","Aún sin registros","Nenhum dispositivo registrado"});
+        M.put("aclCountPrefix", new String[]{"记录数：","Records: ","Записей: ","Enregistrements : ","記録数：","Einträge: ","Registros: ","Registros: "});
+        M.put("aclClearAll", new String[]{"清空全部","Clear all","Очистить всё","Tout effacer","すべて削除","Alle löschen","Borrar todo","Limpar tudo"});
+        M.put("aclClearConfirm", new String[]{"清空后所有设备都要重新确认","Every device will have to ask again","Все устройства повторно запросят доступ","Tous les appareils devront redemander","すべてのデバイスが再確認になります","Alle Geräte müssen erneut bestätigen","Todos los dispositivos deberán confirmar de nuevo","Todos precisarão confirmar de novo"});
+        M.put("aclSetAllow", new String[]{"设为允许","Set to allow","Разрешить","Autoriser","許可に設定","Auf erlauben","Permitir","Definir como permitir"});
+        M.put("aclSetDeny", new String[]{"拉黑","Block","В чёрный список","Bloquer","ブロック","Sperren","Bloquear","Bloquear"});
+        M.put("aclRemove", new String[]{"删除这条","Remove this","Удалить запись","Supprimer cette entrée","この記録を削除","Diesen Eintrag entfernen","Eliminar este registro","Remover este registro"});
+        M.put("cancel", new String[]{"取消","Cancel","Отмена","Annuler","キャンセル","Abbrechen","Cancelar","Cancelar"});
+        M.put("ok", new String[]{"确定","OK","ОК","OK","OK","OK","OK","OK"});
+        M.put("close", new String[]{"关闭","Close","Закрыть","Fermer","閉じる","Schließen","Cerrar","Fechar"});
+        M.put("allowPopup", new String[]{"允许后台弹窗（授权用）","Allow background pop-ups (for access prompts)","Разрешить всплывающие окна в фоне","Autoriser les fenêtres en arrière-plan","バックグラウンド表示を許可（権限確認用）","Hintergrund-Popups erlauben (für Zugriffsabfragen)","Permitir ventanas en segundo plano","Permitir janelas em segundo plano"});
     }
+
+
 
     private L() {
     }

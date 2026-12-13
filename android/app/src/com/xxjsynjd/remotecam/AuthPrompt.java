@@ -1,0 +1,164 @@
+package com.xxjsynjd.remotecam;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.Context;
+import android.content.Intent;
+import android.os.Build;
+
+import java.util.HashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * 访问授权中枢：
+ * 新客户端第一次来取流时，弹「允许使用摄像头吗」，等用户选，超时自动拒绝。
+ */
+public final class AuthPrompt {
+
+    public static final int RESULT_ALLOW = 1;   // 允许（永久）
+    public static final int RESULT_ONCE = 2;    // 仅本次使用
+    public static final int RESULT_DENY = 3;    // 取消并拉黑
+
+    private static final int WAIT_SECONDS = 25;
+    private static final String CH = "acl";
+
+    static final class Pending {
+        final CountDownLatch latch = new CountDownLatch(1);
+        volatile int result = 0;
+    }
+
+    private static final HashMap<String, Pending> WAIT = new HashMap<String, Pending>();
+
+    private AuthPrompt() {
+    }
+
+    /** 返回 Acl.ALLOW 或 Acl.DENY */
+    public static int decide(Context ctx, String ip, String ua) {
+        Acl.init(ctx);
+        int st = Acl.lookup(ip, ua);
+        if (st == Acl.ALLOW || st == Acl.ONCE) return Acl.ALLOW;
+        if (st == Acl.DENY) return Acl.DENY;
+
+        String k = Acl.key(ip, ua);
+        Pending p;
+        boolean needAsk = false;
+        synchronized (WAIT) {
+            p = WAIT.get(k);
+            if (p == null) {
+                p = new Pending();
+                WAIT.put(k, p);
+                needAsk = true;
+            }
+        }
+        if (needAsk) {
+            DiagLog.log("新客户端请求取流：" + k + "，等用户确认");
+            ask(ctx, k, ip, ua);
+        }
+
+        try {
+            p.latch.await(WAIT_SECONDS, TimeUnit.SECONDS);
+        } catch (InterruptedException ignored) {
+        }
+
+        synchronized (WAIT) {
+            if (WAIT.get(k) == p) WAIT.remove(k);
+        }
+
+        int r = p.result;
+        if (r == RESULT_ALLOW) {
+            Acl.set(ip, ua, Acl.ALLOW);
+            DiagLog.log("已允许（永久）：" + k);
+            return Acl.ALLOW;
+        }
+        if (r == RESULT_ONCE) {
+            Acl.set(ip, ua, Acl.ONCE);
+            DiagLog.log("已允许（仅本次）：" + k);
+            return Acl.ALLOW;
+        }
+        if (r == RESULT_DENY) {
+            Acl.set(ip, ua, Acl.DENY);
+            DiagLog.log("已拉黑：" + k);
+            return Acl.DENY;
+        }
+        DiagLog.log("授权超时未处理，本次拒绝：" + k);
+        return Acl.DENY;
+    }
+
+    static void submit(String k, int r) {
+        Pending p;
+        synchronized (WAIT) {
+            p = WAIT.get(k);
+        }
+        if (p != null) {
+            p.result = r;
+            p.latch.countDown();
+        } else {
+            // 没人等（比如用户点晚了），直接按结果落盘
+            String[] parts = k.split("\\|", 2);
+            if (parts.length == 2) {
+                Acl.set(parts[0], parts[1], r == RESULT_DENY ? Acl.DENY
+                        : (r == RESULT_ONCE ? Acl.ONCE : Acl.ALLOW));
+            }
+        }
+    }
+
+    private static void ask(Context ctx, String k, String ip, String ua) {
+        boolean shown = false;
+        try {
+            Intent i = new Intent(ctx, AuthActivity.class);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    | Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS);
+            i.putExtra(AuthActivity.EXTRA_KEY, k);
+            i.putExtra(AuthActivity.EXTRA_IP, ip);
+            i.putExtra(AuthActivity.EXTRA_UA, Acl.tag(ua));
+            ctx.startActivity(i);
+            shown = true;
+        } catch (Exception e) {
+            DiagLog.log("弹窗被系统拦了，改发通知：" + e);
+        }
+        notifyAsk(ctx, k, ip, ua, shown);
+    }
+
+    private static void notifyAsk(Context ctx, String k, String ip, String ua, boolean silentTitle) {
+        try {
+            NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            if (Build.VERSION.SDK_INT >= 26) {
+                NotificationChannel ch = new NotificationChannel(CH, "Access", NotificationManager.IMPORTANCE_HIGH);
+                ch.setShowBadge(true);
+                nm.createNotificationChannel(ch);
+            }
+            String title = L.t("aclTitle");
+            String text = L.t("aclDevice") + " " + ip + "  ·  " + Acl.tag(ua);
+
+            PendingIntent pa = action(ctx, k, RESULT_ALLOW, 0);
+            PendingIntent po = action(ctx, k, RESULT_ONCE, 1);
+            PendingIntent pd = action(ctx, k, RESULT_DENY, 2);
+
+            Notification.Builder b = (Build.VERSION.SDK_INT >= 26)
+                    ? new Notification.Builder(ctx, CH) : new Notification.Builder(ctx);
+            b.setSmallIcon(android.R.drawable.ic_menu_camera)
+                    .setContentTitle(title)
+                    .setContentText(text)
+                    .setAutoCancel(true)
+                    .addAction(new Notification.Action.Builder(null, L.t("aclAllow"), pa).build())
+                    .addAction(new Notification.Action.Builder(null, L.t("aclOnce"), po).build())
+                    .addAction(new Notification.Action.Builder(null, L.t("aclDeny"), pd).build());
+            nm.notify(k.hashCode(), b.build());
+        } catch (Exception e) {
+            DiagLog.log("发授权通知失败：" + e);
+        }
+    }
+
+    private static PendingIntent action(Context ctx, String k, int r, int code) {
+        Intent i = new Intent(ctx, AclActionReceiver.class);
+        i.setAction(AclActionReceiver.ACTION);
+        i.putExtra(AuthActivity.EXTRA_KEY, k);
+        i.putExtra("result", r);
+        return PendingIntent.getBroadcast(ctx, k.hashCode() * 4 + code, i,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+}

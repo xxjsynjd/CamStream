@@ -98,6 +98,43 @@ public class MainActivity extends Activity {
         });
         root.addView(update);
 
+        Button aclBtn = new Button(this);
+        aclBtn.setText(L.t("aclManage"));
+        aclBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startActivity(new android.content.Intent(MainActivity.this, AclActivity.class));
+            }
+        });
+        root.addView(aclBtn);
+
+        // 后台弹窗需要「显示在其他应用上层」，否则系统会把授权对话框静默丢掉
+        if (Build.VERSION.SDK_INT >= 23) {
+            Button popupBtn = new Button(this);
+            boolean can = android.provider.Settings.canDrawOverlays(this);
+            popupBtn.setText(can ? L.t("allowPopup") + "  ✓" : L.t("allowPopup"));
+            popupBtn.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    try {
+                        android.content.Intent i = new android.content.Intent(
+                                android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                android.net.Uri.parse("package:" + getPackageName()));
+                        startActivity(i);
+                    } catch (Exception e) {
+                        DiagLog.log("打不开悬浮窗设置：" + e);
+                    }
+                }
+            });
+            root.addView(popupBtn);
+
+            if (Build.VERSION.SDK_INT >= 33
+                    && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                    != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 1);
+            }
+        }
+
         final TextView sdSt = new TextView(this);
         sdSt.setTextColor(Color.parseColor("#F0B429"));
         sdSt.setTextSize(12);

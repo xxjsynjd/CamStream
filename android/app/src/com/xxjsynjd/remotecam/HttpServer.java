@@ -105,10 +105,19 @@ public class HttpServer {
             if (parts.length < 2) return;
             String path = parts[1];
 
-            // 把请求头读掉
+            // 收请求头：需要 User-Agent 来区分「哪个设备上的哪个程序」
+            String ua = "";
             String h;
             while ((h = r.readLine()) != null && h.length() > 0) {
-                // skip
+                int ci = h.indexOf(':');
+                if (ci > 0 && "user-agent".equalsIgnoreCase(h.substring(0, ci).trim())) {
+                    ua = h.substring(ci + 1).trim();
+                }
+            }
+            String ip = "?";
+            try {
+                if (s.getInetAddress() != null) ip = s.getInetAddress().getHostAddress();
+            } catch (Exception ignored) {
             }
 
             String route = path;
@@ -123,8 +132,17 @@ public class HttpServer {
                 byte[] html = readAsset("index.html");
                 send(s, "text/html; charset=utf-8", html, false);
             } else if ("/video".equals(route) || "/stream".equals(route)) {
-                streamMjpeg(s);
+                // 没记录的设备先问一句；被拒就推黑屏字幕帧，用户后来放行自动接回真实流
+                if (AuthPrompt.decide(host.context(), ip, ua) != Acl.ALLOW) {
+                    if (streamDenied(s, ip, ua)) streamMjpeg(s);
+                } else {
+                    streamMjpeg(s);
+                }
             } else if ("/snapshot".equals(route) || "/shot.jpg".equals(route)) {
+                if (AuthPrompt.decide(host.context(), ip, ua) != Acl.ALLOW) {
+                    send(s, "image/jpeg", DenyFrame.jpeg(ip, ua), true);
+                    return;
+                }
                 byte[] f = host.latestFrame();
                 if (f == null) {
                     send(s, "text/plain", "no frame yet".getBytes("UTF-8"), false);
@@ -169,6 +187,29 @@ public class HttpServer {
             }
             clients.decrementAndGet();
         }
+    }
+
+    /** 被拒时的黑屏字幕流；返回 true 表示中途用户放行了，调用方应接回真实流 */
+    private boolean streamDenied(Socket s, String ip, String ua) throws Exception {
+        OutputStream out = s.getOutputStream();
+        out.write(("HTTP/1.0 200 OK\r\n"
+                + "Content-Type: multipart/x-mixed-replace; boundary=frame\r\n"
+                + "Cache-Control: no-store\r\n"
+                + "Connection: close\r\n\r\n").getBytes("UTF-8"));
+        out.flush();
+        while (running && !s.isClosed()) {
+            int st = Acl.lookup(ip, ua);
+            if (st == Acl.ALLOW || st == Acl.ONCE) return true;
+            byte[] f = DenyFrame.jpeg(ip, ua);
+            out.write("--frame\r\n".getBytes("UTF-8"));
+            out.write("Content-Type: image/jpeg\r\n".getBytes("UTF-8"));
+            out.write(("Content-Length: " + f.length + "\r\n\r\n").getBytes("UTF-8"));
+            out.write(f);
+            out.write("\r\n".getBytes("UTF-8"));
+            out.flush();
+            Thread.sleep(1000);
+        }
+        return false;
     }
 
     private void streamMjpeg(Socket s) throws Exception {
