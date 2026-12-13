@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Cache-Control" content="no-store">
 <title>Camera Stream Service Console</title>
 <style>
   :root{
@@ -48,7 +49,7 @@
   <span class="dot" id="dot"></span>
   <h1>Camera Stream Service Console</h1>
   <span class="muted" id="hdr" data-t="connecting">连接中…</span>
-  <button class="lang" id="langBtn" onclick="switchLang()">EN</button>
+  <button class="lang" id="langBtn">EN</button>
 </header>
 
 <div class="wrap">
@@ -126,8 +127,8 @@
         <input id="port" type="number" min="1024" max="65535" style="width:100px">
       </div>
       <div style="margin-top:14px;display:flex;gap:10px">
-        <button onclick="applyCfg()" data-t="apply">应用</button>
-        <button onclick="refresh()" style="background:#21262d" data-t="reload">刷新</button>
+        <button id="applyBtn" data-t="apply">应用</button>
+        <button id="reloadBtn" style="background:#21262d" data-t="reload">刷新</button>
       </div>
       <p class="muted" style="margin-bottom:0" data-t="tip">改摄像头 / 分辨率 / 质量 / 模式 / 帧率 / 方向会重启采集，画面会黑一下，属正常。</p>
     </div>
@@ -143,7 +144,7 @@
 </div>
 
 <script>
-const I18N = {
+var I18N = {
   zh: {
     connecting:"连接中…", running:"运行中", notRunning:"未运行", dead:"服务无响应",
     preview:"实时画面", status:"运行状态", fps:"帧率", res:"分辨率",
@@ -172,44 +173,54 @@ const I18N = {
   }
 };
 
-let LANG = (function(){
-  const saved = localStorage.getItem("css_lang");
-  if (saved === "zh" || saved === "en") return saved;
-  const nav = (navigator.language || "en").toLowerCase();
-  return nav.startsWith("zh") ? "zh" : "en";
+var LANG = "zh";
+
+(function initLang(){
+  try {
+    var saved = localStorage.getItem("css_lang");
+    if (saved === "zh" || saved === "en") { LANG = saved; return; }
+  } catch (e) { /* localStorage 被禁用也不能崩 */ }
+  var nav = (navigator.language || navigator.userLanguage || "en").toLowerCase();
+  LANG = nav.indexOf("zh") === 0 ? "zh" : "en";
 })();
 
 function T(k){
-  return (I18N[LANG] && I18N[LANG][k]) || k;
+  var d = I18N[LANG] || I18N.en;
+  return d[k] !== undefined ? d[k] : k;
 }
 
 function applyLang(){
-  document.documentElement.lang = LANG === "zh" ? "zh-CN" : "en";
-  document.querySelectorAll("[data-t]").forEach(function(el){
-    el.textContent = T(el.getAttribute("data-t"));
-  });
-  document.getElementById("langBtn").textContent = LANG === "zh" ? "EN" : "中文";
-  localStorage.setItem("css_lang", LANG);
+  try {
+    document.documentElement.lang = LANG === "zh" ? "zh-CN" : "en";
+    var els = document.querySelectorAll("[data-t]");
+    for (var i = 0; i < els.length; i++) {
+      var k = els[i].getAttribute("data-t");
+      els[i].textContent = T(k);
+    }
+    var b = document.getElementById("langBtn");
+    if (b) b.textContent = LANG === "zh" ? "EN" : "中文";
+    try { localStorage.setItem("css_lang", LANG); } catch (e) {}
+  } catch (e) {
+    /* 任何异常都不许挡住后面的渲染 */
+  }
 }
 
 function switchLang(){
   LANG = LANG === "zh" ? "en" : "zh";
   applyLang();
-  refresh();
+  try { refresh(); } catch (e) {}
 }
 
-let cfgLoaded = false;
+var cfgLoaded = false;
 
 function fmtUp(s){
   s = s|0;
-  const h = (s/3600)|0, m = ((s%3600)/60)|0, ss = s%60;
+  var h = (s/3600)|0, m = ((s%3600)/60)|0, ss = s%60;
   return (h? h+":" : "") + String(m).padStart(2,"0") + ":" + String(ss).padStart(2,"0");
 }
 
-async function refresh(){
-  try{
-    const r = await fetch("/api/status", {cache:"no-store"});
-    const j = await r.json();
+function refresh(){
+  fetch("/api/status", {cache:"no-store"}).then(function(r){ return r.json(); }).then(function(j){
     document.getElementById("dot").className = "dot" + (j.running? " on":"");
     document.getElementById("hdr").textContent = j.running
       ? (T("running") + " · " + j.ip + ":" + j.port)
@@ -233,13 +244,13 @@ async function refresh(){
       document.getElementById("rot").value = j.rotation || "auto";
       cfgLoaded = true;
     }
-  }catch(e){
+  }).catch(function(e){
     document.getElementById("hdr").textContent = T("dead");
-  }
+  });
 }
 
-async function applyCfg(){
-  const q = new URLSearchParams({
+function applyCfg(){
+  var q = new URLSearchParams({
     cam: document.getElementById("cam").value,
     preset: document.getElementById("preset").value,
     quality: document.getElementById("quality").value,
@@ -248,11 +259,16 @@ async function applyCfg(){
     rot: document.getElementById("rot").value,
     port: document.getElementById("port").value
   });
-  await fetch("/api/config?" + q.toString(), {cache:"no-store"});
-  cfgLoaded = false;
-  setTimeout(()=>{ document.getElementById("preview").src = "/video?t=" + Date.now(); }, 800);
-  setTimeout(refresh, 1000);
+  fetch("/api/config?" + q.toString(), {cache:"no-store"}).then(function(){
+    cfgLoaded = false;
+    setTimeout(function(){ document.getElementById("preview").src = "/video?t=" + Date.now(); }, 800);
+    setTimeout(refresh, 1000);
+  }).catch(function(){});
 }
+
+document.getElementById("langBtn").onclick = switchLang;
+document.getElementById("applyBtn").onclick = applyCfg;
+document.getElementById("reloadBtn").onclick = refresh;
 
 applyLang();
 document.getElementById("preview").src = "/video?t=" + Date.now();
@@ -260,7 +276,7 @@ refresh();
 setInterval(refresh, 1000);
 </script>
 <div style="text-align:center;color:#5c6577;font-size:12px;margin:18px 0 6px">
-  沈诗淳 (xxjsynjd) · github.com/xxjsynjd/CamStream
+  沈诗淳 (xxjsynjd) · github.com/xxjsynjd/CamStream · <span id="build">web 1.6.5</span>
 </div>
 </body>
 </html>
