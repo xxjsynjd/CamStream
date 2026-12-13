@@ -164,7 +164,7 @@ public class RulesActivity extends Activity {
 
         row.setOnClickListener(new View.OnClickListener() {
             @Override
-            public void onClick(View v) { editDialog(index, Rules.IN); }
+            public void onClick(View v) { editDialog(index, r.dir); }
         });
         return row;
     }
@@ -205,15 +205,20 @@ public class RulesActivity extends Activity {
     }
 
     private void deleteSelected() {
-        if (selected.isEmpty()) return;
+        if (selected.isEmpty()) {
+            Toast.makeText(this, L.t("rulesDelNone"), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final int count = selected.size();
         new AlertDialog.Builder(this)
                 .setTitle(L.t("rulesDel"))
-                .setMessage(L.t("rulesDeleteConfirm") + selected.size() + " ?")
+                .setMessage(L.t("rulesDeleteConfirm") + " " + count + " " + L.t("rulesDelUnit"))
                 .setPositiveButton(L.t("ok"), new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface d, int w) {
-                        Rules.remove(new ArrayList<Integer>(selected));
-                        DiagLog.log("删除规则 " + selected.size() + " 条");
+                        int n = Rules.remove(new ArrayList<Integer>(selected));
+                        DiagLog.log("删除规则 " + n + " 条");
+                        Toast.makeText(RulesActivity.this, L.t("rulesDelDone") + n, Toast.LENGTH_SHORT).show();
                         render();
                     }
                 })

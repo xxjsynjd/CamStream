@@ -117,6 +117,9 @@ public final class L {
         M.put("rulesFsOffline", new String[]{"camctl web 没在跑，先用离线清单（建议在 Termux 执行 camctl web 后重试）","camctl web is not running, using the offline list (start camctl web and retry)","camctl web не запущен, используется офлайн-список (запустите camctl web)","camctl web inactif, liste hors ligne utilisée (lancez camctl web)","camctl web 未実行のためオフライン一覧を使用（camctl web を起動してください）","camctl web läuft nicht, Offline-Liste wird genutzt (camctl web starten)","camctl web no está activo, se usa la lista offline (inicia camctl web)","camctl web não está ativo, usando a lista offline (inicie camctl web)"});
         M.put("rulesOffline", new String[]{"离线","offline","офлайн","hors ligne","オフライン","offline","sin conexión","offline"});
         M.put("rulesScanning", new String[]{"正在扫描…","scanning…","сканирование…","analyse…","スキャン中…","wird gescannt…","escaneando…","verificando…"});
+        M.put("rulesDelNone", new String[]{"先勾选要删除的规则","Select the rules to delete first","Сначала отметьте правила","Sélectionnez d'abord les règles","削除する規則を選択してください","Zuerst Regeln auswählen","Primero marca las reglas","Primeiro marca as regras"});
+        M.put("rulesDelUnit", new String[]{"条规则？","rules?","правил?","règles ?","件のルール？","Regeln?","reglas?","regras?"});
+        M.put("rulesDelDone", new String[]{"已删除 ","Deleted ","Удалено ","Supprimé ","削除件数 ","Gelöscht ","Eliminadas ","Eliminadas "});
     }
 
 

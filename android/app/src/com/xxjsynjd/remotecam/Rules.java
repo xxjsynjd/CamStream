@@ -105,12 +105,21 @@ public final class Rules {
         }
     }
 
-    public static synchronized void remove(List<Integer> idx) {
-        for (int k = idx.size() - 1; k >= 0; k--) {
-            int i = idx.get(k).intValue();
-            if (i >= 0 && i < LIST.size()) LIST.remove(i);
+    public static synchronized int remove(List<Integer> idx) {
+        if (idx == null || idx.isEmpty()) return 0;
+        /* 必须从大到小删：先删小下标会让后面的大下标整体前移，删成别的条目 */
+        java.util.List<Integer> order = new java.util.ArrayList<Integer>(idx);
+        java.util.Collections.sort(order, java.util.Collections.reverseOrder());
+        int n = 0;
+        int last = -1;
+        for (int k = 0; k < order.size(); k++) {
+            int i = order.get(k).intValue();
+            if (i == last) continue;                 /* 去重 */
+            last = i;
+            if (i >= 0 && i < LIST.size()) { LIST.remove(i); n++; }
         }
         save();
+        return n;
     }
 
     public static synchronized void clear() {
