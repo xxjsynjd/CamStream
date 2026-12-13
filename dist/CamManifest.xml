@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<camstream-manifest version="1">
+  <client id="camstream-client" />
+  <permissions>
+    <permission name="stream" />
+    <permission name="snapshot" />
+    <permission name="log" />
+  </permissions>
+</camstream-manifest>

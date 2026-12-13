@@ -135,6 +135,71 @@ struct rc_data {
 
 /* ---------------- JPEG 解码 ---------------- */
 
+
+/* ── CamManifest.xml：客户端本地的权限声明文件（插件安装目录） ── */
+static char rc_manif_b64[1600];
+static bool rc_manif_tried;
+
+static void rc_b64(const char *in, size_t len, char *out, size_t out_sz)
+{
+	static const char *tbl = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+	size_t i, o = 0;
+	for (i = 0; i + 3 <= len && o + 4 < out_sz; i += 3) {
+		unsigned v = ((unsigned char)in[i] << 16) | ((unsigned char)in[i+1] << 8) | (unsigned char)in[i+2];
+		out[o++] = tbl[(v >> 18) & 63];
+		out[o++] = tbl[(v >> 12) & 63];
+		out[o++] = tbl[(v >> 6) & 63];
+		out[o++] = tbl[v & 63];
+	}
+	if (o + 4 < out_sz && i < len) {
+		unsigned v = (unsigned char)in[i] << 16;
+		bool two = (i + 1 < len);
+		if (two) v |= (unsigned char)in[i+1] << 8;
+		out[o++] = tbl[(v >> 18) & 63];
+		out[o++] = tbl[(v >> 12) & 63];
+		out[o++] = two ? tbl[(v >> 6) & 63] : '=';
+		out[o++] = '=';
+	}
+	out[o] = 0;
+}
+
+/** 返回 "X-Cam-Manifest: <base64>\r\n"，没有文件就返回空串 */
+static const char *rc_manifest_header(void)
+{
+	static char hdr[1800];
+	if (rc_manif_tried) return hdr;
+	rc_manif_tried = true;
+	hdr[0] = 0;
+
+	char path[512];
+	const char *appdata = getenv("APPDATA");
+	if (appdata && *appdata) {
+		snprintf(path, sizeof path,
+			"%s\\obs-studio\\plugins\\remote-camera\\CamManifest.xml", appdata);
+	} else {
+		return hdr;
+	}
+	FILE *f = fopen(path, "rb");
+	if (!f) {
+		blog(LOG_WARNING, "[remote-camera] 没找到 %s，请求将不带 CamManifest", path);
+		return hdr;
+	}
+	char xml[1200];
+	size_t n = fread(xml, 1, sizeof(xml) - 1, f);
+	fclose(f);
+	if (n == 0) return hdr;
+	xml[n] = 0;
+	if (!strstr(xml, "camstream-manifest")) {
+		blog(LOG_WARNING, "[remote-camera] CamManifest.xml 内容不匹配");
+		return hdr;
+	}
+	char b64[1400];
+	rc_b64(xml, n, b64, sizeof(b64));
+	snprintf(hdr, sizeof(hdr), "X-Cam-Manifest: %s\r\n", b64);
+	blog(LOG_INFO, "[remote-camera] 已加载 CamManifest.xml（%d 字节）", (int)n);
+	return hdr;
+}
+
 struct rc_jpeg_err {
 	struct jpeg_error_mgr pub;
 	jmp_buf jump;
@@ -375,11 +440,13 @@ static void *rc_cfg_thread(void *param)
 		return NULL;
 	}
 
-	char req[768];
+	char req[2048];
 	int n = snprintf(req, sizeof(req),
 			 "GET %s HTTP/1.0\r\nHost: %s:%d\r\n"
+			 "User-Agent: obs-remote-camera/1.0\r\n"
+			 "%s"
 			 "Connection: close\r\n\r\n",
-			 r->path, r->host, r->port);
+			 r->path, r->host, r->port, rc_manifest_header());
 	if (n > 0 && write(fd, req, (size_t)n) == n) {
 		char resp[1024];
 		rc_ssize_t got = recv(fd, resp, sizeof(resp) - 1, 0);
@@ -521,14 +588,15 @@ static void rc_run_http(struct rc_data *ctx, const char *host, int port,
 		return;
 	}
 
-	char req[1024];
+	char req[2048];
 	int n = snprintf(req, sizeof(req),
 			 "GET %s HTTP/1.0\r\n"
 			 "Host: %s:%d\r\n"
 			 "User-Agent: obs-remote-camera/1.0\r\n"
 			 "Accept: */*\r\n"
+			 "%s"
 			 "Connection: close\r\n\r\n",
-			 path, host, port);
+			 path, host, port, rc_manifest_header());
 	if (send(fd, req, (size_t)n, RC_SEND_FLAGS) != n) {
 		blog(LOG_WARNING, "[remote-camera] 发送 HTTP 请求失败");
 		RC_CLOSE(fd);

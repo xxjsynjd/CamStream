@@ -17,6 +17,9 @@ SetCompressor /SOLID lzma
 !ifndef HTMLPAGE
   !define HTMLPAGE "..\dist\camstream-browser.html"
 !endif
+!ifndef MANIFEST
+  !define MANIFEST "..\dist\CamManifest.xml"
+!endif
 !ifndef LICENSEFILE
   !define LICENSEFILE "..\LICENSE"
 !endif
@@ -121,6 +124,7 @@ SectionEnd
 Section "浏览器源兜底页（可选）" SEC_HTML
   SetOutPath "$INSTDIR\browser"
   File "${HTMLPAGE}"
+  File "${MANIFEST}"
   SetOutPath "$INSTDIR"
 SectionEnd
 

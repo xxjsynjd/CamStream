@@ -107,12 +107,15 @@ public class HttpServer {
 
             // 收请求头：需要 User-Agent 来区分「哪个设备上的哪个程序」
             String ua = "";
+            String manifHeader = null;
             String h;
             while ((h = r.readLine()) != null && h.length() > 0) {
                 int ci = h.indexOf(':');
-                if (ci > 0 && "user-agent".equalsIgnoreCase(h.substring(0, ci).trim())) {
-                    ua = h.substring(ci + 1).trim();
-                }
+                if (ci <= 0) continue;
+                String name = h.substring(0, ci).trim();
+                String value = h.substring(ci + 1).trim();
+                if ("user-agent".equalsIgnoreCase(name)) ua = value;
+                else if ("x-cam-manifest".equalsIgnoreCase(name)) manifHeader = value;
             }
             String ip = "?";
             try {
@@ -127,12 +130,20 @@ public class HttpServer {
                 route = path.substring(0, q);
                 query = path.substring(q + 1);
             }
+            String manif = manifHeader;
+            if (manif == null) manif = queryValue(query, "m");
 
             if ("/".equals(route) || "/index.html".equals(route)) {
                 byte[] html = readAsset("index.html");
                 send(s, "text/html; charset=utf-8", html, false);
             } else if ("/video".equals(route) || "/stream".equals(route)) {
-                // 第一层：站点规则（Windows 防火墙式前置拦截）
+                // 第一层：CamManifest.xml 权限声明；没带或没声明就只给 No Signal Input
+                if (!CamManifest.declared(manif, "stream")) {
+                    DiagLog.log("未带 manifest/未声明 stream：" + ip);
+                    streamNoSignal(s, ip, ua, manifestReason(manif));
+                    return;
+                }
+                // 第二层：站点规则（Windows 防火墙式前置拦截）
                 int rule = Rules.evaluate(Rules.IN, ip, s.getLocalPort(), ua);
                 if (rule == Rules.DENY) {
                     DiagLog.log("入站规则拒绝：" + ip);
@@ -150,6 +161,11 @@ public class HttpServer {
                     streamMjpeg(s);
                 }
             } else if ("/snapshot".equals(route) || "/shot.jpg".equals(route)) {
+                if (!CamManifest.declared(manif, "snapshot")) {
+                    DiagLog.log("未带 manifest/未声明 snapshot：" + ip);
+                    send(s, "image/jpeg", NoSignalFrame.jpeg(ip, ua, manifestReason(manif)), true);
+                    return;
+                }
                 int rule2 = Rules.evaluate(Rules.IN, ip, s.getLocalPort(), ua);
                 if (rule2 == Rules.DENY || (rule2 != Rules.ALLOW
                         && AuthPrompt.decide(host.context(), ip, ua) != Acl.ALLOW)) {
@@ -199,6 +215,44 @@ public class HttpServer {
             } catch (Exception ignored) {
             }
             clients.decrementAndGet();
+        }
+    }
+
+    private static String queryValue(String query, String key) {
+        if (query == null || query.length() == 0) return null;
+        String[] kv = query.split("&");
+        for (String p : kv) {
+            int e = p.indexOf('=');
+            if (e <= 0) continue;
+            if (key.equals(p.substring(0, e))) return p.substring(e + 1);
+        }
+        return null;
+    }
+
+    private static String manifestReason(String manif) {
+        if (manif == null || manif.trim().length() == 0) {
+            return "CamManifest.xml missing";
+        }
+        return "CamManifest.xml declares no permission";
+    }
+
+    /** 没资格时的 No Signal 流：一直推，直到连接断开 */
+    private void streamNoSignal(Socket s, String ip, String ua, String reason) throws Exception {
+        OutputStream out = s.getOutputStream();
+        out.write(("HTTP/1.0 200 OK\r\n"
+                + "Content-Type: multipart/x-mixed-replace; boundary=frame\r\n"
+                + "Cache-Control: no-store\r\n"
+                + "Connection: close\r\n\r\n").getBytes("UTF-8"));
+        out.flush();
+        while (running && !s.isClosed()) {
+            byte[] f = NoSignalFrame.jpeg(ip, ua, reason);
+            out.write("--frame\r\n".getBytes("UTF-8"));
+            out.write("Content-Type: image/jpeg\r\n".getBytes("UTF-8"));
+            out.write(("Content-Length: " + f.length + "\r\n\r\n").getBytes("UTF-8"));
+            out.write(f);
+            out.write("\r\n".getBytes("UTF-8"));
+            out.flush();
+            Thread.sleep(1000);
         }
     }
 

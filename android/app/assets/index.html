@@ -360,6 +360,27 @@ function refresh(){
   });
 }
 
+function manifestParam(){
+  try{
+    var t = localStorage.getItem("camstream.manifest");
+    if(t && t.indexOf("camstream-manifest")>=0)
+      return "&m=" + encodeURIComponent(btoa(unescape(encodeURIComponent(t))));
+  }catch(e){}
+  return "";
+}
+
+function importManifest(file){
+  var fr = new FileReader();
+  fr.onload = function(){
+    var t = String(fr.result || "");
+    if(t.indexOf("camstream-manifest") < 0){ alert("不是 CamManifest.xml"); return; }
+    try{ localStorage.setItem("camstream.manifest", t); }catch(e){}
+    alert("CamManifest.xml 已存入浏览器沙箱");
+    document.getElementById("preview").src = "/video?t=" + Date.now() + manifestParam();
+  };
+  fr.readAsText(file);
+}
+
 function applyCfg(){
   var q = new URLSearchParams({
     cam: document.getElementById("cam").value,
@@ -372,7 +393,7 @@ function applyCfg(){
   });
   fetch("/api/config?" + q.toString(), {cache:"no-store"}).then(function(){
     cfgLoaded = false;
-    setTimeout(function(){ document.getElementById("preview").src = "/video?t=" + Date.now(); }, 800);
+    setTimeout(function(){ document.getElementById("preview").src = "/video?t=" + Date.now() + manifestParam(); }, 800);
     setTimeout(refresh, 1000);
   }).catch(function(){});
 }
@@ -382,12 +403,20 @@ document.getElementById("applyBtn").onclick = applyCfg;
 document.getElementById("reloadBtn").onclick = refresh;
 
 applyLang();
-document.getElementById("preview").src = "/video?t=" + Date.now();
+document.getElementById("preview").src = "/video?t=" + Date.now() + manifestParam();
 refresh();
 setInterval(refresh, 1000);
 </script>
 <div style="text-align:center;color:#5c6577;font-size:12px;margin:18px 0 6px">
   沈诗淳 (xxjsynjd) · github.com/xxjsynjd/CamStream · <span id="build">web</span>
+  <div style="margin-top:10px">
+    <input type="file" id="manifFile" accept=".xml,text/xml" style="display:none"
+           onchange="if(this.files[0]) importManifest(this.files[0])">
+    <button onclick="document.getElementById('manifFile').click()"
+            style="background:#222a35;color:#98a2b3;border:1px solid #303a48;border-radius:6px;padding:6px 12px;font-size:12px">
+      导入 CamManifest.xml
+    </button>
+  </div>
 </div>
 </body>
 </html>

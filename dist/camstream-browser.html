@@ -11,14 +11,45 @@
 <body>
 <img id="v" alt="">
 <script>
-  // 用法：在 OBS「浏览器源」里填本文件的 file:// 路径，末尾加 ?s=http://<手机IP>:12569/video
+  // 用法：OBS「浏览器源」填本文件 file:// 路径，末尾可加 ?s=http://<手机IP>:12569/video
+  // 启动前先找本地的 CamManifest.xml（同目录 → 浏览器沙箱 localStorage），
+  // 找到就把内容 base64 后作为 ?m= 一起发；找不到就照发，后端会回 No Signal Input。
   const q = new URLSearchParams(location.search);
-  const src = q.get('s') || 'http://127.0.0.1:12569/video';
+  const base = q.get('s') || 'http://127.0.0.1:12569/video';
   const img = document.getElementById('v');
   let retry = 500;
+  let url = base;
+
+  function b64(s) {
+    try { return btoa(unescape(encodeURIComponent(s))); } catch (e) { return ''; }
+  }
+
+  async function findManifest() {
+    // 1) 插件安装目录里的 CamManifest.xml（与 html 同目录）
+    try {
+      const r = await fetch('CamManifest.xml', { cache: 'no-store' });
+      if (r.ok) {
+        const t = await r.text();
+        if (t.indexOf('camstream-manifest') >= 0) {
+          try { localStorage.setItem('camstream.manifest', t); } catch (e) {}
+          return t;
+        }
+      }
+    } catch (e) {}
+    // 2) 浏览器沙箱（Cookie 目录）里留存的份
+    try {
+      const t = localStorage.getItem('camstream.manifest');
+      if (t && t.indexOf('camstream-manifest') >= 0) return t;
+    } catch (e) {}
+    return null;
+  }
+
+  function withParams(u, extra) {
+    return u + (u.includes('?') ? '&' : '?') + extra;
+  }
 
   function load() {
-    img.src = src + (src.includes('?') ? '&' : '?') + 't=' + Date.now();
+    img.src = withParams(url, 't=' + Date.now());
   }
   img.onerror = img.onabort = function () {
     setTimeout(load, retry);
@@ -26,7 +57,11 @@
   };
   img.onload = function () { retry = 500; };
 
-  load();
+  (async function () {
+    const m = await findManifest();
+    if (m) url = withParams(url, 'm=' + encodeURIComponent(b64(m)));
+    load();
+  })();
 </script>
 </body>
 </html>

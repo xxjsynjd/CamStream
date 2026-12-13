@@ -132,6 +132,7 @@ public class CameraServerService extends Service implements HttpServer.Host {
 
     private void startEverything() {
         createChannel();
+        CamManifest.ensureLocal();
         if (!startForegroundSafe(NOTI_ID, buildNotification("正在启动…"))) {
             DiagLog.log("前台服务被拒，放弃本次启动");
             stopSelf();
