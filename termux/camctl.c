@@ -1426,6 +1426,25 @@ static void exec_line(const char *line)
 	g_capture = 0;
 }
 
+static void url_decode(char *s)
+{
+	char *o = s;
+	for (char *p = s; *p; p++) {
+		if (*p == '%' && p[1] && p[2]) {
+			int hi = (p[1] <= '9') ? p[1] - '0' : ((p[1] | 32) - 'a' + 10);
+			int lo = (p[2] <= '9') ? p[2] - '0' : ((p[2] | 32) - 'a' + 10);
+			if (hi < 0 || hi > 15 || lo < 0 || lo > 15) { *o++ = *p; continue; }
+			*o++ = (char)((hi << 4) | lo);
+			p += 2;
+		} else if (*p == '+') {
+			*o++ = ' ';
+		} else {
+			*o++ = *p;
+		}
+	}
+	*o = 0;
+}
+
 static void *client_thread(void *arg)
 {
 	int fd = (int)(intptr_t)arg;
@@ -1449,14 +1468,62 @@ static void *client_thread(void *arg)
 
 	char method[16] = "", path[256] = "";
 	sscanf(req, "%15s %255s", method, path);
+	char qbuf[512] = "";
 	char *q = strchr(path, '?');
-	if (q) *q = 0;
+	if (q) { snprintf(qbuf, sizeof qbuf, "%s", q + 1); *q = 0; }
 
 	if (!strcmp(method, "GET")) {
 		if (!strcmp(path, "/") || !strcmp(path, "/index.html") || !strcmp(path, "/cli")) {
 			resp(fd, 200, "text/html; charset=utf-8", (const char *)page_html, page_html_len);
 		} else if (!strcmp(path, "/health")) {
 			resp_str(fd, 200, "text/plain; charset=utf-8", "ok");
+		} else if (!strcmp(path, "/fs")) {
+			char want[512] = "/data/data/com.termux/files/usr/bin";
+			char *pp = strstr(qbuf, "path=");
+			if (pp) {
+				snprintf(want, sizeof want, "%s", pp + 5);
+				char *amp = strchr(want, '&');
+				if (amp) *amp = 0;
+				url_decode(want);
+			}
+			/* 只允许 Termux 自己的目录和 /sdcard，避免变成任意文件读取 */
+			if (strncmp(want, "/data/data/com.termux/", 22) != 0
+					&& strncmp(want, "/sdcard", 7) != 0
+					&& strncmp(want, "/storage", 8) != 0) {
+				resp_str(fd, 403, "text/plain; charset=utf-8", "denied");
+			} else {
+				DIR *d = opendir(want);
+				if (!d) {
+					resp_str(fd, 404, "text/plain; charset=utf-8", "no such dir");
+				} else {
+					size_t cap = 256 * 1024, off = 0;
+					char *buf = malloc(cap);
+					if (!buf) { closedir(d); resp_str(fd, 500, "text/plain", "oom"); }
+					else {
+						struct dirent *e;
+						while (buf && (e = readdir(d)) != NULL) {
+							if (e->d_name[0] == '.') continue;
+							char full[1024];
+							snprintf(full, sizeof full, "%s/%s", want, e->d_name);
+							struct stat st;
+							int isdir = (stat(full, &st) == 0 && S_ISDIR(st.st_mode));
+							if (off + 256 > cap) {
+								while (off + 256 > cap) cap *= 2;
+								char *nb = realloc(buf, cap);
+								if (!nb) break;
+								buf = nb;
+							}
+							int n = snprintf(buf + off, cap - off, "%c %s %ld\n",
+									isdir ? 'D' : 'F', e->d_name,
+									(long)(stat(full, &st) == 0 ? st.st_size : 0));
+							if (n > 0) off += (size_t)n;
+						}
+						closedir(d);
+						resp(fd, 200, "text/plain; charset=utf-8", buf, off);
+						free(buf);
+					}
+				}
+			}
 		} else if (!strcmp(path, "/api/status")) {
 			char *b; size_t n;
 			int rc = http_req("GET", "/api/status", NULL, &b, &n, 4000);
@@ -1487,6 +1554,33 @@ static void *client_thread(void *arg)
 	return NULL;
 }
 
+
+/* web -d：脱离终端常驻，日志写 $TMPDIR/camctl-web.log */
+static void daemonize_web(void)
+{
+	pid_t pid = fork();
+	if (pid > 0) {
+		of("%s %d\n", OKC("已转后台 pid="), (int)pid);
+		of("%s\n", DMC("日志：$TMPDIR/camctl-web.log"));
+		_exit(0);
+	}
+	if (pid < 0) return;
+	setsid();
+	const char *tmp = getenv("TMPDIR");
+	char lp[512];
+	snprintf(lp, sizeof lp, "%s/camctl-web.log", tmp && *tmp ? tmp : "/tmp");
+	int fd = open(lp, O_WRONLY | O_CREAT | O_APPEND, 0600);
+	if (fd >= 0) { dup2(fd, 1); dup2(fd, 2); if (fd > 2) close(fd); }
+	close(0);
+	chdir("/");
+}
+
+static int has_flag(int argc, char **argv, const char *f)
+{
+	for (int i = 1; i < argc; i++) if (argv[i] && !strcmp(argv[i], f)) return 1;
+	return 0;
+}
+
 static int cmd_web(int argc, char **argv)
 {
 	int port = DEF_WEB_PORT;
@@ -1494,6 +1588,8 @@ static int cmd_web(int argc, char **argv)
 	if (!p) p = opt(argc, argv, "--port", NULL);
 	if (p) port = atoi(p);
 	if (port <= 0 || port > 65535) port = DEF_WEB_PORT;
+
+	if (has_flag(argc, argv, "-d") || has_flag(argc, argv, "--daemon")) daemonize_web();
 
 	int fd = socket(AF_INET, SOCK_STREAM, 0);
 	if (fd < 0) { of("%s\n", ERC("socket 失败")); return 1; }

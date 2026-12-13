@@ -375,7 +375,7 @@ public class RulesActivity extends Activity {
                 .setItems(src, new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface d, int w) {
-                        if (w == 0) browseTermuxBin(addr);
+                        if (w == 0) browseRemote(addr, "/data/data/com.termux/files/usr/bin");
                         else browseDir(addr, "/sdcard/CamStream");
                     }
                 })
@@ -383,7 +383,70 @@ public class RulesActivity extends Activity {
                 .show();
     }
 
-    private void browseTermuxBin(final EditText addr) {
+    /** 实时向 camctl web（12570）要目录内容，拿不到再退到本地清单文件 */
+    private String fetchFs(String path) {
+        try {
+            String u = "http://127.0.0.1:12570/fs?path="
+                    + java.net.URLEncoder.encode(path, "UTF-8");
+            java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(u).openConnection();
+            c.setConnectTimeout(1800);
+            c.setReadTimeout(3500);
+            if (c.getResponseCode() != 200) return null;
+            java.io.InputStream in = c.getInputStream();
+            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+            byte[] b = new byte[8192];
+            int n;
+            while ((n = in.read(b)) > 0) bos.write(b, 0, n);
+            in.close();
+            c.disconnect();
+            return new String(bos.toByteArray(), "UTF-8");
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private void browseRemote(final EditText addr, final String path) {
+        final String body = fetchFs(path);
+        if (body == null) {
+            Toast.makeText(this, L.t("rulesFsOffline"), Toast.LENGTH_LONG).show();
+            browseFallbackList(addr);
+            return;
+        }
+        java.util.ArrayList<String> names = new java.util.ArrayList<String>();
+        java.util.ArrayList<Boolean> dirs = new java.util.ArrayList<Boolean>();
+        names.add("..  " + L.t("rulesUp"));
+        dirs.add(Boolean.TRUE);
+        for (String ln : body.split("\n")) {
+            String t = ln.trim();
+            if (t.length() < 3) continue;
+            char k = t.charAt(0);
+            int sp = t.indexOf(' ', 2);
+            String nm = sp > 0 ? t.substring(2, sp) : t.substring(2);
+            if ("D".equals(String.valueOf(k))) { names.add(nm + "/"); dirs.add(Boolean.TRUE); }
+            else { names.add(nm); dirs.add(Boolean.FALSE); }
+        }
+        final String[] items = names.toArray(new String[names.size()]);
+        new AlertDialog.Builder(this)
+                .setTitle(path)
+                .setItems(items, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        if (w == 0) {
+                            int i = path.lastIndexOf('/');
+                            if (i > 0) browseRemote(addr, path.substring(0, i));
+                            return;
+                        }
+                        String nm = items[w];
+                        boolean isDir = dirs.get(w).booleanValue();
+                        if (isDir) browseRemote(addr, path + "/" + nm.substring(0, nm.length() - 1));
+                        else addr.setText(path + "/" + nm);
+                    }
+                })
+                .setNegativeButton(L.t("cancel"), null)
+                .show();
+    }
+
+    private void browseFallbackList(final EditText addr) {
         File f = new File("/sdcard/CamStream/bin-list.txt");
         if (!f.exists()) {
             Toast.makeText(this, L.t("rulesBinListMissing"), Toast.LENGTH_LONG).show();

@@ -114,6 +114,8 @@ public final class L {
         M.put("rulesProgramHint", new String[]{"/data/data/com.termux/files/usr/bin/curl","/data/data/com.termux/files/usr/bin/curl","/data/data/com.termux/files/usr/bin/curl","/data/data/com.termux/files/usr/bin/curl","/data/data/com.termux/files/usr/bin/curl","/data/data/com.termux/files/usr/bin/curl","/data/data/com.termux/files/usr/bin/curl","/data/data/com.termux/files/usr/bin/curl"});
         M.put("rulesBinListMissing", new String[]{"还没有二进制清单：先在 camctl 里执行 binlist","No binary list yet — run binlist in camctl","Списка ещё нет: выполните binlist в camctl","Pas encore de liste : lancez binlist dans camctl","一覧がありません：camctl で binlist を実行","Noch keine Liste: binlist in camctl ausführen","Aún no hay lista: ejecuta binlist en camctl","Ainda sem lista: rode binlist no camctl"});
         M.put("rulesUp", new String[]{"上一级","up","вверх","niveau supérieur","上位","übergeordnet","subir","subir"});
+        M.put("rulesFsOffline", new String[]{"camctl web 没在跑，先用离线清单（建议在 Termux 执行 camctl web 后重试）","camctl web is not running, using the offline list (start camctl web and retry)","camctl web не запущен, используется офлайн-список (запустите camctl web)","camctl web inactif, liste hors ligne utilisée (lancez camctl web)","camctl web 未実行のためオフライン一覧を使用（camctl web を起動してください）","camctl web läuft nicht, Offline-Liste wird genutzt (camctl web starten)","camctl web no está activo, se usa la lista offline (inicia camctl web)","camctl web não está ativo, usando a lista offline (inicie camctl web)"});
+        M.put("rulesOffline", new String[]{"离线","offline","офлайн","hors ligne","オフライン","offline","sin conexión","offline"});
     }
 
 
