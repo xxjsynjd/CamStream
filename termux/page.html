@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Cache-Control" content="no-store">
+<title>camctl · Camera Stream Service</title>
+<style>
+:root{--bg:#070b10;--fg:#c9d1d9;--dim:#6b7684;--ok:#3fb950;--warn:#d29922;--err:#f85149;--acc:#58a6ff;--line:#1b2430}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--fg);font:13px/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;display:flex;flex-direction:column}
+header{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--dim)}
+.dot.on{background:var(--ok);box-shadow:0 0 8px var(--ok)}
+h1{font-size:13px;margin:0;font-weight:600;letter-spacing:.4px}
+h1 span{color:var(--dim);font-weight:400}
+.st{margin-left:auto;color:var(--dim);font-size:12px}
+.lang{background:#111a24;color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:4px 8px;font-size:12px}
+main{flex:1;overflow:auto;padding:12px 14px;white-space:pre-wrap;word-break:break-word}
+.ln{margin:0}
+.echo{color:var(--acc)}
+.bar{display:flex;gap:8px;padding:8px 14px;border-top:1px solid var(--line);align-items:center;flex-wrap:wrap}
+.bar b{color:var(--ok);font-weight:600}
+input{flex:1;min-width:180px;background:#0d141c;color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:8px 10px;font:inherit;outline:none}
+input:focus{border-color:var(--acc)}
+button{background:#1b2531;color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:7px 10px;font:inherit;cursor:pointer}
+button:hover{border-color:var(--acc)}
+button.go{background:var(--acc);color:#04121f;border-color:var(--acc);font-weight:600}
+.tip{color:var(--dim);font-size:12px;padding:0 14px 10px}
+</style>
+</head>
+<body>
+<header>
+  <span class="dot" id="dot"></span>
+  <h1>camctl <span>· Camera Stream Service</span></h1>
+  <span class="st" id="st">--</span>
+  <select class="lang" id="lang">
+    <option value="zh">中文</option><option value="en">English</option>
+    <option value="ru">Русский</option><option value="fr">Français</option>
+    <option value="ja">日本語</option><option value="de">Deutsch</option>
+    <option value="es">Español</option><option value="pt">Português</option>
+  </select>
+</header>
+<main id="out"></main>
+<div class="bar">
+  <b>$</b>
+  <input id="in" autocomplete="off" spellcheck="false" placeholder="输入命令，回车执行；help 看用法">
+  <button class="go" id="run">执行</button>
+  <button data-cmd="status">status</button>
+  <button data-cmd="log -n 80">log</button>
+  <button data-cmd="snap -n 1">snap</button>
+  <button data-cmd="update-app --check">update</button>
+  <button data-cmd="plugin check">plugin</button>
+</div>
+<div class="tip" id="tip"></div>
+<script>
+var TXT = {
+  zh:{ph:"输入命令，回车执行；help 看用法",run:"执行",tip:"只在本机监听，局域网内其它设备打不开；命令与 Termux 里的 camctl 二进制完全一致。",up:"↑/↓ 翻历史"},
+  en:{ph:"Type a command, Enter to run; help for usage",run:"Run",tip:"Localhost only — not reachable from other devices on the LAN. Same commands as the camctl binary in Termux.",up:"↑/↓ history"},
+  ru:{ph:"Введите команду, Enter — выполнить; help — справка",run:"Выполнить",tip:"Слушает только localhost; с других устройств в сети недоступно. Команды те же, что у бинарника camctl в Termux.",up:"↑/↓ история"},
+  fr:{ph:"Tapez une commande, Entrée pour exécuter ; help pour l’aide",run:"Exécuter",tip:"Écoute uniquement en localhost, inaccessible depuis les autres appareils du réseau. Mêmes commandes que le binaire camctl dans Termux.",up:"↑/↓ historique"},
+  ja:{ph:"コマンドを入力して Enter。help で使い方",run:"実行",tip:"localhost のみ待ち受け。LAN 上の他端末からは開けません。コマンドは Termux の camctl バイナリと同じです。",up:"↑/↓ 履歴"},
+  de:{ph:"Befehl eingeben, Enter zum Ausführen; help für Hilfe",run:"Ausführen",tip:"Lauscht nur auf localhost, von anderen Geräten im LAN nicht erreichbar. Befehle wie das camctl-Binary in Termux.",up:"↑/↓ Verlauf"},
+  es:{ph:"Escribe un comando, Enter para ejecutar; help para ayuda",run:"Ejecutar",tip:"Escucha solo en localhost; no accesible desde otros equipos de la red. Los mismos comandos que el binario camctl en Termux.",up:"↑/↓ historial"},
+  pt:{ph:"Digite um comando, Enter para executar; help para ajuda",run:"Executar",tip:"Escuta apenas em localhost; inacessível de outros aparelhos da rede. Os mesmos comandos do binário camctl no Termux.",up:"↑/↓ histórico"}
+};
+var LANG = "zh";
+var hist = [], hi = -1;
+
+function pick(){
+  try {
+    var s = localStorage.getItem("camctl_lang");
+    if (s && TXT[s]) return s;
+    var n = (navigator.languages && navigator.languages[0]) || navigator.language || "en";
+    n = String(n).toLowerCase();
+    var all = ["zh","en","ru","fr","ja","de","es","pt"];
+    for (var i=0;i<all.length;i++) if (n.indexOf(all[i])===0) return all[i];
+  } catch(e){}
+  return "zh";
+}
+
+function apply(){
+  var t = TXT[LANG] || TXT.zh;
+  document.getElementById("in").placeholder = t.ph;
+  document.getElementById("run").textContent = t.run;
+  document.getElementById("tip").textContent = t.tip + "  " + t.up;
+  document.getElementById("lang").value = LANG;
+  try { localStorage.setItem("camctl_lang", LANG); } catch(e){}
+}
+
+function out(text, cls){
+  var m = document.getElementById("out");
+  var d = document.createElement("div");
+  d.className = "ln" + (cls ? " " + cls : "");
+  d.textContent = text;
+  m.appendChild(d);
+  m.scrollTop = m.scrollHeight;
+}
+
+function exec(cmd){
+  cmd = (cmd || "").trim();
+  if (!cmd) return;
+  out("$ " + cmd, "echo");
+  hist.push(cmd); hi = -1;
+  var req = new XMLHttpRequest();
+  req.open("POST", "/exec", true);
+  req.onload = function(){ out(req.responseText || "(无输出)"); };
+  req.onerror = function(){ out("请求失败：控制端还在跑吗？"); };
+  req.send(cmd);
+}
+
+function poll(){
+  try {
+    var r = new XMLHttpRequest();
+    r.open("GET", "/api/status", true);
+    r.timeout = 4000;
+    r.onload = function(){
+      try {
+        var j = JSON.parse(r.responseText);
+        document.getElementById("dot").className = "dot" + (j.running ? " on" : "");
+        document.getElementById("st").textContent = j.running
+          ? (j.ip + ":" + j.port + "  " + j.width + "x" + j.height + "  " + j.fps + "fps  " + j.clients + "c")
+          : "offline";
+      } catch(e){}
+    };
+    r.send();
+  } catch(e){}
+}
+
+LANG = pick(); apply();
+document.getElementById("lang").onchange = function(){ LANG = this.value; apply(); };
+document.getElementById("run").onclick = function(){ exec(document.getElementById("in").value); document.getElementById("in").value = ""; };
+document.getElementById("in").onkeydown = function(e){
+  if (e.key === "Enter") { exec(this.value); this.value = ""; }
+  else if (e.key === "ArrowUp") { if (hist.length) { hi = hi < 0 ? hist.length-1 : Math.max(0, hi-1); this.value = hist[hi]; e.preventDefault(); } }
+  else if (e.key === "ArrowDown") { if (hi >= 0) { hi = Math.min(hist.length-1, hi+1); this.value = hist[hi]; if (hi === hist.length-1) hi = -1; e.preventDefault(); } }
+};
+var btns = document.querySelectorAll("[data-cmd]");
+for (var i=0;i<btns.length;i++){
+  btns[i].onclick = function(){ exec(this.getAttribute("data-cmd")); };
+}
+out("camctl 网页控制端就绪。输入 help 查看用法。");
+poll(); setInterval(poll, 2000);
+</script>
+</body>
+</html>

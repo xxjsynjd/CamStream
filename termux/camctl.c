@@ -1,0 +1,1371 @@
+/*
+ * camctl.c — Camera Streaming Service 的 Termux 端控制台（C 版）
+ *
+ * 纯 libc + pthread，不依赖 libobs、不依赖 Python。
+ * 编译：gcc -std=gnu11 -O2 -pthread -o camctl camctl.c
+ *
+ * 子命令：status / config / log / snap / url / update-app / plugin / obs / doctor / web
+ * 作者：沈诗淳（xxjsynjd）  https://github.com/xxjsynjd/CamStream
+ */
+#define _GNU_SOURCE
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdarg.h>
+#include <stdint.h>
+#include <unistd.h>
+#include <errno.h>
+#include <ctype.h>
+#include <time.h>
+#include <signal.h>
+#include <fcntl.h>
+#include <pthread.h>
+#include <sys/types.h>
+#include <sys/stat.h>
+#include <sys/socket.h>
+#include <sys/select.h>
+#include <sys/wait.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <arpa/inet.h>
+
+#include "page_html.h"   /* unsigned char page_html[]; unsigned int page_html_len; */
+
+#define VERSION "1.0"
+
+static int g_app_port = 12569;
+static const int DEF_WEB_PORT = 12570;
+
+/* ------------------------------------------------------------------ 输出 */
+static char *g_buf = NULL;
+static size_t g_len = 0, g_cap = 0;
+static int g_capture = 0;
+
+static void capture_reset(void) { g_len = 0; if (g_buf) g_buf[0] = 0; }
+
+static void out_raw(const char *s, size_t n)
+{
+	if (g_capture) {
+		if (g_len + n + 1 > g_cap) {
+			size_t nc = g_cap ? g_cap : 4096;
+			while (nc < g_len + n + 1) nc *= 2;
+			char *p = realloc(g_buf, nc);
+			if (!p) return;
+			g_buf = p; g_cap = nc;
+		}
+		memcpy(g_buf + g_len, s, n);
+		g_len += n;
+		g_buf[g_len] = 0;
+	} else {
+		fwrite(s, 1, n, stdout);
+		fflush(stdout);
+	}
+}
+
+static void oputs(const char *s)
+{
+	if (g_capture) { out_raw(s, strlen(s)); return; }
+	fputs(s, stdout);
+	fflush(stdout);
+}
+
+static void of(const char *fmt, ...)
+{
+	char tmp[4096];
+	va_list ap;
+	va_start(ap, fmt);
+	vsnprintf(tmp, sizeof tmp, fmt, ap);
+	va_end(ap);
+	oputs(tmp);
+}
+
+static int tty_color(void)
+{
+	return (!g_capture && isatty(STDOUT_FILENO));
+}
+
+static const char *col(const char *code, const char *s, char *buf, size_t n)
+{
+	if (!tty_color())
+		return s;
+	snprintf(buf, n, "\033[%sm%s\033[0m", code, s);
+	return buf;
+}
+
+#define OKC(s)  col("32", s, (char[4096]){0}, 4096)
+#define WNC(s)  col("33", s, (char[4096]){0}, 4096)
+#define ERC(s)  col("31", s, (char[4096]){0}, 4096)
+#define DMC(s)  col("90", s, (char[4096]){0}, 4096)
+#define BDC(s)  col("1",  s, (char[4096]){0}, 4096)
+
+/* ------------------------------------------------------------------ 小工具 */
+static const char *env_prefix(void)
+{
+	const char *p = getenv("PREFIX");
+	return (p && *p) ? p : "/data/data/com.termux/files/usr";
+}
+
+static const char *home_dir(void)
+{
+	const char *h = getenv("HOME");
+	return (h && *h) ? h : "/data/data/com.termux/files/home";
+}
+
+static int file_exists(const char *p)
+{
+	struct stat st;
+	return lstat(p, &st) == 0;
+}
+
+static long file_size(const char *p)
+{
+	struct stat st;
+	if (stat(p, &st) != 0) return -1;
+	return (long)st.st_size;
+}
+
+static int copy_file(const char *src, const char *dst)
+{
+	int in = open(src, O_RDONLY);
+	if (in < 0) return -1;
+	int out = open(dst, O_WRONLY | O_CREAT | O_TRUNC, 0700);
+	if (out < 0) { close(in); return -1; }
+	char buf[65536];
+	ssize_t n;
+	while ((n = read(in, buf, sizeof buf)) > 0) {
+		ssize_t off = 0;
+		while (off < n) {
+			ssize_t w = write(out, buf + off, (size_t)(n - off));
+			if (w < 0) { close(in); close(out); return -1; }
+			off += w;
+		}
+	}
+	close(in); close(out);
+	return 0;
+}
+
+static int mkdir_p(const char *path)
+{
+	char tmp[1024];
+	snprintf(tmp, sizeof tmp, "%s", path);
+	for (char *p = tmp + 1; *p; p++) {
+		if (*p == '/') {
+			*p = 0;
+			mkdir(tmp, 0755);
+			*p = '/';
+		}
+	}
+	mkdir(tmp, 0755);
+	return 0;
+}
+
+static int sh_system(const char *cmd)
+{
+	int rc = system(cmd);
+	if (rc == -1) return -1;
+	if (WIFEXITED(rc)) return WEXITSTATUS(rc);
+	return -1;
+}
+
+/* 跑命令并收集输出（含 stderr） */
+static int sh_capture(const char *cmd, char *out, size_t n)
+{
+	if (n == 0) return -1;
+	out[0] = 0;
+	FILE *p = popen(cmd, "r");
+	if (!p) return -1;
+	size_t len = 0;
+	while (len + 1 < n) {
+		size_t r = fread(out + len, 1, n - len - 1, p);
+		if (r == 0) break;
+		len += r;
+	}
+	out[len] = 0;
+	int rc = pclose(p);
+	if (rc == -1) return -1;
+	if (WIFEXITED(rc)) return WEXITSTATUS(rc);
+	return -1;
+}
+
+/* 直接 exec 参数数组，捕获输出 */
+static int exec_capture(char *const argv[], char *out, size_t n)
+{
+	int fd[2];
+	if (pipe(fd) != 0) return -1;
+	pid_t pid = fork();
+	if (pid < 0) { close(fd[0]); close(fd[1]); return -1; }
+	if (pid == 0) {
+		dup2(fd[1], STDOUT_FILENO);
+		dup2(fd[1], STDERR_FILENO);
+		close(fd[0]); close(fd[1]);
+		execvp(argv[0], argv);
+		_exit(127);
+	}
+	close(fd[1]);
+	size_t len = 0;
+	while (len + 1 < n) {
+		ssize_t r = read(fd[0], out + len, n - len - 1);
+		if (r <= 0) break;
+		len += (size_t)r;
+	}
+	out[len] = 0;
+	close(fd[0]);
+	int st = 0;
+	waitpid(pid, &st, 0);
+	return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+}
+
+/* ------------------------------------------------------------------ HTTP */
+static int tcp_connect(int port, int timeout_ms)
+{
+	int fd = socket(AF_INET, SOCK_STREAM, 0);
+	if (fd < 0) return -1;
+	struct sockaddr_in a;
+	memset(&a, 0, sizeof a);
+	a.sin_family = AF_INET;
+	a.sin_port = htons((uint16_t)port);
+	a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+
+	struct timeval tv;
+	tv.tv_sec = timeout_ms / 1000;
+	tv.tv_usec = (timeout_ms % 1000) * 1000;
+	setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+	setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+
+	if (connect(fd, (struct sockaddr *)&a, sizeof a) != 0) {
+		close(fd);
+		return -1;
+	}
+	int one = 1;
+	setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+	return fd;
+}
+
+/* 简易 dechunk：输入 chunked 体，输出还原后的数据 */
+static void dechunk(const char *in, size_t n, char **out, size_t *olen)
+{
+	size_t cap = n + 1, len = 0;
+	char *o = malloc(cap);
+	if (!o) { *out = NULL; *olen = 0; return; }
+	size_t i = 0;
+	while (i < n) {
+		size_t start = i;
+		while (i < n && in[i] != '\r') i++;
+		if (i >= n) break;
+		char hex[16] = {0};
+		size_t hl = i - start;
+		if (hl >= sizeof hex) hl = sizeof hex - 1;
+		memcpy(hex, in + start, hl);
+		size_t sz = (size_t)strtoul(hex, NULL, 16);
+		i += 2; /* \r\n */
+		if (sz == 0) break;
+		if (len + sz + 1 > cap) {
+			cap = (len + sz + 1) * 2;
+			char *p = realloc(o, cap);
+			if (!p) break;
+			o = p;
+		}
+		if (i + sz > n) sz = n - i;
+		memcpy(o + len, in + i, sz);
+		len += sz;
+		i += sz;
+		if (i + 1 < n && in[i] == '\r' && in[i + 1] == '\n') i += 2;
+	}
+	o[len] = 0;
+	*out = o;
+	*olen = len;
+}
+
+static int http_req(const char *method, const char *path, const char *body,
+		    char **out, size_t *olen, int timeout_ms)
+{
+	*out = NULL; *olen = 0;
+	int fd = tcp_connect(g_app_port, timeout_ms);
+	if (fd < 0) return -2;
+
+	char head[1024];
+	size_t blen = body ? strlen(body) : 0;
+	snprintf(head, sizeof head,
+		 "%s %s HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nUser-Agent: camctl/%s\r\n"
+		 "Connection: close\r\nAccept: */*\r\n",
+		 method, path, g_app_port, VERSION);
+	char extra[128] = "";
+	if (body)
+		snprintf(extra, sizeof extra,
+			 "Content-Type: text/plain\r\nContent-Length: %zu\r\n", blen);
+	size_t hl = strlen(head), el = strlen(extra);
+	char *req = malloc(hl + el + blen + 8);
+	if (!req) { close(fd); return -1; }
+	memcpy(req, head, hl);
+	memcpy(req + hl, extra, el);
+	if (body) memcpy(req + hl + el, body, blen);
+	size_t rl = hl + el + blen;
+	memcpy(req + rl, "\r\n", 2);
+	rl += 2;
+
+	size_t off = 0;
+	while (off < rl) {
+		ssize_t w = write(fd, req + off, rl - off);
+		if (w <= 0) { free(req); close(fd); return -1; }
+		off += (size_t)w;
+	}
+	free(req);
+
+	size_t cap = 65536, len = 0;
+	char *acc = malloc(cap);
+	if (!acc) { close(fd); return -1; }
+	while (1) {
+		if (len + 8192 > cap) {
+			cap *= 2;
+			char *p = realloc(acc, cap);
+			if (!p) break;
+			acc = p;
+		}
+		ssize_t r = read(fd, acc + len, cap - len - 1);
+		if (r <= 0) break;
+		len += (size_t)r;
+	}
+	close(fd);
+	acc[len] = 0;
+
+	char *sep = strstr(acc, "\r\n\r\n");
+	if (!sep) { free(acc); return -3; }
+	size_t hdrlen = (size_t)(sep - acc) + 4;
+	int chunked = 0, code = 0;
+	if (sscanf(acc, "HTTP/%*d.%*d %d", &code) != 1) code = 0;
+	{
+		char *p = acc;
+		size_t rem = hdrlen;
+		while (rem > 0) {
+			char *nl = memchr(p, '\n', rem);
+			if (!nl) break;
+			size_t ll = (size_t)(nl - p);
+			char line[512];
+			size_t cp = ll < sizeof line - 1 ? ll : sizeof line - 1;
+			memcpy(line, p, cp);
+			line[cp] = 0;
+			for (char *q = line; *q; q++) *q = (char)tolower((unsigned char)*q);
+			if (strstr(line, "transfer-encoding:") && strstr(line, "chunked"))
+				chunked = 1;
+			rem -= (size_t)(nl - p) + 1;
+			p = nl + 1;
+		}
+	}
+
+	if (code != 200 && code != 0) {
+		/* 非 200 也把正文带回去，便于看错误信息 */
+	}
+	if (chunked) {
+		char *dec; size_t dl;
+		dechunk(acc + hdrlen, len - hdrlen, &dec, &dl);
+		free(acc);
+		if (!dec) return -1;
+		*out = dec; *olen = dl;
+		return code ? code : 200;
+	}
+	size_t bl = len - hdrlen;
+	char *b = malloc(bl + 1);
+	if (!b) { free(acc); return -1; }
+	memcpy(b, acc + hdrlen, bl);
+	b[bl] = 0;
+	free(acc);
+	*out = b; *olen = bl;
+	return code ? code : 200;
+}
+
+static int http_alive(void)
+{
+	char *b; size_t n;
+	int rc = http_req("GET", "/api/status", NULL, &b, &n, 2500);
+	if (rc == 200) { free(b); return 1; }
+	free(b);
+	return 0;
+}
+
+static int need_alive(void)
+{
+	if (http_alive()) return 1;
+	of("%s http://127.0.0.1:%d\n", ERC("服务端没响应："), g_app_port);
+	of("%s\n", DMC("  先在 APP 里点「启动服务」，或端口被改过就用 camctl -P <端口>"));
+	return 0;
+}
+
+/* ------------------------------------------------------------------ JSON */
+static const char *json_find(const char *j, const char *key)
+{
+	if (!j || !key) return NULL;
+	char pat[128];
+	snprintf(pat, sizeof pat, "\"%s\"", key);
+	const char *p = strstr(j, pat);
+	if (!p) return NULL;
+	p += strlen(pat);
+	while (*p && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) p++;
+	if (*p != ':') return NULL;
+	p++;
+	while (*p && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) p++;
+	return p;
+}
+
+static double json_num(const char *j, const char *key, double dflt)
+{
+	const char *p = json_find(j, key);
+	if (!p) return dflt;
+	return strtod(p, NULL);
+}
+
+static int json_bool(const char *j, const char *key, int dflt)
+{
+	const char *p = json_find(j, key);
+	if (!p) return dflt;
+	if (!strncmp(p, "true", 4)) return 1;
+	if (!strncmp(p, "false", 5)) return 0;
+	return dflt;
+}
+
+static int json_str(const char *j, const char *key, char *out, size_t n)
+{
+	const char *p = json_find(j, key);
+	if (!p || *p != '"') { if (n) out[0] = 0; return 0; }
+	p++;
+	size_t i = 0;
+	while (*p && *p != '"' && i + 1 < n) {
+		if (*p == '\\' && p[1]) p++;
+		out[i++] = *p++;
+	}
+	out[i] = 0;
+	return 1;
+}
+
+/* ------------------------------------------------------------------ status */
+static void fmt_uptime(double s, char *out, size_t n)
+{
+	long v = (long)s;
+	snprintf(out, n, "%ld:%02ld:%02ld", v / 3600, (v % 3600) / 60, v % 60);
+}
+
+static int cmd_status(int argc, char **argv)
+{
+	(void)argc; (void)argv;
+	if (!need_alive()) return 1;
+	char *b; size_t n;
+	if (http_req("GET", "/api/status", NULL, &b, &n, 5000) != 200) {
+		of("%s\n", ERC("读状态失败"));
+		free(b);
+		return 1;
+	}
+	char ip[64] = "", preset[32] = "", mode[32] = "", rot[32] = "";
+	json_str(b, "ip", ip, sizeof ip);
+	json_str(b, "preset", preset, sizeof preset);
+	json_str(b, "mode", mode, sizeof mode);
+	json_str(b, "rotation", rot, sizeof rot);
+	int running = json_bool(b, "running", 0);
+	char up[32]; fmt_uptime(json_num(b, "uptime", 0), up, sizeof up);
+
+	of("%s %s\n", BDC("Camera Streaming Service"), DMC(" · 127.0.0.1"));
+	of("  %-12s %s\n", "运行", running ? OKC("● 运行中") : WNC("○ 未启动"));
+	of("  %-12s %s\n", "地址", ip);
+	of("  %-12s %.0f\n", "端口", json_num(b, "port", g_app_port));
+	of("  %-12s %.0f fps\n", "帧率", json_num(b, "fps", 0));
+	of("  %-12s %.0f x %.0f\n", "分辨率", json_num(b, "width", 0), json_num(b, "height", 0));
+	of("  %-12s %.0f\n", "在线客户端", json_num(b, "clients", 0));
+	of("  %-12s %.0f\n", "已出帧", json_num(b, "frames", 0));
+	of("  %-12s %.0f KB\n", "单帧大小", json_num(b, "jpegBytes", 0) / 1024.0);
+	of("  %-12s %s\n", "运行时长", up);
+	of("  %-12s %s\n", "摄像头", json_num(b, "camera", 0) == 0 ? "后摄(0)" : "前摄(1)");
+	of("  %-12s %s\n", "分辨率档", preset);
+	of("  %-12s %.0f\n", "JPEG 质量", json_num(b, "quality", 0));
+	of("  %-12s %s\n", "采集模式", mode);
+	of("  %-12s %.0f\n", "帧率上限", json_num(b, "maxfps", 0));
+	of("  %-12s %s\n", "方向", rot);
+	of("\n%shttp://%s:%.0f/video   %shttp://%s:%.0f/snapshot\n",
+	   DMC("接入："), ip, json_num(b, "port", 0), DMC("快照："), ip, json_num(b, "port", 0));
+	free(b);
+	return 0;
+}
+
+/* ------------------------------------------------------------------ config */
+static const char *opt(int argc, char **argv, const char *flag, int *used)
+{
+	for (int i = 0; i < argc - 1; i++) {
+		if (!strcmp(argv[i], flag)) {
+			if (used) *used = i + 1;
+			return argv[i + 1];
+		}
+	}
+	if (used) *used = -1;
+	return NULL;
+}
+
+static int cmd_config(int argc, char **argv)
+{
+	if (!need_alive()) return 1;
+	char *b; size_t n;
+	if (http_req("GET", "/api/status", NULL, &b, &n, 5000) != 200) { free(b); return 1; }
+
+	struct { const char *flag, *key; } map[] = {
+		{"-c", "cam"}, {"--cam", "cam"},
+		{"-p", "preset"}, {"--preset", "preset"},
+		{"-q", "quality"}, {"--quality", "quality"},
+		{"-m", "mode"}, {"--mode", "mode"},
+		{"-f", "fps"}, {"--fps", "fps"},
+		{"-r", "rot"}, {"--rot", "rot"},
+		{"-P", "port"}, {"--port", "port"},
+	};
+	int nm = (int)(sizeof map / sizeof map[0]);
+	char q[512] = "";
+	int cnt = 0, newport = 0;
+	for (int i = 0; i < nm; i++) {
+		const char *v = opt(argc, argv, map[i].flag, NULL);
+		if (!v) continue;
+		if (cnt++) strncat(q, "&", sizeof q - strlen(q) - 1);
+		strncat(q, map[i].key, sizeof q - strlen(q) - 1);
+		strncat(q, "=", sizeof q - strlen(q) - 1);
+		strncat(q, v, sizeof q - strlen(q) - 1);
+		if (!strcmp(map[i].key, "port")) newport = atoi(v);
+	}
+	if (cnt == 0) {
+		char preset[32] = "", mode[32] = "", rot[32] = "";
+		json_str(b, "preset", preset, sizeof preset);
+		json_str(b, "mode", mode, sizeof mode);
+		json_str(b, "rotation", rot, sizeof rot);
+		of("%s\n", BDC("当前参数"));
+		of("  %-10s %.0f\n", "camera", json_num(b, "camera", 0));
+		of("  %-10s %s\n", "preset", preset);
+		of("  %-10s %.0f\n", "quality", json_num(b, "quality", 0));
+		of("  %-10s %s\n", "mode", mode);
+		of("  %-10s %.0f\n", "maxfps", json_num(b, "maxfps", 0));
+		of("  %-10s %s\n", "rotation", rot);
+		of("  %-10s %.0f\n", "port", json_num(b, "port", g_app_port));
+		free(b);
+		return 0;
+	}
+	if (newport && newport != g_app_port) g_app_port = newport;
+	char path[1024];
+	snprintf(path, sizeof path, "/api/config?%s", q);
+	char *r; size_t rn;
+	http_req("GET", path, NULL, &r, &rn, 10000);
+	free(r);
+	of("%s%s\n", OKC("已下发："), q);
+	of("%s\n", DMC("服务端会重启采集，画面断一两秒属正常。"));
+	free(b);
+	return 0;
+}
+
+/* ------------------------------------------------------------------ log */
+static int cmd_log(int argc, char **argv)
+{
+	if (!need_alive()) return 1;
+	int follow = 0;
+	int lines = 200;
+	char *v;
+	if ((v = (char *)opt(argc, argv, "-f", NULL)) == NULL)
+		v = (char *)opt(argc, argv, "--follow", NULL);
+	if (v || (argc > 1 && !strcmp(argv[1], "-f"))) follow = 1;
+	for (int i = 0; i < argc; i++)
+		if (!strcmp(argv[i], "-f") || !strcmp(argv[i], "--follow")) follow = 1;
+	const char *nn = opt(argc, argv, "-n", NULL);
+	if (!nn) nn = opt(argc, argv, "--n", NULL);
+	if (nn) lines = atoi(nn);
+	if (lines < 1) lines = 1;
+
+	char path[128];
+	snprintf(path, sizeof path, "/api/log?chars=%d", lines * 200);
+	char *b; size_t n;
+	if (http_req("GET", path, NULL, &b, &n, 20000) != 200) {
+		of("%s\n", ERC("拉日志失败"));
+		free(b);
+		return 1;
+	}
+	out_raw(b, n);
+	if (n && b[n - 1] != '\n') oputs("\n");
+	if (!follow) { free(b); return 0; }
+
+	oputs(DMC("—— 跟踪中，Ctrl+C 退出 ——\n"));
+	char *old = b; size_t oldn = n;
+	while (1) {
+		struct timespec ts = {2, 0};
+		nanosleep(&ts, NULL);
+		char *t; size_t tn;
+		if (http_req("GET", path, NULL, &t, &tn, 20000) != 200) { free(t); continue; }
+		if (tn != oldn || (tn && memcmp(t, old, tn < oldn ? tn : oldn))) {
+			if (oldn && tn > oldn && !memcmp(t, old, oldn)) {
+				out_raw(t + oldn, tn - oldn);
+			} else {
+				out_raw(t, tn);
+			}
+			free(old);
+			old = t; oldn = tn;
+		} else {
+			free(t);
+		}
+	}
+	return 0;
+}
+
+/* ------------------------------------------------------------------ snap */
+static int cmd_snap(int argc, char **argv)
+{
+	if (!need_alive()) return 1;
+	const char *o = opt(argc, argv, "-o", NULL);
+	const char *nn = opt(argc, argv, "-n", NULL);
+	int count = nn ? atoi(nn) : 1;
+	if (count < 1) count = 1;
+
+	char dir[512];
+	if (o) snprintf(dir, sizeof dir, "%s", o);
+	else snprintf(dir, sizeof dir, "%s/snaps", home_dir());
+	mkdir_p(dir);
+
+	for (int i = 0; i < count; i++) {
+		char *b; size_t n;
+		int rc = http_req("GET", "/snapshot", NULL, &b, &n, 20000);
+		if (rc != 200 || n < 100) {
+			of("%s\n", ERC("拿到的数据太小，可能服务端没出帧"));
+			free(b);
+			return 1;
+		}
+		char ts[64];
+		time_t t = time(NULL);
+		struct tm tmv;
+		localtime_r(&t, &tmv);
+		strftime(ts, sizeof ts, "%m%d-%H%M%S", &tmv);
+		char p[700];
+		snprintf(p, sizeof p, "%s/snap-%s-%02d.jpg", dir, ts, i + 1);
+		FILE *f = fopen(p, "wb");
+		if (!f) { of("%s\n", ERC("写入失败")); free(b); return 1; }
+		fwrite(b, 1, n, f);
+		fclose(f);
+		of("  %s %s %s\n", OKC("✔"), p, DMC(""));
+		of("%s%.0f KB\n", DMC("            "), n / 1024.0);
+		free(b);
+		if (i + 1 < count) sleep(1);
+	}
+	return 0;
+}
+
+/* ------------------------------------------------------------------ url */
+static int cmd_url(int argc, char **argv)
+{
+	(void)argc; (void)argv;
+	if (!need_alive()) return 1;
+	char *b; size_t n;
+	if (http_req("GET", "/api/status", NULL, &b, &n, 5000) != 200) { free(b); return 1; }
+	char ip[64] = "";
+	json_str(b, "ip", ip, sizeof ip);
+	double port = json_num(b, "port", g_app_port);
+	char line[256];
+	snprintf(line, sizeof line, "http://%s:%.0f/video", ip, port);
+	of("OBS 源地址   %s\n", BDC(line));
+	snprintf(line, sizeof line, "http://%s:%.0f/snapshot", ip, port);
+	of("单张快照     %s\n", BDC(line));
+	snprintf(line, sizeof line, "http://%s:%.0f/", ip, port);
+	of("网页控制台   %s\n", BDC(line));
+	snprintf(line, sizeof line, "http://%s:%.0f/api/status", ip, port);
+	of("状态接口     %s\n", DMC(line));
+	of("\n%s\n", DMC("OBS → 添加源 → Camera Streaming Service → 填第一行"));
+	free(b);
+	return 0;
+}
+
+/* ------------------------------------------------------------------ 版本 */
+static void ver_path(char *p, size_t n)
+{
+	snprintf(p, n, "%s/.camstream_version", home_dir());
+}
+
+static void ver_read(char *out, size_t n)
+{
+	char p[512];
+	ver_path(p, sizeof p);
+	FILE *f = fopen(p, "r");
+	if (!f) { if (n) out[0] = 0; return; }
+	size_t l = fread(out, 1, n - 1, f);
+	out[l] = 0;
+	fclose(f);
+	while (l && (out[l - 1] == '\n' || out[l - 1] == '\r')) out[--l] = 0;
+}
+
+static void ver_write(const char *v)
+{
+	char p[512];
+	ver_path(p, sizeof p);
+	FILE *f = fopen(p, "w");
+	if (!f) return;
+	fprintf(f, "%s\n", v);
+	fclose(f);
+}
+
+/* 把 1.6.7 / v1.7.0 之类拆成数字序列 */
+static int ver_cmp(const char *a, const char *b)
+{
+	long x[8] = {0}, y[8] = {0};
+	int ix = 0, iy = 0;
+	for (const char *p = a; *p && ix < 8;) {
+		if (isdigit((unsigned char)*p)) {
+			x[ix++] = strtol(p, (char **)&p, 10);
+		} else p++;
+	}
+	for (const char *p = b; *p && iy < 8;) {
+		if (isdigit((unsigned char)*p)) {
+			y[iy++] = strtol(p, (char **)&p, 10);
+		} else p++;
+	}
+	for (int i = 0; i < 8; i++) {
+		if (x[i] < y[i]) return -1;
+		if (x[i] > y[i]) return 1;
+	}
+	return 0;
+}
+
+/* ------------------------------------------------------------------ update-app */
+static int cmd_update_app(int argc, char **argv)
+{
+	int check = 0, force = 0;
+	for (int i = 1; i < argc; i++) {
+		if (!strcmp(argv[i], "--check")) check = 1;
+		if (!strcmp(argv[i], "--force")) force = 1;
+	}
+	const char *gh = "https://github.com/xxjsynjd/CamStream/releases/latest";
+	char url[1024] = "";
+	char cmd[1200];
+	snprintf(cmd, sizeof cmd,
+		 "curl -sIL -m 25 -o /dev/null -w '%%{url_effective}' '%s'", gh);
+	if (sh_capture(cmd, url, sizeof url) != 0 || !url[0]) {
+		of("%s\n", ERC("拿不到最新版本（curl 失败或断网）"));
+		return 1;
+	}
+	const char *tagp = strstr(url, "/tag/");
+	char tag[128] = "";
+	if (tagp) {
+		snprintf(tag, sizeof tag, "%s", tagp + 5);
+		char *q = strpbrk(tag, "/?#");
+		if (q) *q = 0;
+	}
+	if (!tag[0]) {
+		of("%s\n", ERC("仓库里还没有发布版本"));
+		return 1;
+	}
+	char cur[64];
+	ver_read(cur, sizeof cur);
+	of("当前记录版本  %s\n", cur[0] ? BDC(cur) : DMC("(未记录)"));
+	of("最新发布      %s\n", BDC(tag));
+
+	if (check) {
+		if (cur[0] && ver_cmp(cur, tag) >= 0) of("%s\n", OKC("已是最新。"));
+		else of("%s\n", WNC("有新版本，去掉 --check 就能装。"));
+		return 0;
+	}
+	if (cur[0] && ver_cmp(cur, tag) >= 0 && !force) {
+		of("%s\n", OKC("已是最新（要强制重装加 --force）"));
+		return 0;
+	}
+
+	char dir[512];
+	snprintf(dir, sizeof dir, "%s/storage/downloads", home_dir());
+	struct stat st;
+	if (stat(dir, &st) != 0) snprintf(dir, sizeof dir, "/sdcard/Download");
+	char dst[700];
+	snprintf(dst, sizeof dst, "%s/CameraStreamingService-%s.apk", dir, tag);
+	const char *dl = "https://github.com/xxjsynjd/CamStream/releases/latest/download/"
+			 "CameraStreamingService.apk";
+	of("%s\n", DMC("下载中，可能需要半分钟…"));
+	snprintf(cmd, sizeof cmd, "curl -L -m 120 -o '%s' '%s' 2>&1", dst, dl);
+	char res[1024];
+	int rc = sh_capture(cmd, res, sizeof res);
+	long sz = file_size(dst);
+	if (rc != 0 || sz <= 0) {
+		of("%s\n", ERC("下载失败"));
+		of("%s\n", DMC(res));
+		return 1;
+	}
+	of("%s %s（%.0f KB）\n", OKC("已下载"), dst, sz / 1024.0);
+	ver_write(tag);
+
+	snprintf(cmd, sizeof cmd, "termux-open '%s' >/dev/null 2>&1", dst);
+	if (sh_system(cmd) == 0)
+		of("%s\n", DMC("已拉起安装器，请在弹窗里点安装。"));
+	else
+		of("%s\n", WNC("termux-open 不可用，手动安装上面的路径"));
+	return 0;
+}
+
+/* ------------------------------------------------------------------ plugin */
+static void plugin_paths(char *src, size_t sn, char *so, size_t on,
+			 char *d1, size_t n1, char *d2, size_t n2)
+{
+	const char *p = env_prefix();
+	snprintf(src, sn, "%s/src-rc/remote-camera.c", home_dir());
+	snprintf(so, on, "%s/src-rc/remote-camera.so", home_dir());
+	snprintf(d1, n1, "%s/lib/obs-plugins", p);
+	snprintf(d2, n2, "%s/lib/obs-modules/core", p);
+}
+
+static int plugin_build(char *err, size_t en)
+{
+	char src[512], so[512], d1[512], d2[512];
+	plugin_paths(src, sizeof src, so, sizeof so, d1, sizeof d1, d2, sizeof d2);
+	if (!file_exists(src)) {
+		snprintf(err, en, "源码不在：%s（先 camctl plugin fetch）", src);
+		return 1;
+	}
+	const char *p = env_prefix();
+	char gcc[512], inc1[512], inc2[512], lib[512];
+	snprintf(gcc, sizeof gcc, "%s/bin/gcc", p);
+	snprintf(inc1, sizeof inc1, "-I%s/include", p);
+	snprintf(inc2, sizeof inc2, "-I%s/include/obs", p);
+	snprintf(lib, sizeof lib, "-L%s/lib", p);
+	if (!file_exists(gcc)) {
+		snprintf(err, en, "找不到编译器：%s（pkg install clang 或 gcc）", gcc);
+		return 1;
+	}
+	char *argv[] = {(char *)gcc, "-std=c11", "-shared", "-fPIC", "-O2", "-o", so, src,
+			inc1, inc2, lib, "-lobs", "-ljpeg", "-lm", NULL};
+	char obuf[4096];
+	int rc = exec_capture(argv, obuf, sizeof obuf);
+	if (rc != 0 || !file_exists(so)) {
+		snprintf(err, en, "编译失败：\n%s", obuf);
+		return 1;
+	}
+	return 0;
+}
+
+static int plugin_install(void)
+{
+	char src[512], so[512], d1[512], d2[512];
+	plugin_paths(src, sizeof src, so, sizeof so, d1, sizeof d1, d2, sizeof d2);
+	if (!file_exists(so)) {
+		of("%s\n", ERC("还没编译："));
+		of("%s\n", so);
+		return 1;
+	}
+	long sz = file_size(so);
+	const char *dirs[2] = {d1, d2};
+	for (int i = 0; i < 2; i++) {
+		if (!file_exists(dirs[i])) {
+			of("%s %s\n", WNC("目录不存在，跳过："), dirs[i]);
+			continue;
+		}
+		char dst[700];
+		snprintf(dst, sizeof dst, "%s/remote-camera.so", dirs[i]);
+		char rso[800], rdst[800];
+		int is_link_same = 0;
+		if (realpath(so, rso) && realpath(dst, rdst) && !strcmp(rso, rdst))
+			is_link_same = 1;
+		if (is_link_same) {
+			of("%s %s\n", DMC("  软链已指向："), dst);
+			continue;
+		}
+		if (copy_file(so, dst) != 0) {
+			of("%s %s\n", ERC("  拷贝失败："), dst);
+		} else {
+			of("  %s %s %s\n", OKC("✔"), dst, DMC(""));
+			of("%s%ld B\n", DMC("        "), sz);
+		}
+	}
+	return 0;
+}
+
+static int cmd_plugin(int argc, char **argv)
+{
+	if (argc < 2) {
+		of("%s\n", ERC("用法：camctl plugin check|fetch|build|install|update [--fetch]"));
+		return 2;
+	}
+	const char *act = argv[1];
+	char src[512], so[512], d1[512], d2[512];
+	plugin_paths(src, sizeof src, so, sizeof so, d1, sizeof d1, d2, sizeof d2);
+
+	if (!strcmp(act, "check")) {
+		const char *dirs[2] = {d1, d2};
+		for (int i = 0; i < 2; i++) {
+			char dst[700];
+			snprintf(dst, sizeof dst, "%s/remote-camera.so", dirs[i]);
+			struct stat st;
+			if (lstat(dst, &st) == 0) {
+				if (S_ISLNK(st.st_mode)) {
+					char tgt[800] = "";
+					ssize_t l = readlink(dst, tgt, sizeof tgt - 1);
+					if (l > 0) tgt[l] = 0;
+					of("  %s  %s\n", DMC("link"), dst);
+					of("        → %s\n", tgt);
+				} else {
+					char ts[32];
+					struct tm tmv;
+					localtime_r(&st.st_mtime, &tmv);
+					strftime(ts, sizeof ts, "%m-%d %H:%M", &tmv);
+					of("  %s  %s  %s\n", OKC("file"), dst, DMC(ts));
+					of("%s%ld B\n", DMC("        "), (long)st.st_size);
+				}
+			} else {
+				of("  %s  %s\n", ERC("missing"), dst);
+			}
+		}
+		if (file_exists(src)) {
+			long s = file_size(src);
+			of("  源码  %s  %s\n", src, DMC(""));
+			of("%s%ld B\n", DMC("      "), s);
+		} else {
+			of("  源码  %s\n", ERC("缺失"));
+		}
+		return 0;
+	}
+
+	if (!strcmp(act, "fetch")) {
+		const char *raw = "https://raw.githubusercontent.com/xxjsynjd/CamStream/main/"
+				  "obs-plugin/remote-camera.c";
+		mkdir_p(home_dir());
+		char cmd[1024];
+		snprintf(cmd, sizeof cmd, "curl -sSL -m 40 -o '%s' '%s' 2>&1", src, raw);
+		char res[1024];
+		int rc = sh_capture(cmd, res, sizeof res);
+		long s = file_size(src);
+		if (rc != 0 || s < 1000) {
+			of("%s\n", ERC("拉取失败"));
+			of("%s\n", DMC(res));
+			return 1;
+		}
+		of("%s%ld B\n", OKC("已更新源码 "), s);
+		return 0;
+	}
+
+	if (!strcmp(act, "build") || !strcmp(act, "update")) {
+		int do_fetch = 0;
+		for (int i = 2; i < argc; i++)
+			if (!strcmp(argv[i], "--fetch")) do_fetch = 1;
+		if (do_fetch && !strcmp(act, "update")) {
+			char *fake[] = {"plugin", "fetch", NULL};
+			cmd_plugin(2, fake);
+		}
+		of("%s\n", DMC("编译 remote-camera.c"));
+		char err[4096];
+		if (plugin_build(err, sizeof err) != 0) {
+			of("%s\n", ERC(err));
+			return 1;
+		}
+		long s = file_size(so);
+		of("%s%s %s\n", OKC("✔ 已生成 "), so, DMC(""));
+		of("%s%ld B\n", DMC("          "), s);
+		if (!strcmp(act, "update")) return plugin_install();
+		return 0;
+	}
+
+	if (!strcmp(act, "install")) {
+		int rc = plugin_install();
+		if (rc == 0)
+			of("%s%s\n", OKC("插件已就位。"), DMC(" 重启 OBS 生效：camctl obs restart"));
+		return rc;
+	}
+
+	of("%s\n", ERC("用法：camctl plugin check|fetch|build|install|update [--fetch]"));
+	return 2;
+}
+
+/* ------------------------------------------------------------------ obs */
+static int obs_pids(char *out, size_t n)
+{
+	int rc = sh_capture("pgrep -x obs 2>/dev/null", out, n);
+	/* 有空行就去掉 */
+	char *p = strchr(out, '\n');
+	if (p) *p = ' ';
+	return (rc == 0 && out[0]) ? 1 : 0;
+}
+
+static int cmd_obs(int argc, char **argv)
+{
+	if (argc < 2) {
+		of("%s\n", ERC("用法：camctl obs status|start|stop|restart"));
+		return 2;
+	}
+	const char *act = argv[1];
+	char pids[256] = "";
+	int running = obs_pids(pids, sizeof pids);
+
+	if (!strcmp(act, "status")) {
+		if (running) of("%s %s\n", OKC("● OBS 在跑"), DMC(pids));
+		else of("%s\n", WNC("○ OBS 没运行"));
+		return 0;
+	}
+	if (!strcmp(act, "stop") || !strcmp(act, "restart")) {
+		if (running) {
+			sh_system("pkill -TERM -x obs 2>/dev/null");
+			for (int i = 0; i < 20; i++) {
+				struct timespec ts = {0, 400000000L};
+				nanosleep(&ts, NULL);
+				if (!obs_pids(pids, sizeof pids)) break;
+			}
+			of("%s\n", OKC("已停止 OBS"));
+		} else {
+			of("%s\n", DMC("本来就没跑"));
+		}
+	}
+	if (!strcmp(act, "start") || !strcmp(act, "restart")) {
+		const char *disp = getenv("DISPLAY");
+		if (!disp) disp = ":0";
+		char xsock[128];
+		snprintf(xsock, sizeof xsock, "/tmp/.X11-unix/X%s", disp + 1);
+		if (!file_exists(xsock)) {
+			of("%s%s%s\n", ERC("X11 没起来（"), disp, ERC("），OBS 会直接 abort。"));
+			of("%s\n", DMC("  先在 Termux:X11 启动桌面，或 export DISPLAY 指向已有显示"));
+			return 1;
+		}
+		char sent[512];
+		snprintf(sent, sizeof sent, "%s/.config/obs-studio/.sentinel", home_dir());
+		struct stat st;
+		if (lstat(sent, &st) == 0) {
+			char cmd[600];
+			snprintf(cmd, sizeof cmd, "rm -rf '%s' 2>/dev/null", sent);
+			sh_system(cmd);
+			of("%s\n", DMC("已清理 .sentinel"));
+		}
+		char log[512], boots[512];
+		snprintf(boots, sizeof boots, "%s/boot", home_dir());
+		mkdir_p(boots);
+		snprintf(log, sizeof log, "%s/boot/wlX.log", home_dir());
+
+		pid_t pid = fork();
+		if (pid == 0) {
+			int fd = open(log, O_WRONLY | O_CREAT | O_APPEND, 0644);
+			if (fd >= 0) { dup2(fd, 1); dup2(fd, 2); close(fd); }
+			setenv("DISPLAY", disp, 1);
+			setsid();
+			char exe[512];
+			snprintf(exe, sizeof exe, "%s/bin/obs", env_prefix());
+			execl(exe, "obs", (char *)NULL);
+			_exit(127);
+		}
+		for (int i = 0; i < 25; i++) {
+			struct timespec ts = {0, 600000000L};
+			nanosleep(&ts, NULL);
+			if (obs_pids(pids, sizeof pids)) break;
+		}
+		if (obs_pids(pids, sizeof pids)) {
+			of("%s %s %s\n", OKC("● OBS 已启动"), DMC(pids), DMC(log));
+			return 0;
+		}
+		of("%s%s\n", ERC("OBS 没起来，看日志："), log);
+		return 1;
+	}
+	of("%s\n", ERC("用法：camctl obs status|start|stop|restart"));
+	return 2;
+}
+
+/* ------------------------------------------------------------------ doctor */
+static int cmd_doctor(int argc, char **argv)
+{
+	(void)argc; (void)argv;
+	of("%s\n", BDC("环境体检"));
+	char det[512];
+	int bad = 0;
+#define ROW(good, name, detail) do { \
+	of("  %s %s  %s\n", (good) ? OKC("✔") : WNC("✘"), name, DMC(detail)); \
+	if (!(good)) bad++; \
+} while (0)
+
+	ROW(1, "camctl", VERSION " (C)");
+	int alive = http_alive();
+	ROW(alive, "服务端端口", "");
+	if (alive) {
+		char *b; size_t n;
+		if (http_req("GET", "/api/status", NULL, &b, &n, 4000) == 200) {
+			char ip[64] = "";
+			json_str(b, "ip", ip, sizeof ip);
+			snprintf(det, sizeof det, "%s fps=%.0f %.0fx%.0f", ip,
+				 json_num(b, "fps", 0), json_num(b, "width", 0),
+				 json_num(b, "height", 0));
+			ROW(1, "服务端", det);
+			free(b);
+		}
+	}
+	char gcc[512];
+	snprintf(gcc, sizeof gcc, "%s/bin/gcc", env_prefix());
+	ROW(file_exists(gcc), "gcc", gcc);
+	char src[512], so[512], d1[512], d2[512];
+	plugin_paths(src, sizeof src, so, sizeof so, d1, sizeof d1, d2, sizeof d2);
+	ROW(file_exists(src), "插件源码", src);
+	ROW(file_exists(d1) && file_exists(so), "插件已装", "");
+	char pids[256] = "";
+	ROW(obs_pids(pids, sizeof pids), "OBS 运行", pids);
+	ROW(file_exists("/tmp/.X11-unix"), "X11", getenv("DISPLAY") ? getenv("DISPLAY") : ":0");
+	char lg[128] = "/sdcard/CamStream/camstream.log";
+	ROW(file_exists(lg), "存储权限", "/sdcard/CamStream/");
+	of("\n");
+	if (bad) of("%s%d%s\n", WNC("有 "), bad, WNC(" 项待处理"));
+	else of("%s\n", OKC("全部正常。"));
+#undef ROW
+	return 0;
+}
+
+/* ------------------------------------------------------------------ 帮助 */
+static const char *CMD_HELP =
+"camctl " VERSION " — Camera Streaming Service 控制台（C 二进制）\n"
+"\n"
+"  status                      看运行状态\n"
+"  url                         打印 OBS / 快照 / 网页地址\n"
+"  config -q 85 -f 20          改参数（-c 摄像头 -p 档位 -q 质量 -m 模式 -f 帧率 -r 方向 -P 端口）\n"
+"  log                         最近 200 行日志\n"
+"  log -f                      持续跟踪（Ctrl+C 退出）\n"
+"  snap -n 3                   抓 3 张 jpg 到 ~/snaps\n"
+"  update-app --check          检查新版 APP\n"
+"  update-app                  下载并拉起安装器\n"
+"  plugin check                看插件 .so 状态\n"
+"  plugin fetch                拉最新 C 源码\n"
+"  plugin build                只编译\n"
+"  plugin install              装到两个插件目录\n"
+"  plugin update --fetch       拉源码 → 编译 → 安装\n"
+"  obs status|start|stop|restart  OBS 进程控制\n"
+"  doctor                      环境体检\n"
+"  web [-p 12570]              起网页控制端（只监听 127.0.0.1）\n"
+"\n"
+"  全局：camctl -P 12569 status   指定服务端端口\n";
+
+/* ------------------------------------------------------------------ web */
+static void send_all(int fd, const char *buf, size_t n)
+{
+	size_t off = 0;
+	while (off < n) {
+		ssize_t w = write(fd, buf + off, n - off);
+		if (w <= 0) return;
+		off += (size_t)w;
+	}
+}
+
+static void resp(int fd, int code, const char *ctype, const char *body, size_t len)
+{
+	char h[512];
+	int n = snprintf(h, sizeof h,
+			 "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\n"
+			 "Cache-Control: no-store\r\nConnection: close\r\n\r\n",
+			 code, code == 200 ? "OK" : "Error", ctype, len);
+	send_all(fd, h, (size_t)n);
+	if (len) send_all(fd, body, len);
+}
+
+static void resp_str(int fd, int code, const char *ctype, const char *s)
+{
+	resp(fd, code, ctype, s, strlen(s));
+}
+
+static int run_cmd(int argc, char **argv);
+
+/* 白名单子命令 */
+static const char *ALLOW[] = {
+	"status", "config", "log", "snap", "url", "update-app", "plugin", "obs",
+	"doctor", "help", "?", "-h", "--help", NULL
+};
+
+static int allowed(const char *w)
+{
+	for (int i = 0; ALLOW[i]; i++)
+		if (!strcmp(w, ALLOW[i])) return 1;
+	return 0;
+}
+
+/* 把一行文本拆成 argv，执行并把输出捕获到 g_buf */
+static void exec_line(const char *line)
+{
+	char tmp[2048];
+	snprintf(tmp, sizeof tmp, "%s", line);
+	/* 去掉首尾空白 */
+	char *s = tmp;
+	while (*s && isspace((unsigned char)*s)) s++;
+	char *e = s + strlen(s);
+	while (e > s && isspace((unsigned char)e[-1])) *--e = 0;
+	if (!*s) { capture_reset(); g_capture = 0; return; }
+
+	char *argv[32];
+	int argc = 0;
+	char *p = s;
+	while (*p && argc < 31) {
+		while (*p && isspace((unsigned char)*p)) p++;
+		if (!*p) break;
+		argv[argc++] = p;
+		if (*p == '\'' || *p == '"') {
+			char q = *p++;
+			argv[argc - 1] = p;
+			while (*p && *p != q) p++;
+			if (*p) { *p = 0; p++; }
+		} else {
+			while (*p && !isspace((unsigned char)*p)) p++;
+			if (*p) { *p = 0; p++; }
+		}
+	}
+	argv[argc] = NULL;
+
+	const char *head = argv[0];
+	if (!strcmp(head, "camctl")) {
+		argc--; memmove(argv, argv + 1, (size_t)(argc + 1) * sizeof(char *));
+		head = argc > 0 ? argv[0] : "";
+	}
+	capture_reset();
+
+	if (!head || !*head) { g_capture = 0; return; }
+
+	if (!strcmp(head, "help") || !strcmp(head, "?") || !strcmp(head, "-h") ||
+	    !strcmp(head, "--help")) {
+		g_capture = 1;
+		oputs(CMD_HELP);
+		g_capture = 0;
+		return;
+	}
+	if (!allowed(head)) {
+		g_capture = 1;
+		of("不支持的命令：%s\n（白名单：", head);
+		for (int i = 0; ALLOW[i]; i++) of("%s ", ALLOW[i]);
+		of("）\n");
+		g_capture = 0;
+		return;
+	}
+	g_capture = 1;
+	run_cmd(argc, argv);
+	g_capture = 0;
+}
+
+static void *client_thread(void *arg)
+{
+	int fd = (int)(intptr_t)arg;
+	char req[8192];
+	size_t len = 0;
+	while (len + 1 < sizeof req) {
+		ssize_t r = read(fd, req + len, sizeof req - len - 1);
+		if (r <= 0) break;
+		len += (size_t)r;
+		if (strstr(req, "\r\n\r\n")) {
+			char *cli = strstr(req, "Content-Length:");
+			if (!cli) cli = strstr(req, "content-length:");
+			if (cli) {
+				size_t need = (size_t)atoi(cli + 15);
+				char *he = strstr(req, "\r\n\r\n") + 4;
+				if ((size_t)(he - req) + need <= len) break;
+			} else break;
+		}
+	}
+	req[len] = 0;
+
+	char method[16] = "", path[256] = "";
+	sscanf(req, "%15s %255s", method, path);
+	char *q = strchr(path, '?');
+	if (q) *q = 0;
+
+	if (!strcmp(method, "GET")) {
+		if (!strcmp(path, "/") || !strcmp(path, "/index.html") || !strcmp(path, "/cli")) {
+			resp(fd, 200, "text/html; charset=utf-8", (const char *)page_html, page_html_len);
+		} else if (!strcmp(path, "/health")) {
+			resp_str(fd, 200, "text/plain; charset=utf-8", "ok");
+		} else if (!strcmp(path, "/api/status")) {
+			char *b; size_t n;
+			int rc = http_req("GET", "/api/status", NULL, &b, &n, 4000);
+			if (rc == 200) {
+				resp(fd, 200, "application/json; charset=utf-8", b, n);
+			} else {
+				const char *e = "{\"running\":false,\"error\":\"server offline\"}";
+				resp_str(fd, 502, "application/json; charset=utf-8", e);
+			}
+			free(b);
+		} else {
+			resp_str(fd, 404, "text/plain; charset=utf-8", "not found");
+		}
+	} else if (!strcmp(method, "POST") && !strcmp(path, "/exec")) {
+		char *he = strstr(req, "\r\n\r\n");
+		char body[2048] = "";
+		if (he) {
+			he += 4;
+			size_t avail = len - (size_t)(he - req);
+			snprintf(body, sizeof body, "%.*s", (int)(avail > 2047 ? 2047 : avail), he);
+		}
+		exec_line(body);
+		resp(fd, 200, "text/plain; charset=utf-8", g_buf ? g_buf : "(无输出)", g_len);
+	} else {
+		resp_str(fd, 404, "text/plain; charset=utf-8", "not found");
+	}
+	close(fd);
+	return NULL;
+}
+
+static int cmd_web(int argc, char **argv)
+{
+	int port = DEF_WEB_PORT;
+	const char *p = opt(argc, argv, "-p", NULL);
+	if (!p) p = opt(argc, argv, "--port", NULL);
+	if (p) port = atoi(p);
+	if (port <= 0 || port > 65535) port = DEF_WEB_PORT;
+
+	int fd = socket(AF_INET, SOCK_STREAM, 0);
+	if (fd < 0) { of("%s\n", ERC("socket 失败")); return 1; }
+	int one = 1;
+	setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+	struct sockaddr_in a;
+	memset(&a, 0, sizeof a);
+	a.sin_family = AF_INET;
+	a.sin_port = htons((uint16_t)port);
+	a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);   /* 只监听本机 */
+	if (bind(fd, (struct sockaddr *)&a, sizeof a) != 0) {
+		of("%s%d%s\n", ERC("端口起不来 "), port, ERC("（被占用？）"));
+		close(fd);
+		return 1;
+	}
+	if (listen(fd, 16) != 0) { close(fd); return 1; }
+
+	of("%s%s http://127.0.0.1:%d\n", OKC("网页控制端已启动 "), BDC(""), port);
+	of("%s\n", DMC("  只监听本机；Ctrl+C 停。"));
+	signal(SIGPIPE, SIG_IGN);
+
+	while (1) {
+		struct sockaddr_in c;
+		socklen_t cl = sizeof c;
+		int cfd = accept(fd, (struct sockaddr *)&c, &cl);
+		if (cfd < 0) {
+			if (errno == EINTR) continue;
+			break;
+		}
+		struct timeval tv = {5, 0};
+		setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+		setsockopt(cfd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+		pthread_t th;
+		if (pthread_create(&th, NULL, client_thread, (void *)(intptr_t)cfd) != 0) {
+			/* 起不了线程就同步跑 */
+			client_thread((void *)(intptr_t)cfd);
+		} else {
+			pthread_detach(th);
+		}
+	}
+	close(fd);
+	return 0;
+}
+
+/* ------------------------------------------------------------------ 分发 */
+static int run_cmd(int argc, char **argv)
+{
+	if (argc <= 0) return 0;
+	const char *c = argv[0];
+	if (!strcmp(c, "status")) return cmd_status(argc, argv);
+	if (!strcmp(c, "config")) return cmd_config(argc, argv);
+	if (!strcmp(c, "log")) return cmd_log(argc, argv);
+	if (!strcmp(c, "snap")) return cmd_snap(argc, argv);
+	if (!strcmp(c, "url")) return cmd_url(argc, argv);
+	if (!strcmp(c, "update-app")) return cmd_update_app(argc, argv);
+	if (!strcmp(c, "plugin")) return cmd_plugin(argc, argv);
+	if (!strcmp(c, "obs")) return cmd_obs(argc, argv);
+	if (!strcmp(c, "doctor")) return cmd_doctor(argc, argv);
+	if (!strcmp(c, "web")) return cmd_web(argc, argv);
+	of("%s\n", ERC("不认识的命令，输入 help"));
+	return 2;
+}
+
+int main(int argc, char **argv)
+{
+	int start = 1;
+	if (argc > 1 && (!strcmp(argv[1], "-P") || !strcmp(argv[1], "--port"))) {
+		if (argc > 2) { g_app_port = atoi(argv[2]); start = 3; }
+	}
+	if (argc > start && (!strcmp(argv[start], "help") || !strcmp(argv[start], "?") ||
+			     !strcmp(argv[start], "-h") || !strcmp(argv[start], "--help"))) {
+		oputs(CMD_HELP);
+		return 0;
+	}
+	if (argc <= start) {
+		oputs(CMD_HELP);
+		return 0;
+	}
+	setvbuf(stdout, NULL, _IOLBF, 0);
+	return run_cmd(argc - start, argv + start);
+}
