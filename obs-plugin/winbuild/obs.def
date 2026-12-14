@@ -27,3 +27,6 @@ obs_data_set_bool
 obs_data_set_default_bool
 obs_get_locale
 obs_properties_add_bool
+obs_properties_add_button
+obs_properties_get
+obs_property_list_clear

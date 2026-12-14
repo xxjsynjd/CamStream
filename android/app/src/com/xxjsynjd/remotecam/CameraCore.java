@@ -21,17 +21,22 @@ import android.view.Surface;
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 
 /**
- * Camera2 持续取帧。
+ * Camera2 持续取帧 —— 占用式（hold）实现。
  *
- * 两种模式：
+ * 核心原则（对应现场反复出现 CAMERA_IN_USE 的根因）：
+ *  1. 只要参数是「热更」级别（质量 / 帧率上限 / 方向 / 变焦），一律不碰 CameraDevice，
+ *     相机句柄始终被本进程持有，别的 App 抢不走，自己也不会跟自己抢。
+ *  2. 只有换 camera id、换分辨率、换输出格式时才重建会话，且重建前必须等到
+ *     StateCallback.onClosed —— 底层 HAL 真正释放后才允许 open，杜绝
+ *     「close 完立刻 open → CAMERA_IN_USE(4) → 退避 15 秒 → 黑屏」的连锁。
+ *  3. 相机回调挂常驻线程，绝不随重建被 quit，否则 onClosed 永远收不到、闭锁永远打不开。
+ *
+ * 两种取帧模式：
  *   MODE_YUV  YUV_420_888 取帧，App 内转 NV21 再压 JPEG（默认，兼容性最好）
  *   MODE_JPEG ImageReader 直出 JPEG（部分 HAL 在重复请求里不支持，会报 ERROR_CAMERA_DEVICE=4）
- *
- * 都跑 TEMPLATE_PREVIEW 的重复请求，帧率由 minIntervalMs 限流。
  */
 public class CameraCore {
 
@@ -49,8 +54,14 @@ public class CameraCore {
     private static final String TAG = "CamStream";
 
     private final Context ctx;
-    private HandlerThread thread;
-    private Handler handler;
+
+    /** 相机状态回调线程：常驻，生命周期 = 本对象 */
+    private HandlerThread cbThread;
+    private Handler cbHandler;
+    /** 帧处理线程：编码 JPEG 比较重，不跟状态回调抢 */
+    private HandlerThread frameThread;
+    private Handler frameHandler;
+
     private CameraDevice device;
     private CameraCaptureSession session;
     private ImageReader reader;
@@ -58,6 +69,7 @@ public class CameraCore {
 
     private volatile boolean running;
     private volatile boolean userStopped;
+    private volatile boolean shuttingDown;
     private Listener listener;
     private ErrorListener errorListener;
 
@@ -77,6 +89,18 @@ public class CameraCore {
     private volatile float maxZoom = 1.0f;
     private volatile Rect activeArea;
 
+    /** 当前生效的采集外形，用来判断能否热更 */
+    private int curCamId = -1, curW, curH;
+    private String curMode = MODE_YUV;
+
+    /** watchdog / 错误恢复要求下一次 start 强制重建会话（热更修不了卡死的 session） */
+    private volatile boolean forceRebuild;
+
+    /** 设备关闭闭锁：devClosed=true 表示当前代设备已真正释放 */
+    private final Object closeLock = new Object();
+    private volatile boolean devClosed = true;
+    private volatile int devGen = 0;
+
     public CameraCore(Context ctx) {
         this.ctx = ctx;
     }
@@ -87,6 +111,11 @@ public class CameraCore {
     public long getLastFrameAt() { return lastFrameAt; }
     public boolean isUserStopped() { return userStopped; }
     public int getRotation() { return rotation; }
+    /** 是否正持有 CameraDevice（锁相机生效中） */
+    public boolean isHolding() { return device != null; }
+
+    /** 看门狗/错误恢复用：下一次 start 必须重建会话 */
+    public void requestRebuild() { forceRebuild = true; }
 
     public void setErrorListener(ErrorListener l) { errorListener = l; }
 
@@ -105,6 +134,11 @@ public class CameraCore {
 
             int fmt = MODE_YUV.equals(mode) ? ImageFormat.YUV_420_888 : ImageFormat.JPEG;
             Size[] sizes = map.getOutputSizes(fmt);
+            // USB 外接相机常常只给 JPEG/YUY2，YUV 列表为空时退回另一套格式列表
+            if (sizes == null || sizes.length == 0) {
+                fmt = MODE_YUV.equals(mode) ? ImageFormat.JPEG : ImageFormat.YUV_420_888;
+                sizes = map.getOutputSizes(fmt);
+            }
             if (sizes == null || sizes.length == 0) return new int[]{wantW, wantH};
 
             double wantRatio = (double) wantW / (double) wantH;
@@ -119,6 +153,7 @@ public class CameraCore {
                     best = s;
                 }
             }
+            if (best == null) return new int[]{wantW, wantH};
             return new int[]{best.getWidth(), best.getHeight()};
         } catch (Throwable e) {
             return new int[]{wantW, wantH};
@@ -132,100 +167,217 @@ public class CameraCore {
             CameraCharacteristics ch = cm.getCameraCharacteristics(String.valueOf(camId));
             StreamConfigurationMap map =
                     ch.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
+            if (map == null) return out;
             int fmt = MODE_YUV.equals(mode) ? ImageFormat.YUV_420_888 : ImageFormat.JPEG;
             Size[] sizes = map.getOutputSizes(fmt);
+            if (sizes == null || sizes.length == 0) {
+                fmt = MODE_YUV.equals(mode) ? ImageFormat.JPEG : ImageFormat.YUV_420_888;
+                sizes = map.getOutputSizes(fmt);
+            }
             if (sizes != null) for (Size s : sizes) out.add(s.getWidth() + "x" + s.getHeight());
         } catch (Throwable ignored) {
         }
         return out;
     }
 
-    public void start(int camId, int w, int h, int quality, String md, int maxFps,
-                      String rot, Listener l) {
-        stopInternal();
-        userStopped = false;
+    /**
+     * 启动 / 更新采集。
+     * 参数只涉及质量、帧率上限、方向时走热更，相机不动；否则安全重建。
+     */
+    public synchronized void start(int camId, int w, int h, int quality, String md, int maxFps,
+                                   String rot, Listener l) {
         listener = l;
+        userStopped = false;
+
+        String newMode = md == null ? MODE_YUV : md;
+        int fps = Math.max(1, Math.min(60, maxFps));
+        long interval = (long) (1000.0 / fps);
+
+        boolean sameShape = !forceRebuild && device != null
+                && camId == curCamId && w == curW && h == curH
+                && newMode.equals(curMode);
+        if (forceRebuild) {
+            forceRebuild = false;
+            DiagLog.log("强制重建标记生效，跳过热更路径");
+        }
+
+        // 先落"不需要重建"的参数
+        int oldQuality = jpegQuality;
         jpegQuality = quality;
-        mode = md == null ? MODE_YUV : md;
-        maxFps = Math.max(1, Math.min(60, maxFps));
-        minIntervalMs = (long) (1000.0 / maxFps);
-        width = w;
-        height = h;
+        minIntervalMs = interval;
         this.camId = camId;
         rotationCfg = rot == null ? "auto" : rot;
+        int oldRot = rotation;
         rotation = resolveRotation();
-        if (!MODE_YUV.equals(mode) && rotation != 0) {
-            Log.i(TAG, "JPEG 直出模式由 HAL 的 JPEG_ORIENTATION 负责旋转");
+        mode = newMode;
+
+        if (sameShape) {
+            running = true;
+            lastEmitAt = 0;
+            // JPEG 直出的质量和方向都写在 CaptureRequest 里，变了必须重设重复请求
+            if (!MODE_YUV.equals(mode) && (oldRot != rotation || oldQuality != quality)) {
+                applyRepeating();
+            }
+            DiagLog.log("采集参数热更新（相机保持占用 cam=" + camId + "）：质量 " + quality
+                    + " 帧率上限 " + fps + " 方向 " + rotation);
+            return;
         }
+
+        DiagLog.log("重建采集会话：cam=" + camId + " " + w + "x" + h + " 模式 " + newMode
+                + "（旧状态：" + curCamId + " " + curW + "x" + curH + " " + curMode + "）");
+        teardown(true);
+
+        curCamId = camId;
+        curW = w;
+        curH = h;
+        curMode = newMode;
+        width = w;
+        height = h;
         lastEmitAt = 0;
         running = true;
 
-        thread = new HandlerThread("camera-core");
-        thread.start();
-        handler = new Handler(thread.getLooper());
-
+        ensureThreads();
         try {
-            int fmt = MODE_YUV.equals(mode) ? ImageFormat.YUV_420_888 : ImageFormat.JPEG;
-            reader = ImageReader.newInstance(w, h, fmt, 3);
-            reader.setOnImageAvailableListener(new ImageReader.OnImageAvailableListener() {
-                @Override
-                public void onImageAvailable(ImageReader r) {
-                    Image img = null;
-                    try {
-                        img = r.acquireLatestImage();
-                        if (img == null) return;
-                        long now = System.currentTimeMillis();
-                        if (now - lastEmitAt < minIntervalMs) return;
-                        byte[] data = MODE_YUV.equals(mode) ? yuvToJpeg(img) : jpegDirect(img);
-                        if (data == null || data.length < 128) return;
-                        lastEmitAt = now;
-                        frameCount++;
-                        lastFrameAt = now;
-                        if (listener != null) listener.onFrame(data);
-                    } catch (Throwable e) {
-                        Log.w(TAG, "取帧异常: " + e);
-                    } finally {
-                        if (img != null) img.close();
-                    }
-                }
-            }, handler);
-
-            CameraManager cm = (CameraManager) ctx.getSystemService(Context.CAMERA_SERVICE);
-            cm.openCamera(String.valueOf(camId), new CameraDevice.StateCallback() {
-                @Override
-                public void onOpened(CameraDevice cam) {
-                    device = cam;
-                    try {
-                        CameraCharacteristics ch = cm.getCameraCharacteristics(String.valueOf(camId));
-                        activeArea = ch.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE);
-                        Float mz = ch.get(CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM);
-                        if (mz != null) maxZoom = Math.max(1.0f, mz);
-                        Log.i(TAG, "变焦范围 1.0x - " + maxZoom + "x");
-                    } catch (Throwable t) {
-                        Log.w(TAG, "读变焦参数失败: " + t);
-                    }
-                    createSession();
-                }
-
-                @Override
-                public void onDisconnected(CameraDevice cam) {
-                    cam.close();
-                    device = null;
-                    running = false;
-                    reportError("设备断开");
-                }
-
-                @Override
-                public void onError(CameraDevice cam, int error) {
-                    cam.close();
-                    device = null;
-                    running = false;
-                    reportError("设备错误 " + error + "（" + errName(error) + "）");
-                }
-            }, handler);
+            openReader(w, h, newMode);
+            openCamera();
         } catch (Throwable e) {
             running = false;
             reportError("打开摄像头抛异常: " + e);
+        }
+    }
+
+    private void ensureThreads() {
+        if (cbThread == null) {
+            cbThread = new HandlerThread("camera-cb");
+            cbThread.start();
+            cbHandler = new Handler(cbThread.getLooper());
+        }
+        if (frameThread == null) {
+            frameThread = new HandlerThread("camera-frame");
+            frameThread.start();
+            frameHandler = new Handler(frameThread.getLooper());
+        }
+    }
+
+    private void openReader(int w, int h, String md) {
+        int fmt = MODE_YUV.equals(md) ? ImageFormat.YUV_420_888 : ImageFormat.JPEG;
+        reader = ImageReader.newInstance(w, h, fmt, 3);
+        reader.setOnImageAvailableListener(new ImageReader.OnImageAvailableListener() {
+            @Override
+            public void onImageAvailable(ImageReader r) {
+                if (shuttingDown || !running) {
+                    Image stale = null;
+                    try { stale = r.acquireLatestImage(); } catch (Throwable ignored) {}
+                    if (stale != null) stale.close();
+                    return;
+                }
+                Image img = null;
+                try {
+                    img = r.acquireLatestImage();
+                    if (img == null) return;
+                    long now = System.currentTimeMillis();
+                    if (now - lastEmitAt < minIntervalMs) return;
+                    byte[] data = MODE_YUV.equals(mode) ? yuvToJpeg(img) : jpegDirect(img);
+                    if (data == null || data.length < 128) return;
+                    lastEmitAt = now;
+                    frameCount++;
+                    lastFrameAt = now;
+                    Listener ls = listener;
+                    if (ls != null) ls.onFrame(data);
+                } catch (Throwable e) {
+                    Log.w(TAG, "取帧异常: " + e);
+                } finally {
+                    if (img != null) img.close();
+                }
+            }
+        }, frameHandler);
+    }
+
+    private void openCamera() {
+        final int gen = ++devGen;
+        synchronized (closeLock) { devClosed = false; }
+
+        CameraManager cm = (CameraManager) ctx.getSystemService(Context.CAMERA_SERVICE);
+        try {
+        cm.openCamera(String.valueOf(camId), new CameraDevice.StateCallback() {
+            @Override
+            public void onOpened(CameraDevice cam) {
+                if (gen != devGen) {          // 过期的打开结果，立刻还回去
+                    try { cam.close(); } catch (Throwable ignored) {}
+                    return;
+                }
+                device = cam;
+                synchronized (closeLock) { devClosed = false; }
+                try {
+                    CameraCharacteristics ch = cm.getCameraCharacteristics(String.valueOf(camId));
+                    activeArea = ch.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE);
+                    Float mz = ch.get(CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM);
+                    if (mz != null) maxZoom = Math.max(1.0f, mz);
+                    Log.i(TAG, "相机已占用 cam=" + camId + "，变焦范围 1.0x - " + maxZoom + "x");
+                } catch (Throwable t) {
+                    Log.w(TAG, "读变焦参数失败: " + t);
+                }
+                createSession(gen);
+            }
+
+            @Override
+            public void onDisconnected(CameraDevice cam) {
+                try { cam.close(); } catch (Throwable ignored) {}
+                if (gen != devGen) return;
+                device = null;
+                running = false;
+                releaseClosed();
+                reportError("设备断开");
+            }
+
+            @Override
+            public void onError(CameraDevice cam, int error) {
+                try { cam.close(); } catch (Throwable ignored) {}
+                if (gen != devGen) return;
+                device = null;
+                running = false;
+                releaseClosed();
+                reportError("设备错误 " + error + "（" + errName(error) + "）");
+            }
+
+            @Override
+            public void onClosed(CameraDevice cam) {
+                if (gen != devGen) return;    // 旧代的关闭，不影响新代
+                if (device == cam) device = null;
+                releaseClosed();
+                Log.i(TAG, "相机已释放 cam=" + camId);
+            }
+        }, cbHandler);
+        } catch (Throwable e) {
+            releaseClosed();
+            reportError("打开摄像头抛异常: " + e);
+        }
+    }
+
+    private void releaseClosed() {
+        synchronized (closeLock) {
+            devClosed = true;
+            closeLock.notifyAll();
+        }
+    }
+
+    /** 等到当前代设备真正 onClosed（或超时）再返回，避免 close→open 竞态 */
+    private void awaitClosed(long ms) {
+        long end = System.currentTimeMillis() + ms;
+        synchronized (closeLock) {
+            while (!devClosed) {
+                long left = end - System.currentTimeMillis();
+                if (left <= 0) {
+                    DiagLog.log("等待相机释放超时（" + ms + "ms），仍继续重开");
+                    return;
+                }
+                try {
+                    closeLock.wait(left);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+            }
         }
     }
 
@@ -378,7 +530,9 @@ public class CameraCore {
 
     /** 按当前状态（含变焦）构造重复请求 */
     private CaptureRequest buildRequest() throws Exception {
-        CaptureRequest.Builder b = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
+        CameraDevice d = device;
+        if (d == null) throw new IllegalStateException("device 未就绪");
+        CaptureRequest.Builder b = d.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
         for (Surface s : targets()) b.addTarget(s);
         b.set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO);
         b.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE);
@@ -399,45 +553,55 @@ public class CameraCore {
         return b.build();
     }
 
+    /** 热更：只重设重复请求，不碰 CameraDevice */
+    private void applyRepeating() {
+        if (session == null || device == null) return;
+        try {
+            request = buildRequest();
+            session.setRepeatingRequest(request, captureCallback, cbHandler);
+        } catch (Throwable t) {
+            reportError("重设请求失败: " + t);
+        }
+    }
+
     /** 录像：把编码器的输入面挂进会话；传 null 拆除 */
     public void setRecordSurface(Surface s) {
         recordSurface = s;
         if (!running || device == null || reader == null) return;
         try { if (session != null) session.close(); } catch (Throwable ignored) {}
         session = null;
-        createSession();
+        createSession(devGen);
     }
 
-    /** 数字变焦，1.0 为原图，上限由设备决定 */
+    /** 数字变焦，1.0 为原图，上限由设备决定（热更，不重建） */
     public void setZoom(float z) {
         float max = maxZoom > 1.0f ? maxZoom : 1.0f;
         if (z < 1.0f) z = 1.0f;
         if (z > max) z = max;
         zoom = z;
-        if (session != null && running && request != null) {
-            try {
-                request = buildRequest();
-                session.setRepeatingRequest(request, captureCallback, handler);
-            } catch (Throwable t) {
-                reportError("变焦下发失败: " + t);
-            }
-        }
+        applyRepeating();
     }
 
     public float getZoom() { return zoom; }
 
     public float getMaxZoom() { return maxZoom; }
 
-    private void createSession() {
+    private void createSession(final int gen) {
+        CameraDevice d = device;
+        if (d == null || gen != devGen) return;
         try {
-            device.createCaptureSession(targets(),
+            d.createCaptureSession(targets(),
                     new CameraCaptureSession.StateCallback() {
                         @Override
                         public void onConfigured(CameraCaptureSession s) {
+                            if (gen != devGen) {
+                                try { s.close(); } catch (Throwable ignored) {}
+                                return;
+                            }
                             session = s;
                             try {
                                 request = buildRequest();
-                                s.setRepeatingRequest(request, captureCallback, handler);
+                                s.setRepeatingRequest(request, captureCallback, cbHandler);
                                 Log.i(TAG, "采集已启动 " + width + "x" + height
                                         + " 模式=" + mode);
                             } catch (Throwable e) {
@@ -449,7 +613,7 @@ public class CameraCore {
                         public void onConfigureFailed(CameraCaptureSession s) {
                             reportError("会话配置失败（尺寸或格式不被支持）");
                         }
-                    }, handler);
+                    }, cbHandler);
         } catch (Throwable e) {
             reportError("建会话异常: " + e);
         }
@@ -463,35 +627,51 @@ public class CameraCore {
                     Log.w(TAG, "单帧采集失败，重设重复请求");
                     try {
                         if (request != null && session != null) {
-                            session.setRepeatingRequest(request, this, handler);
+                            session.setRepeatingRequest(request, this, cbHandler);
                         }
                     } catch (Throwable ignored) {
                     }
                 }
             };
 
-    public void stop() {
+    /** 用户主动停（服务停止），会释放相机 */
+    public synchronized void stop() {
         userStopped = true;
-        stopInternal();
+        DiagLog.log("停止采集，释放相机");
+        teardown(true);
     }
 
-    private void stopInternal() {
+    /** 服务销毁：释放相机并关掉常驻线程 */
+    public synchronized void shutdown() {
+        shuttingDown = true;
+        userStopped = true;
+        teardown(true);
+        try { if (cbThread != null) cbThread.quitSafely(); } catch (Throwable ignored) {}
+        cbThread = null;
+        cbHandler = null;
+        try { if (frameThread != null) frameThread.quitSafely(); } catch (Throwable ignored) {}
+        frameThread = null;
+        frameHandler = null;
+        DiagLog.log("采集模块已关闭");
+    }
+
+    /** 关会话/设备/Reader；waitClosed=true 时等 onClosed 再返回 */
+    private void teardown(boolean waitClosed) {
         running = false;
 
         try { if (session != null) session.stopRepeating(); } catch (Throwable ignored) {}
         try { if (session != null) session.close(); } catch (Throwable ignored) {}
         session = null;
 
+        boolean had = device != null;
+        synchronized (closeLock) { if (had) devClosed = false; }
         try { if (device != null) device.close(); } catch (Throwable ignored) {}
         device = null;
 
         try { if (reader != null) reader.close(); } catch (Throwable ignored) {}
         reader = null;
-
-        try { if (thread != null) thread.quitSafely(); } catch (Throwable ignored) {}
-        try { if (thread != null) thread.join(600); } catch (Throwable ignored) {}
-        thread = null;
-        handler = null;
         request = null;
+
+        if (waitClosed && had) awaitClosed(1200);
     }
 }

@@ -1,0 +1,114 @@
+package com.xxjsynjd.remotecam;
+
+import android.content.Context;
+import android.graphics.ImageFormat;
+import android.hardware.camera2.CameraCharacteristics;
+import android.hardware.camera2.CameraManager;
+import android.hardware.camera2.params.StreamConfigurationMap;
+import android.util.Size;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+/**
+ * 枚举本机所有可用摄像头，含 USB/外接（Camera2 的 LENS_FACING_EXTERNAL）。
+ *
+ * 外接相机在 Android 9+ 由 vendor 的 camera HAL 暴露，UVC 摄像头插上后
+ * 通常会出现一个新的 camera id，LENS_FACING = EXTERNAL(2)。
+ * 部分机型（尤其 MIUI 精简相机）不集成 external camera，此时下拉里就只有前后摄，
+ * 这是设备 HAL 的能力边界，不是本 App 的问题。
+ */
+public class CameraDevices {
+
+    public static CameraManager mgr(Context c) {
+        return (CameraManager) c.getSystemService(Context.CAMERA_SERVICE);
+    }
+
+    /** 返回 JSON 数组：[{id,facing,label,orientation,maxW,maxH}] */
+    public static String json(Context ctx) {
+        JSONArray arr = new JSONArray();
+        try {
+            CameraManager cm = mgr(ctx);
+            String[] ids = cm.getCameraIdList();
+            int backNo = 0, frontNo = 0, extNo = 0;
+            for (String id : ids) {
+                try {
+                    JSONObject o = new JSONObject();
+                    o.put("id", id);
+
+                    CameraCharacteristics ch = cm.getCameraCharacteristics(id);
+                    Integer facing = ch.get(CameraCharacteristics.LENS_FACING);
+                    String facingName = "unknown";
+                    if (facing != null) {
+                        if (facing == CameraCharacteristics.LENS_FACING_BACK) facingName = "back";
+                        else if (facing == CameraCharacteristics.LENS_FACING_FRONT) facingName = "front";
+                        else if (facing == CameraCharacteristics.LENS_FACING_EXTERNAL) facingName = "external";
+                    }
+                    o.put("facing", facingName);
+
+                    Integer orient = ch.get(CameraCharacteristics.SENSOR_ORIENTATION);
+                    o.put("orientation", orient == null ? 0 : ((orient % 360) + 360) % 360);
+
+                    try {
+                        StreamConfigurationMap map =
+                                ch.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
+                        Size best = null;
+                        if (map != null) {
+                            Size[] yuv = map.getOutputSizes(ImageFormat.YUV_420_888);
+                            Size[] jpg = map.getOutputSizes(ImageFormat.JPEG);
+                            best = biggest(yuv);
+                            if (best == null) best = biggest(jpg);
+                        }
+                        if (best != null) {
+                            o.put("maxW", best.getWidth());
+                            o.put("maxH", best.getHeight());
+                        }
+                    } catch (Throwable ignored) {
+                    }
+
+                    String label;
+                    if ("external".equals(facingName)) {
+                        label = extNo == 0 ? "USB 外接摄像头" : ("USB 外接摄像头 " + (extNo + 1));
+                        extNo++;
+                    } else if ("front".equals(facingName)) {
+                        label = frontNo == 0 ? "前置摄像头" : ("前置摄像头 " + (frontNo + 1));
+                        frontNo++;
+                    } else if ("back".equals(facingName)) {
+                        label = backNo == 0 ? "后置摄像头" : ("后置摄像头 " + (backNo + 1));
+                        backNo++;
+                    } else {
+                        label = "摄像头 " + id;
+                    }
+                    o.put("label", label);
+                    arr.put(o);
+                } catch (Throwable e) {
+                    DiagLog.log("枚举摄像头 " + id + " 失败：" + e);
+                }
+            }
+        } catch (Throwable e) {
+            DiagLog.log("枚举摄像头失败：" + e);
+        }
+        return arr.toString();
+    }
+
+    private static Size biggest(Size[] sizes) {
+        if (sizes == null || sizes.length == 0) return null;
+        Size best = sizes[0];
+        for (Size s : sizes) {
+            if ((long) s.getWidth() * s.getHeight()
+                    > (long) best.getWidth() * best.getHeight()) best = s;
+        }
+        return best;
+    }
+
+    /** 该 camera id 是否为外接（USB）相机 */
+    public static boolean isExternal(Context ctx, int camId) {
+        try {
+            CameraCharacteristics ch = mgr(ctx).getCameraCharacteristics(String.valueOf(camId));
+            Integer facing = ch.get(CameraCharacteristics.LENS_FACING);
+            return facing != null && facing == CameraCharacteristics.LENS_FACING_EXTERNAL;
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+}

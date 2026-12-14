@@ -214,8 +214,10 @@ public class CameraServerService extends Service implements HttpServer.Host {
         if (now - lastRestartAt < 1500) return;   // 防抖
         lastRestartAt = now;
         DiagLog.log("重启采集： " + why);
-        try { camera.stop(); } catch (Exception ignored) {}
         latest = null;
+        // 不再先 camera.stop()：由 CameraCore.start 内部判断
+        // 能热更就保持相机占用，必须重建才 close 并等 onClosed
+        camera.requestRebuild();   // 看门狗/错误恢复必须真重建会话
         startCamera();
     }
 
@@ -282,6 +284,7 @@ public class CameraServerService extends Service implements HttpServer.Host {
     @Override
     public void onDestroy() {
         stopEverything();
+        try { camera.shutdown(); } catch (Exception ignored) {}
         super.onDestroy();
     }
 
@@ -354,8 +357,14 @@ public class CameraServerService extends Service implements HttpServer.Host {
                 + "\"zoomMax\":" + camera.getMaxZoom() + ","
                 + "\"frozen\":" + frozen + ","
                 + "\"recording\":" + recording + ","
+                + "\"holding\":" + camera.isHolding() + ","
                 + "\"presets\":[\"480p\",\"720p\",\"1080p\",\"max\"]"
                 + "}";
+    }
+
+    @Override
+    public String camerasJson() {
+        return CameraDevices.json(this);
     }
 
     private void setFreeze(boolean on) {
@@ -537,7 +546,7 @@ public class CameraServerService extends Service implements HttpServer.Host {
         }
 
         if (needRestartCam) {
-            camera.stop();
+            // 交给采集模块：质量/帧率/方向是热更，相机不动；换设备才重建
             startCamera();
         }
         if (needRestartHttp) {

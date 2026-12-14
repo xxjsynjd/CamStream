@@ -818,6 +818,112 @@ static obs_property_t *rc_add_cfg_list(obs_properties_t *props, const char *name
 	return p;
 }
 
+/* 同步拉服务端 /cameras，把内置前后摄和 USB 外接相机填进下拉。
+   解析失败（旧版服务端没有这个端点）就退回前后摄两项。 */
+static void rc_fill_cam_list(const char *url, obs_property_t *cam, int timeout_s)
+{
+	if (!cam)
+		return;
+
+	obs_property_list_clear(cam);
+	obs_property_list_add_string(cam, rc_tr("保持不变"), "");
+
+	int added = 0;
+	char host[128], path[512];
+	int port = 0;
+	bool is_http = true;
+
+	if (url && *url &&
+	    rc_parse_url(url, &is_http, host, sizeof(host), &port, path,
+			 sizeof(path)) == 0 && is_http) {
+		rc_sock_t fd = rc_connect(NULL, host, port, timeout_s, false);
+		if (fd != RC_INVALID_SOCK) {
+			char req[1024];
+			int n = snprintf(req, sizeof(req),
+					 "GET /cameras HTTP/1.0\r\nHost: %s:%d\r\n"
+					 "User-Agent: obs-remote-camera/1.0\r\n"
+					 "%s"
+					 "Connection: close\r\n\r\n",
+					 host, port, rc_manifest_header());
+			if (n > 0 && write(fd, req, (size_t)n) == n) {
+				char resp[8192];
+				size_t total = 0;
+				while (total < sizeof(resp) - 1) {
+					rc_ssize_t got = recv(fd, resp + total,
+							      sizeof(resp) - 1 - total, 0);
+					if (got <= 0)
+						break;
+					total += (size_t)got;
+				}
+				resp[total] = '\0';
+
+				char *body = strstr(resp, "\r\n\r\n");
+				body = body ? body + 4 : resp;
+
+				/* [{"id":"0","facing":"back",...,"label":"后置摄像头"},...] */
+				char *p = body;
+				while ((p = strstr(p, "\"id\":\"")) != NULL) {
+					p += 6;
+					char idbuf[32];
+					size_t il = 0;
+					while (*p && *p != '"' &&
+					       il < sizeof(idbuf) - 1)
+						idbuf[il++] = *p++;
+					idbuf[il] = '\0';
+					if (!il)
+						break;
+
+					char lbuf[128];
+					lbuf[0] = '\0';
+					char *l = strstr(p, "\"label\":\"");
+					char *brace = strchr(p, '}');
+					if (l && brace && l < brace) {
+						l += 9;
+						size_t ll = 0;
+						while (*l && *l != '"' &&
+						       ll < sizeof(lbuf) - 1)
+							lbuf[ll++] = *l++;
+						lbuf[ll] = '\0';
+					}
+
+					char disp[192];
+					if (lbuf[0])
+						snprintf(disp, sizeof(disp),
+							 "%s（id %s）", lbuf, idbuf);
+					else
+						snprintf(disp, sizeof(disp),
+							 "id %s", idbuf);
+					obs_property_list_add_string(cam, disp, idbuf);
+					added++;
+				}
+			}
+			RC_CLOSE(fd);
+			blog(LOG_INFO, "[remote-camera] 服务端设备列表：%s:%d 共 %d 个",
+			     host, port, added);
+		} else {
+			blog(LOG_WARNING,
+			     "[remote-camera] 读取设备列表失败：连不上 %s:%d",
+			     host, port);
+		}
+	}
+
+	if (added == 0) {
+		obs_property_list_add_string(cam, rc_tr("后摄（id 0）"), "0");
+		obs_property_list_add_string(cam, rc_tr("前摄（id 1）"), "1");
+	}
+}
+
+static bool rc_on_refresh_cam(obs_properties_t *props, obs_property_t *prop,
+			      void *data)
+{
+	UNUSED_PARAMETER(prop);
+	struct rc_data *ctx = (struct rc_data *)data;
+	obs_property_t *cam = obs_properties_get(props, "cfg_cam");
+	rc_fill_cam_list(ctx ? ctx->url : "", cam, 2);
+	return true; /* 通知 OBS 重绘属性页 */
+}
+
+
 /* 从缓冲区里剥出一张完整 JPEG 并解码，循环处理黏包 */
 static void rc_drain_jpegs(struct rc_data *ctx, uint8_t *buf, size_t *len,
 			   int scale_denom)
@@ -1652,7 +1758,7 @@ static void rc_get_defaults(obs_data_t *settings)
 static obs_properties_t *rc_get_properties(void *data)
 {
 	blog(LOG_INFO, "[remote-camera][UI] get_properties 进");
-	UNUSED_PARAMETER(data);
+	struct rc_data *ctx = (struct rc_data *)data;
 	obs_properties_t *props = obs_properties_create();
 
 	obs_properties_add_text(props, "url",
@@ -1680,8 +1786,11 @@ static obs_properties_t *rc_get_properties(void *data)
 
 	obs_property_t *cam = rc_add_cfg_list(props, "cfg_cam",
 					      rc_tr("服务端：摄像头"));
-	obs_property_list_add_string(cam, rc_tr("后摄（id 0）"), "0");
-	obs_property_list_add_string(cam, rc_tr("前摄（id 1）"), "1");
+	/* 打开属性页时按当前地址同步读一次设备列表（含 USB 外接相机） */
+	rc_fill_cam_list(ctx ? ctx->url : "", cam, 1);
+	obs_properties_add_button(props, "cfg_cam_refresh",
+				  rc_tr("重新读取服务端设备列表"),
+				  rc_on_refresh_cam);
 
 	obs_property_t *preset = rc_add_cfg_list(
 		props, "cfg_preset", rc_tr("服务端：分辨率"));

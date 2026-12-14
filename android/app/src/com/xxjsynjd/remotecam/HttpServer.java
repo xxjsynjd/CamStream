@@ -36,6 +36,8 @@ public class HttpServer {
                           String mode, String fps, String rot);
         String logTail(int maxChars);
         boolean requestStop();
+        /** 摄像头列表 JSON（含 USB/外接相机），供网页与 OBS 插件做设备下拉 */
+        String camerasJson();
         /** 控制命令：freeze/unfreeze/zoom/zoomin/zoomout/shot/record_start/record_stop/state */
         String control(String op, String arg);
         Context context();
@@ -193,6 +195,10 @@ public class HttpServer {
             } else if ("/api/status".equals(route)) {
                 send(s, "application/json; charset=utf-8",
                         host.statusJson().getBytes("UTF-8"), true);
+            } else if ("/cameras".equals(route) || "/api/cameras".equals(route)) {
+                // 设备下拉：内置前后摄 + USB 外接（LENS_FACING_EXTERNAL）
+                send(s, "application/json; charset=utf-8",
+                        host.camerasJson().getBytes("UTF-8"), true);
             } else if ("/api/stop".equals(route)) {
                 // 供 camctl stopservice 用：让服务自己走 stopEverything + stopSelf
                 boolean want = host.requestStop();

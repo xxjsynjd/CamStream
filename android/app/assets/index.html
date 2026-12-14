@@ -189,7 +189,7 @@ var I18N = {
     modeJpeg:"HAL 直出 JPEG（快，部分机型会崩）", rot:"画面方向",
     rotAuto:"自动（按传感器）", rot90:"90° 顺时针", rot270:"270° 顺时针",
     maxfps:"帧率上限", port:"端口", apply:"应用", reload:"刷新",
-    tip:"改摄像头 / 分辨率 / 质量 / 模式 / 帧率 / 方向会重启采集，画面会黑一下，属正常。",
+    tip:"换摄像头 / 分辨率 / 模式会重建采集（画面黑一下）；改质量 / 帧率 / 方向是热更新，不黑屏。USB 相机在设备下拉里。",
     access:"接入地址", obsHint:"OBS → 添加源 → Camera Streaming Service",
     snap:"单张快照（调试用）"
   },
@@ -202,7 +202,7 @@ var I18N = {
     modeJpeg:"Direct HAL JPEG (fast, may crash on some phones)", rot:"Rotation",
     rotAuto:"Auto (sensor)", rot90:"90° clockwise", rot270:"270° clockwise",
     maxfps:"FPS limit", port:"Port", apply:"Apply", reload:"Refresh",
-    tip:"Changing camera / resolution / quality / mode / FPS / rotation restarts capture; the preview blinks briefly.",
+    tip:"Switching camera / resolution / mode rebuilds capture (brief blink); quality / FPS / rotation are hot-applied without a blink. USB cameras appear in the dropdown.",
     access:"Endpoints", obsHint:"OBS → add source → Camera Streaming Service",
     snap:"Single snapshot (debug)"
   },
@@ -348,6 +348,39 @@ function switchLang(code){
 }
 
 var cfgLoaded = false;
+var camListLoaded = false;
+
+function ensureCamOption(id){
+  var sel = document.getElementById("cam");
+  for(var i=0;i<sel.options.length;i++)
+    if(sel.options[i].value === String(id)) return;
+  var o = document.createElement("option");
+  o.value = String(id);
+  o.textContent = "摄像头（id " + id + "）";
+  sel.appendChild(o);
+}
+
+/* 拉服务端设备列表：内置前后摄 + USB 外接相机（LENS_FACING_EXTERNAL） */
+function loadCameras(){
+  fetch("/cameras", {cache:"no-store"}).then(function(r){ return r.json(); }).then(function(list){
+    if(!list || !list.length) return;
+    var sel = document.getElementById("cam");
+    var cur = sel.value;
+    sel.innerHTML = "";
+    list.forEach(function(c){
+      var o = document.createElement("option");
+      o.value = String(c.id);
+      var lab = c.label || ("摄像头 " + c.id);
+      o.textContent = lab + "（id " + c.id + "）";
+      sel.appendChild(o);
+    });
+    if(cur) ensureCamOption(cur);
+    sel.value = cur;
+    camListLoaded = true;
+    cfgLoaded = false;
+  }).catch(function(){});
+}
+
 
 function fmtUp(s){
   s = s|0;
@@ -371,6 +404,7 @@ function refresh(){
     document.getElementById("snapUrl").textContent = "http://" + j.ip + ":" + j.port + "/snapshot";
 
     if(!cfgLoaded){
+      ensureCamOption(j.camera);
       document.getElementById("cam").value = String(j.camera);
       document.getElementById("preset").value = j.preset;
       document.getElementById("quality").value = j.quality;
@@ -453,6 +487,7 @@ document.getElementById("reloadBtn").onclick = refresh;
 
 applyLang();
 document.getElementById("preview").src = "/video?t=" + Date.now() + manifestParam();
+loadCameras();
 refresh();
 setInterval(refresh, 1000);
 </script>
