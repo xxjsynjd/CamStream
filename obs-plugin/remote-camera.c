@@ -800,6 +800,10 @@ static void rc_run_http(struct rc_data *ctx, const char *host, int port,
 		return;
 	}
 
+	uint64_t stat_t0 = os_gettime_ns();
+	size_t stat_bytes = 0;
+	uint64_t stat_frames = ctx->frames;
+
 	while (ctx->running && ctx->active && ctx->gen == gen) {
 		if (len + 65536 > cap) {
 			if (cap >= RC_MAX_BUF) {
@@ -825,6 +829,23 @@ static void rc_run_http(struct rc_data *ctx, const char *host, int port,
 		len += (size_t)r;
 
 		rc_drain_jpegs(ctx, buf, &len, ctx->scale_denom);
+
+		/* 每秒一行取流速率：区分「服务端发得慢」还是「本地解码慢」 */
+		stat_bytes += (size_t)r;
+		uint64_t now = os_gettime_ns();
+		if (now - stat_t0 >= 1000000000ULL) {
+			uint64_t fr = ctx->frames - stat_frames;
+			blog(LOG_INFO,
+			     "[remote-camera][STAT] %.1fs 读到 %.1f KB / %llu 帧（%.1f fps），残余缓冲 %zu KB",
+			     (double)(now - stat_t0) / 1e9,
+			     (double)stat_bytes / 1024.0,
+			     (unsigned long long)fr,
+			     (double)fr * 1e9 / (double)(now - stat_t0),
+			     len / 1024);
+			stat_t0 = now;
+			stat_bytes = 0;
+			stat_frames = ctx->frames;
+		}
 	}
 
 	free(buf);
