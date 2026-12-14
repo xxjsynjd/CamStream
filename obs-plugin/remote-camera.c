@@ -178,6 +178,14 @@ static void rc_kill_fd(struct rc_data *ctx, bool is_log)
 	pthread_mutex_lock(&ctx->sock_lock);
 	rc_sock_t *slot = is_log ? &ctx->cur_log_fd : &ctx->cur_fd;
 	if (*slot != RC_INVALID_SOCK) {
+		/* shutdown 必须先做：Linux/Android 上 close() 不会唤醒另一个线程里阻塞的
+		 * recv，只有 shutdown 会。Windows 上 closesocket 本身能打断，但 shutdown
+		 * 一样成立。跨平台统一 shutdown + close 两件套。 */
+#ifdef _WIN32
+		shutdown(*slot, SD_BOTH);
+#else
+		shutdown(*slot, SHUT_RDWR);
+#endif
 		RC_CLOSE(*slot);
 		*slot = RC_INVALID_SOCK;
 	}
