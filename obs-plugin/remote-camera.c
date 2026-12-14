@@ -614,16 +614,48 @@ struct rc_cfg_req {
 	char path[512];
 };
 
+/* 属性页连点会连续触发下发，每次一个 detached 线程。服务端正在重启采集时
+ * 连不上，每个线程要等满 3 秒，几十次点击就能堆出几十上百个线程 —— 这也是
+ * 「多点几下服务端设置，整个界面就卡住」里很实在的一部分。
+ * 这里改成串行 + 合并：同一时刻最多一个在飞，等待期间只保留最后一次请求。 */
+static pthread_mutex_t g_cfg_lock = PTHREAD_MUTEX_INITIALIZER;
+static bool g_cfg_busy = false;
+static bool g_cfg_pending = false;
+static char g_cfg_host[128];
+static int g_cfg_port = 0;
+static char g_cfg_path[512];
+
+/* 取下一个待发请求；没有就清 busy 并返回 NULL */
+static struct rc_cfg_req *rc_cfg_next(void)
+{
+	struct rc_cfg_req *r = NULL;
+	pthread_mutex_lock(&g_cfg_lock);
+	if (g_cfg_pending) {
+		r = (struct rc_cfg_req *)bzalloc(sizeof(*r));
+		snprintf(r->host, sizeof(r->host), "%s", g_cfg_host);
+		r->port = g_cfg_port;
+		snprintf(r->path, sizeof(r->path), "%s", g_cfg_path);
+		g_cfg_pending = false;
+	} else {
+		g_cfg_busy = false;
+	}
+	pthread_mutex_unlock(&g_cfg_lock);
+	return r;
+}
+
 /* 后台线程发一次 GET，不阻塞属性面板 */
 static void *rc_cfg_thread(void *param)
 {
 	struct rc_cfg_req *r = (struct rc_cfg_req *)param;
+
+	while (r) {
 	rc_sock_t fd = rc_connect(NULL, r->host, r->port, 3, false);
 	if (fd == RC_INVALID_SOCK) {
 		blog(LOG_WARNING, "[remote-camera] 配置下发失败：连不上 %s:%d",
 		     r->host, r->port);
 		bfree(r);
-		return NULL;
+		r = rc_cfg_next();
+		continue;
 	}
 
 	char req[8192];
@@ -648,6 +680,9 @@ static void *rc_cfg_thread(void *param)
 	}
 	RC_CLOSE(fd);
 	bfree(r);
+	r = rc_cfg_next();
+	}
+
 	return NULL;
 }
 
@@ -672,11 +707,31 @@ static void rc_post_config(obs_data_t *settings, const char *key, const char *va
 	r->port = port;
 	snprintf(r->path, sizeof(r->path), "/api/config?%s=%s", key, val);
 
-	pthread_t th;
-	if (pthread_create(&th, NULL, rc_cfg_thread, r) == 0)
-		pthread_detach(th);
-	else
+	pthread_mutex_lock(&g_cfg_lock);
+	if (g_cfg_busy) {
+		/* 已有请求在飞：只留最后这一个，避免线程堆积 */
+		snprintf(g_cfg_host, sizeof(g_cfg_host), "%s", host);
+		g_cfg_port = port;
+		snprintf(g_cfg_path, sizeof(g_cfg_path), "%s", r->path);
+		g_cfg_pending = true;
+		pthread_mutex_unlock(&g_cfg_lock);
 		bfree(r);
+		blog(LOG_INFO,
+		     "[remote-camera] 上一个下发还没完成，%s 合并为待发", key);
+		return;
+	}
+	g_cfg_busy = true;
+	pthread_mutex_unlock(&g_cfg_lock);
+
+	pthread_t th;
+	if (pthread_create(&th, NULL, rc_cfg_thread, r) == 0) {
+		pthread_detach(th);
+	} else {
+		pthread_mutex_lock(&g_cfg_lock);
+		g_cfg_busy = false;
+		pthread_mutex_unlock(&g_cfg_lock);
+		bfree(r);
+	}
 }
 
 /* 通用回调：选中具体值就下发，并保留该值以便落盘 */
