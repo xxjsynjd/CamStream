@@ -131,9 +131,59 @@ struct rc_data {
 	pthread_t log_thread;
 	bool log_thread_valid;
 	volatile bool log_running;
+
+	/* 正在阻塞中的 socket：销毁时主动 close 打断 recv，否则 pthread_join 要干等
+	   5 秒（取流超时）甚至 30 秒（日志流超时），OBS 退出看起来就是卡死 */
+	pthread_mutex_t sock_lock;
+	rc_sock_t cur_fd;
+	rc_sock_t cur_log_fd;
 };
 
 /* ---------------- JPEG 解码 ---------------- */
+
+/* ── 阻塞 socket 跟踪 ──
+ * 取流/日志两个线程的 recv 都是阻塞调用（超时 5s / 30s）。OBS 退出时如果直接
+ * pthread_join，主线程就要陪着等满超时，表现出来就是「OBS 退出卡死」。这里把当前
+ * socket 登记进 ctx，销毁路径先 closesocket 打断 recv，再 join，可立刻返回。 */
+static void rc_track_fd(struct rc_data *ctx, rc_sock_t fd, bool is_log)
+{
+	pthread_mutex_lock(&ctx->sock_lock);
+	if (is_log)
+		ctx->cur_log_fd = fd;
+	else
+		ctx->cur_fd = fd;
+	pthread_mutex_unlock(&ctx->sock_lock);
+}
+
+/* true = fd 仍归本线程，由本线程 close；false = 已被销毁路径 close 过了 */
+static bool rc_untrack_fd(struct rc_data *ctx, rc_sock_t fd, bool is_log)
+{
+	bool mine;
+	pthread_mutex_lock(&ctx->sock_lock);
+	if (is_log) {
+		mine = (ctx->cur_log_fd == fd);
+		if (mine)
+			ctx->cur_log_fd = RC_INVALID_SOCK;
+	} else {
+		mine = (ctx->cur_fd == fd);
+		if (mine)
+			ctx->cur_fd = RC_INVALID_SOCK;
+	}
+	pthread_mutex_unlock(&ctx->sock_lock);
+	return mine;
+}
+
+static void rc_kill_fd(struct rc_data *ctx, bool is_log)
+{
+	pthread_mutex_lock(&ctx->sock_lock);
+	rc_sock_t *slot = is_log ? &ctx->cur_log_fd : &ctx->cur_fd;
+	if (*slot != RC_INVALID_SOCK) {
+		RC_CLOSE(*slot);
+		*slot = RC_INVALID_SOCK;
+	}
+	pthread_mutex_unlock(&ctx->sock_lock);
+}
+
 
 
 /* ── CamManifest.xml：客户端本地的权限声明文件（插件安装目录） ── */
@@ -621,11 +671,12 @@ static void rc_run_http(struct rc_data *ctx, const char *host, int port,
 	}
 
 	blog(LOG_INFO, "[remote-camera] 已连接 http://%s:%d%s", host, port, path);
+	rc_track_fd(ctx, fd, false);
 
 	size_t cap = 1 << 20, len = 0;
 	uint8_t *buf = (uint8_t *)malloc(cap);
 	if (!buf) {
-		RC_CLOSE(fd);
+		if (rc_untrack_fd(ctx, fd, false)) RC_CLOSE(fd);
 		return;
 	}
 
@@ -657,7 +708,7 @@ static void rc_run_http(struct rc_data *ctx, const char *host, int port,
 	}
 
 	free(buf);
-	RC_CLOSE(fd);
+	if (rc_untrack_fd(ctx, fd, false)) RC_CLOSE(fd);
 }
 
 /* 裸 TCP 长度前缀模式：[4 字节大端长度][JPEG] */
@@ -670,6 +721,7 @@ static void rc_run_tcp(struct rc_data *ctx, const char *host, int port)
 	}
 
 	blog(LOG_INFO, "[remote-camera] 已连接 tcp://%s:%d", host, port);
+	rc_track_fd(ctx, fd, false);
 
 	uint8_t *payload = NULL;
 	size_t payload_cap = 0;
@@ -713,7 +765,7 @@ static void rc_run_tcp(struct rc_data *ctx, const char *host, int port)
 
 done:
 	free(payload);
-	RC_CLOSE(fd);
+	if (rc_untrack_fd(ctx, fd, false)) RC_CLOSE(fd);
 }
 
 /* ---------------- 服务端日志转发 ---------------- */
@@ -737,6 +789,14 @@ static bool rc_is_error_line(const char *s)
 	return false;
 }
 
+/* 可被 log_running 打断的等待：销毁时不必干等满 3 秒 */
+static void rc_nap_log(struct rc_data *ctx, int ms)
+{
+	int step = 100;
+	for (int t = 0; t < ms && ctx->log_running; t += step)
+		os_sleep_ms(step);
+}
+
 static void *rc_log_thread(void *param)
 {
 	struct rc_data *ctx = (struct rc_data *)param;
@@ -758,13 +818,13 @@ static void *rc_log_thread(void *param)
 		if (rc_parse_url(url, &is_http, host, sizeof(host), &port, path,
 				 sizeof(path)) != 0 ||
 		    !is_http || port <= 0) {
-			os_sleep_ms(3000);
+			rc_nap_log(ctx, 3000);
 			continue;
 		}
 
 		rc_sock_t fd = rc_connect(host, port, 5);
 		if (fd == RC_INVALID_SOCK) {
-			os_sleep_ms(3000);
+			rc_nap_log(ctx, 3000);
 			continue;
 		}
 		rc_set_recv_timeout(fd, 30); /* 服务端只在有日志时才发数据，超时太短会一直重连 */
@@ -775,11 +835,12 @@ static void *rc_log_thread(void *param)
 				   "Connection: close\r\n\r\n";
 		if (send(fd, req, sizeof(req) - 1, RC_SEND_FLAGS) <= 0) {
 			RC_CLOSE(fd);
-			os_sleep_ms(3000);
+			rc_nap_log(ctx, 3000);
 			continue;
 		}
 
 		blog(LOG_INFO, "[remote-camera] 日志流已连上 %s:%d", host, port);
+		rc_track_fd(ctx, fd, true);
 
 		bool in_header = true;
 		int nl = 0;
@@ -835,10 +896,10 @@ static void *rc_log_thread(void *param)
 			}
 		}
 
-		RC_CLOSE(fd);
+		if (rc_untrack_fd(ctx, fd, true)) RC_CLOSE(fd);
 		if (ctx->log_running)
 			blog(LOG_DEBUG, "[remote-camera] 日志流断开，1 秒后重连");
-		os_sleep_ms(1000);
+		rc_nap_log(ctx, 1000);
 	}
 	return NULL;
 }
@@ -884,6 +945,7 @@ static void rc_stop_thread(struct rc_data *ctx)
 {
 	if (ctx->thread_valid) {
 		ctx->running = false;
+		rc_kill_fd(ctx, false); /* 立刻打断阻塞中的 recv，避免 join 干等超时 */
 		pthread_join(ctx->thread, NULL);
 		ctx->thread_valid = false;
 	}
@@ -1181,6 +1243,9 @@ static void *rc_create(obs_data_t *settings, obs_source_t *source)
 	struct rc_data *ctx = (struct rc_data *)bzalloc(sizeof(*ctx));
 	ctx->source = source;
 	pthread_mutex_init(&ctx->lock, NULL);
+	pthread_mutex_init(&ctx->sock_lock, NULL);
+	ctx->cur_fd = RC_INVALID_SOCK;
+	ctx->cur_log_fd = RC_INVALID_SOCK;
 	ctx->scale_denom = 2;
 	ctx->timeout_s = 5;
 
@@ -1213,12 +1278,24 @@ static void *rc_create(obs_data_t *settings, obs_source_t *source)
 static void rc_destroy(void *data)
 {
 	struct rc_data *ctx = (struct rc_data *)data;
+
+	/* 先把两个线程手里阻塞的 socket 关掉，再 join。
+	   否则 OBS 退出要干等 5 秒（取流超时）/ 30 秒（日志流超时），表现出来就是卡死。 */
+	ctx->log_running = false;
+	ctx->running = false;
+	rc_kill_fd(ctx, true);
+	rc_kill_fd(ctx, false);
+
 	if (ctx->log_thread_valid) {
-		ctx->log_running = false;
 		pthread_join(ctx->log_thread, NULL);
 		ctx->log_thread_valid = false;
 	}
-	rc_stop_thread(ctx);
+	if (ctx->thread_valid) {
+		pthread_join(ctx->thread, NULL);
+		ctx->thread_valid = false;
+	}
+
+	pthread_mutex_destroy(&ctx->sock_lock);
 	pthread_mutex_destroy(&ctx->lock);
 	bfree(ctx);
 }
@@ -1261,6 +1338,7 @@ static void rc_update(void *data, obs_data_t *settings)
 		}
 	} else if (!want_log && ctx->log_thread_valid) {
 		ctx->log_running = false;
+		rc_kill_fd(ctx, true);
 		pthread_join(ctx->log_thread, NULL);
 		ctx->log_thread_valid = false;
 		blog(LOG_INFO, "[remote-camera] 已关闭服务端日志转发");
