@@ -35,6 +35,8 @@
 #define VERSION "1.0"
 
 static int g_app_port = 12569;
+/* 0 = HTTPS（默认，服务端现在主端口就是 TLS）；1 = 明文 http（兼容老服务端/12568） */
+static int g_plain = 0;
 static const int DEF_WEB_PORT = 12570;
 
 /* ------------------------------------------------------------------ 输出 */
@@ -307,10 +309,86 @@ static void dechunk(const char *in, size_t n, char **out, size_t *olen)
 	*olen = len;
 }
 
+
+/* 走 curl 做 HTTPS：服务端主端口是自签 TLS，-k 跳过证书校验，
+ * 指纹用 camctl fingerpoint 单独核对（这里只取数据）。 */
+static int http_req_https(const char *method, const char *path, const char *body,
+			  char **out, size_t *olen, int timeout_ms)
+{
+	const char *td = getenv("TMPDIR");
+	if (!td || !*td) td = "/tmp";
+
+	char tf[320];
+	snprintf(tf, sizeof tf, "%s/camctl-http.XXXXXX", td);
+	int tfd = mkstemp(tf);
+	if (tfd < 0) return -1;
+	close(tfd);
+
+	char bf[360] = "";
+	char bodypart[420] = "";
+	if (body) {
+		snprintf(bf, sizeof bf, "%s/camctl-body.XXXXXX", td);
+		int bfd = mkstemp(bf);
+		if (bfd >= 0) {
+			close(bfd);
+			FILE *w = fopen(bf, "wb");
+			if (w) {
+				fwrite(body, 1, strlen(body), w);
+				fclose(w);
+				snprintf(bodypart, sizeof bodypart,
+					 " --data-binary @\"%s\"", bf);
+			}
+		}
+	}
+
+	char cmd[1400];
+	snprintf(cmd, sizeof cmd,
+		 "curl -sk -m %d -X %s%s -o '%s' -w '%%{http_code}' "
+		 "'https://127.0.0.1:%d%s' 2>/dev/null",
+		 timeout_ms / 1000 > 0 ? timeout_ms / 1000 : 2,
+		 method ? method : "GET", bodypart, tf, g_app_port, path);
+
+	char codebuf[64] = {0};
+	int rc = sh_capture(cmd, codebuf, sizeof codebuf);
+	if (bf[0]) unlink(bf);
+
+	int code = atoi(codebuf);
+	*out = NULL; *olen = 0;
+	FILE *r = fopen(tf, "rb");
+	if (r) {
+		size_t cap = 65536, len = 0;
+		char *acc = malloc(cap);
+		if (acc) {
+			while (1) {
+				if (len + 1 >= cap) {
+					char *p2 = realloc(acc, cap * 2);
+					if (!p2) break;
+					acc = p2;
+					cap *= 2;
+				}
+				size_t got = fread(acc + len, 1, cap - len - 1, r);
+				if (got == 0) break;
+				len += got;
+			}
+			acc[len] = 0;
+			*out = acc;
+			*olen = len;
+		}
+		fclose(r);
+	}
+	unlink(tf);
+
+	if (code == 0) return rc == 0 ? -3 : -2;
+	return code;
+}
+
 static int http_req(const char *method, const char *path, const char *body,
 		    char **out, size_t *olen, int timeout_ms)
 {
 	*out = NULL; *olen = 0;
+	if (!g_plain)
+		return http_req_https(method, path, body, out, olen, timeout_ms);
+
 	int fd = tcp_connect(g_app_port, timeout_ms);
 	if (fd < 0) return -2;
 
@@ -685,13 +763,13 @@ static int cmd_url(int argc, char **argv)
 	json_str(b, "ip", ip, sizeof ip);
 	double port = json_num(b, "port", g_app_port);
 	char line[256];
-	snprintf(line, sizeof line, "http://%s:%.0f/video", ip, port);
+	snprintf(line, sizeof line, "%s://%s:%.0f/video", g_plain ? "http" : "https", ip, port);
 	of("OBS 源地址   %s\n", BDC(line));
-	snprintf(line, sizeof line, "http://%s:%.0f/snapshot", ip, port);
+	snprintf(line, sizeof line, "%s://%s:%.0f/snapshot", g_plain ? "http" : "https", ip, port);
 	of("单张快照     %s\n", BDC(line));
-	snprintf(line, sizeof line, "http://%s:%.0f/", ip, port);
+	snprintf(line, sizeof line, "%s://%s:%.0f/", g_plain ? "http" : "https", ip, port);
 	of("网页控制台   %s\n", BDC(line));
-	snprintf(line, sizeof line, "http://%s:%.0f/api/status", ip, port);
+	snprintf(line, sizeof line, "%s://%s:%.0f/api/status", g_plain ? "http" : "https", ip, port);
 	of("状态接口     %s\n", DMC(line));
 	of("\n%s\n", DMC("OBS → 添加源 → Camera Streaming Service → 填第一行"));
 	free(b);
