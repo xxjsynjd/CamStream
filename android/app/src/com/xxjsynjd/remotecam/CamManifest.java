@@ -63,17 +63,26 @@ public final class CamManifest {
 
     private static String decode(String payload) {
         if (payload == null) return null;
-        String s = urlDecode(payload.trim());
-        if (s.indexOf('<') < 0) {
-            try {
-                s = new String(android.util.Base64.decode(s, android.util.Base64.DEFAULT), "UTF-8");
-            } catch (Throwable t) {
-                return null;
-            }
-        }
+        String raw = payload.trim();
+        /* 直接是 XML 原文 */
+        if (raw.indexOf('<') >= 0) return raw.substring(raw.indexOf('<'));
+        /* 1) 标准 base64（HTTP 头里常见） */
+        String s = tryB64(raw);
+        /* 2) 百分号编码过的 base64（query ?m= 场景） */
+        if (s == null) s = tryB64(urlDecode(raw));
+        /* 3) 旧客户端把 '+' 当空格：先还原再解，兼容裸 base64 被表单解码的情况 */
+        if (s == null) s = tryB64(raw.replace(' ', '+'));
+        if (s == null) return null;
         int lt = s.indexOf('<');
-        if (lt > 0) s = s.substring(lt);
-        return s;
+        return lt >= 0 ? s.substring(lt) : s;
+    }
+
+    private static String tryB64(String s) {
+        try {
+            return new String(android.util.Base64.decode(s, android.util.Base64.DEFAULT), "UTF-8");
+        } catch (Throwable t) {
+            return null;
+        }
     }
 
     private static String urlDecode(String s) {

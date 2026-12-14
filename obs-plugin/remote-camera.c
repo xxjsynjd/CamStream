@@ -137,8 +137,6 @@ struct rc_data {
 
 
 /* ── CamManifest.xml：客户端本地的权限声明文件（插件安装目录） ── */
-static char rc_manif_b64[1600];
-static bool rc_manif_tried;
 
 static void rc_b64(const char *in, size_t len, char *out, size_t out_sz)
 {
@@ -163,28 +161,31 @@ static void rc_b64(const char *in, size_t len, char *out, size_t out_sz)
 	out[o] = 0;
 }
 
-/** 返回 "X-Cam-Manifest: <base64>\r\n"，没有文件就返回空串 */
+/** 返回 "X-Cam-Manifest: <base64>\r\n"，没有文件就返回空串。
+ *
+ *  两个必须注意的点（都是踩过的坑）：
+ *  1) 每次调用重读文件，不缓存 —— 否则把 CamManifest.xml 放到位后必须重启 OBS 才生效。
+ *  2) base64 里的 '+' 要转义成 %2B。服务端 CamManifest.decode() 会先按表单语义
+ *     URLDecode，裸 '+' 会被还原成空格，base64 随即损坏解码失败，最终被判成
+ *     "CamManifest.xml declares no permission"（而不是 missing）。
+ */
 static const char *rc_manifest_header(void)
 {
-	static char hdr[1800];
-	if (rc_manif_tried) return hdr;
-	rc_manif_tried = true;
+	static char hdr[8192];
 	hdr[0] = 0;
 
 	char path[512];
 	const char *appdata = getenv("APPDATA");
-	if (appdata && *appdata) {
-		snprintf(path, sizeof path,
-			"%s\\obs-studio\\plugins\\remote-camera\\CamManifest.xml", appdata);
-	} else {
-		return hdr;
-	}
+	if (!appdata || !*appdata) return hdr;
+	snprintf(path, sizeof path,
+		"%s\\obs-studio\\plugins\\remote-camera\\CamManifest.xml", appdata);
+
 	FILE *f = fopen(path, "rb");
 	if (!f) {
 		blog(LOG_WARNING, "[remote-camera] 没找到 %s，请求将不带 CamManifest", path);
 		return hdr;
 	}
-	char xml[1200];
+	char xml[4096];
 	size_t n = fread(xml, 1, sizeof(xml) - 1, f);
 	fclose(f);
 	if (n == 0) return hdr;
@@ -193,10 +194,26 @@ static const char *rc_manifest_header(void)
 		blog(LOG_WARNING, "[remote-camera] CamManifest.xml 内容不匹配");
 		return hdr;
 	}
-	char b64[1400];
+
+	char b64[6144];
 	rc_b64(xml, n, b64, sizeof(b64));
-	snprintf(hdr, sizeof(hdr), "X-Cam-Manifest: %s\r\n", b64);
-	blog(LOG_INFO, "[remote-camera] 已加载 CamManifest.xml（%d 字节）", (int)n);
+
+	size_t o = 0;
+	o += (size_t)snprintf(hdr + o, sizeof(hdr) - o, "X-Cam-Manifest: ");
+	for (const char *p = b64; *p && o + 5 < sizeof(hdr); p++) {
+		if (*p == '+') {
+			hdr[o++] = '%';
+			hdr[o++] = '2';
+			hdr[o++] = 'B';
+		} else {
+			hdr[o++] = *p;
+		}
+	}
+	hdr[o] = 0;
+	o += (size_t)snprintf(hdr + o, sizeof(hdr) - o, "\r\n");
+
+	blog(LOG_INFO, "[remote-camera] 已加载 CamManifest.xml（%d 字节，请求头 %d 字节）",
+	     (int)n, (int)strlen(hdr));
 	return hdr;
 }
 
@@ -440,7 +457,7 @@ static void *rc_cfg_thread(void *param)
 		return NULL;
 	}
 
-	char req[2048];
+	char req[8192];
 	int n = snprintf(req, sizeof(req),
 			 "GET %s HTTP/1.0\r\nHost: %s:%d\r\n"
 			 "User-Agent: obs-remote-camera/1.0\r\n"
@@ -588,7 +605,7 @@ static void rc_run_http(struct rc_data *ctx, const char *host, int port,
 		return;
 	}
 
-	char req[2048];
+	char req[8192];
 	int n = snprintf(req, sizeof(req),
 			 "GET %s HTTP/1.0\r\n"
 			 "Host: %s:%d\r\n"
