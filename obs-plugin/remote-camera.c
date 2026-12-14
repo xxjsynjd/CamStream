@@ -136,11 +136,16 @@ struct rc_data {
 	volatile bool log_wanted;  /* 是否需要日志转发 */
 	uint32_t gen;              /* url 变更代数，线程据此重连 */
 
-	/* 正在阻塞中的 socket：销毁时主动 close 打断 recv，否则 pthread_join 要干等
-	   5 秒（取流超时）甚至 30 秒（日志流超时），OBS 退出看起来就是卡死 */
+	/* 正在阻塞中的 socket：销毁时 shutdown 打断 recv */
 	pthread_mutex_t sock_lock;
 	rc_sock_t cur_fd;
 	rc_sock_t cur_log_fd;
+
+	/* 引用计数：源销毁后线程可能还在收尾（getaddrinfo/select 里），
+	   用计数保证 ctx 不会在它们手里被释放，同时销毁路径不必 join 等它们。 */
+	pthread_mutex_t ref_lock;
+	int refs;
+	volatile bool doomed;
 };
 
 /* ---------------- JPEG 解码 ---------------- */
@@ -149,6 +154,30 @@ struct rc_data {
  * 取流/日志两个线程的 recv 都是阻塞调用（超时 5s / 30s）。OBS 退出时如果直接
  * pthread_join，主线程就要陪着等满超时，表现出来就是「OBS 退出卡死」。这里把当前
  * socket 登记进 ctx，销毁路径先 closesocket 打断 recv，再 join，可立刻返回。 */
+/* ── 引用计数 ──
+ * 一个 ctx 的引用方：源自身（create 时的 1 份）、取流线程、日志线程。
+ * 销毁只做「停 + 打断 + 放掉源的那份」，绝不 join：线程自己退出时放掉它的那份，
+ * 最后放完的人负责销毁互斥量并 free。这样 OBS 关闭时 UI 线程是毫秒级的。 */
+static void rc_retain(struct rc_data *ctx)
+{
+	pthread_mutex_lock(&ctx->ref_lock);
+	ctx->refs++;
+	pthread_mutex_unlock(&ctx->ref_lock);
+}
+
+static void rc_release(struct rc_data *ctx)
+{
+	pthread_mutex_lock(&ctx->ref_lock);
+	int left = --ctx->refs;
+	pthread_mutex_unlock(&ctx->ref_lock);
+	if (left > 0)
+		return;
+	pthread_mutex_destroy(&ctx->sock_lock);
+	pthread_mutex_destroy(&ctx->ref_lock);
+	pthread_mutex_destroy(&ctx->lock);
+	bfree(ctx);
+}
+
 static void rc_track_fd(struct rc_data *ctx, rc_sock_t fd, bool is_log)
 {
 	pthread_mutex_lock(&ctx->sock_lock);
@@ -302,7 +331,7 @@ static bool rc_push_jpeg(struct rc_data *ctx, const uint8_t *jpg, size_t len,
 	int w = 0, h = 0;
 
 	/* 源已经隐藏/正在销毁就别再往 OBS 输出帧了 */
-	if (!ctx->running || (!ctx->active && ctx->source == NULL))
+	if (!ctx->running || ctx->doomed)
 		return false;
 
 	memset(&cinfo, 0, sizeof(cinfo));
@@ -376,7 +405,13 @@ static bool rc_push_jpeg(struct rc_data *ctx, const uint8_t *jpg, size_t len,
 		}
 
 		frame.timestamp = os_gettime_ns();
-		obs_source_output_video(ctx->source, &frame);
+		/* 持锁复核一遍：销毁路径可能刚把 source 摘掉 */
+		pthread_mutex_lock(&ctx->lock);
+		if (ctx->source && !ctx->doomed)
+			obs_source_output_video(ctx->source, &frame);
+		else
+			ok = false;
+		pthread_mutex_unlock(&ctx->lock);
 		ctx->frames++;
 		if ((ctx->frames % 100) == 1)
 			blog(LOG_INFO,
@@ -446,18 +481,48 @@ static rc_sock_t rc_connect(struct rc_data *ctx, const char *host, int port,
 			    int timeout_s, bool is_log)
 {
 	struct addrinfo hints, *res = NULL, *rp;
+	struct addrinfo lit_ai;
+	struct sockaddr_in sin;
 	char portstr[16];
 	rc_sock_t fd = RC_INVALID_SOCK;
+	bool numeric = false;
 
-	memset(&hints, 0, sizeof(hints));
-	hints.ai_family = AF_UNSPEC;
-	hints.ai_socktype = SOCK_STREAM;
-	snprintf(portstr, sizeof(portstr), "%d", port);
+	/* 字面 IP 一律自己算 sockaddr，绝不递给 getaddrinfo。
+	   Windows 的 getaddrinfo 即使参数是 "172.19.77.22"，在网络栈抽风/虚拟网卡
+	   半死时也可能卡几十秒，而且它是不可取消的 —— 销毁路径会被它整个拖死，
+	表现出来就是「点一下摄像头，OBS 半天没反应」。 */
+	memset(&sin, 0, sizeof(sin));
+	sin.sin_family = AF_INET;
+	sin.sin_port = htons((unsigned short)port);
+#ifdef _WIN32
+	numeric = InetPtonA(AF_INET, host, &sin.sin_addr) == 1;
+#else
+	numeric = inet_pton(AF_INET, host, &sin.sin_addr) == 1;
+#endif
 
-	if (getaddrinfo(host, portstr, &hints, &res) != 0)
-		return RC_INVALID_SOCK;
+	if (numeric) {
+		memset(&lit_ai, 0, sizeof(lit_ai));
+		lit_ai.ai_family = AF_INET;
+		lit_ai.ai_socktype = SOCK_STREAM;
+		lit_ai.ai_protocol = IPPROTO_TCP;
+		lit_ai.ai_addr = (struct sockaddr *)&sin;
+		lit_ai.ai_addrlen = sizeof(sin);
+		rp = &lit_ai;
+	} else {
+		memset(&hints, 0, sizeof(hints));
+		hints.ai_family = AF_UNSPEC;
+		hints.ai_socktype = SOCK_STREAM;
+		snprintf(portstr, sizeof(portstr), "%d", port);
+		if (getaddrinfo(host, portstr, &hints, &res) != 0)
+			return RC_INVALID_SOCK;
+		rp = res;
+	}
 
-	for (rp = res; rp; rp = rp->ai_next) {
+	for (; rp; rp = rp->ai_next) {
+		/* 已被要求退出就别再尝试下一个地址了 */
+		if (ctx && !ctx->running)
+			break;
+
 		fd = socket(rp->ai_family, rp->ai_socktype, rp->ai_protocol);
 		if (fd == RC_INVALID_SOCK)
 			continue;
@@ -468,18 +533,41 @@ static rc_sock_t rc_connect(struct rc_data *ctx, const char *host, int port,
 
 		int rc = connect(fd, rp->ai_addr, rp->ai_addrlen);
 		if (rc < 0 && RC_LASTERR() == RC_EINPROGRESS) {
-			fd_set wfds;
-			struct timeval tv = {timeout_s, 0};
-			FD_ZERO(&wfds);
-			FD_SET(fd, &wfds);
-			rc = select(fd + 1, NULL, &wfds, NULL, &tv);
-			if (rc > 0) {
-				int soerr = 0;
-				socklen_t l = sizeof(soerr);
-				getsockopt(fd, SOL_SOCKET, SO_ERROR, &soerr, &l);
-				rc = soerr == 0 ? 0 : -1;
-			} else {
-				rc = -1;
+			/* 200ms 一片地等，每一片前都看一眼 running：
+			   这样销毁时最多 200ms 就能脱身，不用陪满整个 timeout。 */
+			int waited = 0, limit = timeout_s * 1000;
+			rc = -1;
+			while (waited < limit) {
+				if (ctx && !ctx->running)
+					break;
+				fd_set wfds;
+				struct timeval tv;
+				tv.tv_sec = 0;
+				tv.tv_usec = 200 * 1000;
+				FD_ZERO(&wfds);
+				FD_SET(fd, &wfds);
+#ifdef _WIN32
+				int sel = select(0, NULL, &wfds, NULL, &tv);
+#else
+				int sel = select((int)fd + 1, NULL, &wfds, NULL, &tv);
+#endif
+				if (sel > 0) {
+					int soerr = 0;
+#ifdef _WIN32
+					socklen_t l = sizeof(soerr);
+					getsockopt(fd, SOL_SOCKET, SO_ERROR,
+						   (char *)&soerr, &l);
+#else
+					socklen_t l = sizeof(soerr);
+					getsockopt(fd, SOL_SOCKET, SO_ERROR,
+						   &soerr, &l);
+#endif
+					rc = soerr == 0 ? 0 : -1;
+					break;
+				}
+				if (sel < 0)
+					break;
+				waited += 200;
 			}
 		}
 
@@ -502,17 +590,16 @@ static rc_sock_t rc_connect(struct rc_data *ctx, const char *host, int port,
 		if (ctx && !rc_untrack_fd(ctx, fd, is_log)) {
 			/* 已被销毁路径打断并置空，close 归对方 */
 			fd = RC_INVALID_SOCK;
-			freeaddrinfo(res);
-			return fd;
+			break;
 		}
 		RC_CLOSE(fd);
 		fd = RC_INVALID_SOCK;
 	}
 
-	freeaddrinfo(res);
+	if (!numeric && res)
+		freeaddrinfo(res);
 	return fd;
 }
-
 
 /* ---------------- 服务端配置下发（camstream /api/config） ---------------- */
 
@@ -932,6 +1019,8 @@ static void *rc_log_thread(void *param)
 			blog(LOG_DEBUG, "[remote-camera] 日志流断开，1 秒后重连");
 		rc_nap_log(ctx, 1000);
 	}
+	blog(LOG_INFO, "[remote-camera] 日志线程退出");
+	rc_release(ctx);
 	return NULL;
 }
 
@@ -978,6 +1067,7 @@ static void *rc_thread(void *param)
 	}
 
 	blog(LOG_INFO, "[remote-camera] 取流线程退出");
+	rc_release(ctx);
 	return NULL;
 }
 
@@ -986,13 +1076,15 @@ static void *rc_thread(void *param)
    绝不在 UI 线程里 pthread_join —— 那是前面几轮卡死的共同根因。 */
 static void rc_thread_ensure(struct rc_data *ctx)
 {
-	if (ctx->thread_valid)
+	if (ctx->thread_valid || ctx->doomed)
 		return;
 	ctx->running = true;
+	rc_retain(ctx);
 	if (pthread_create(&ctx->thread, NULL, rc_thread, ctx) == 0) {
 		ctx->thread_valid = true;
 		blog(LOG_INFO, "[remote-camera] 取流线程已创建 url=%s", ctx->url);
 	} else {
+		rc_release(ctx);
 		blog(LOG_ERROR, "[remote-camera] 取流线程创建失败");
 	}
 }
@@ -1284,6 +1376,8 @@ static void *rc_create(obs_data_t *settings, obs_source_t *source)
 	ctx->source = source;
 	pthread_mutex_init(&ctx->lock, NULL);
 	pthread_mutex_init(&ctx->sock_lock, NULL);
+	pthread_mutex_init(&ctx->ref_lock, NULL);
+	ctx->refs = 1; /* 源自己这一份 */
 	ctx->cur_fd = RC_INVALID_SOCK;
 	ctx->cur_log_fd = RC_INVALID_SOCK;
 	ctx->scale_denom = 2;
@@ -1303,11 +1397,13 @@ static void *rc_create(obs_data_t *settings, obs_source_t *source)
 	ctx->log_wanted = obs_data_get_bool(settings, "log_feed");
 	ctx->running = true;
 	rc_thread_ensure(ctx);
+	rc_retain(ctx);
 	if (pthread_create(&ctx->log_thread, NULL, rc_log_thread, ctx) == 0) {
 		ctx->log_thread_valid = true;
 		if (ctx->log_wanted)
 			blog(LOG_INFO, "[remote-camera] 已开启服务端日志转发");
 	} else {
+		rc_release(ctx);
 		blog(LOG_ERROR, "[remote-camera] 日志线程创建失败");
 	}
 
@@ -1319,26 +1415,21 @@ static void rc_destroy(void *data)
 {
 	struct rc_data *ctx = (struct rc_data *)data;
 
-	/* 先把两个线程手里阻塞的 socket 关掉，再 join。
-	   否则 OBS 退出要干等 5 秒（取流超时）/ 30 秒（日志流超时），表现出来就是卡死。 */
+	/* 不 join。先停标志、打断阻塞点、把 source 摘掉，然后放掉源这一份引用。
+	   线程若还卡在 getaddrinfo/select 里，它自己会带着引用退场；
+	   最后放完引用的人负责 free —— UI 线程在这里是毫秒级返回的。 */
 	ctx->log_wanted = false;
 	ctx->active = false;
 	ctx->running = false;
 	rc_kill_fd(ctx, true);
 	rc_kill_fd(ctx, false);
 
-	if (ctx->log_thread_valid) {
-		pthread_join(ctx->log_thread, NULL);
-		ctx->log_thread_valid = false;
-	}
-	if (ctx->thread_valid) {
-		pthread_join(ctx->thread, NULL);
-		ctx->thread_valid = false;
-	}
+	pthread_mutex_lock(&ctx->lock);
+	ctx->doomed = true;
+	ctx->source = NULL;
+	pthread_mutex_unlock(&ctx->lock);
 
-	pthread_mutex_destroy(&ctx->sock_lock);
-	pthread_mutex_destroy(&ctx->lock);
-	bfree(ctx);
+	rc_release(ctx);
 }
 
 static void rc_update(void *data, obs_data_t *settings)
@@ -1348,7 +1439,7 @@ static void rc_update(void *data, obs_data_t *settings)
 	const char *scale = obs_data_get_string(settings, "scale");
 	int timeout_s = (int)obs_data_get_int(settings, "timeout");
 
-	char old_url[512];
+	char old_url[512], new_url[512];
 	pthread_mutex_lock(&ctx->lock);
 	snprintf(old_url, sizeof(old_url), "%s", ctx->url);
 	snprintf(ctx->url, sizeof(ctx->url), "%s", url ? url : "");
@@ -1363,6 +1454,7 @@ static void rc_update(void *data, obs_data_t *settings)
 		ctx->scale_denom = 8;
 	else
 		ctx->scale_denom = 2;
+	snprintf(new_url, sizeof(new_url), "%s", ctx->url);
 	pthread_mutex_unlock(&ctx->lock);
 
 	/* 线程是常驻的，这里只改标志：
@@ -1370,7 +1462,7 @@ static void rc_update(void *data, obs_data_t *settings)
 	   - 显示中 → active=true
 	   - 日志开关变了 → log_wanted 跟着变，并打断日志流
 	   全程没有一个 pthread_join，UI 线程不会再被拖住。 */
-	bool url_changed = strcmp(old_url, ctx->url) != 0;
+	bool url_changed = strcmp(old_url, new_url) != 0;
 
 	rc_thread_ensure(ctx);
 	if (obs_source_showing(ctx->source))
