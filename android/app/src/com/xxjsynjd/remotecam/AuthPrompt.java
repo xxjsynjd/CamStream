@@ -37,12 +37,17 @@ public final class AuthPrompt {
 
     /** 返回 Acl.ALLOW 或 Acl.DENY */
     public static int decide(Context ctx, String ip, String ua) {
+        return decide(ctx, ip, ua, null);
+    }
+
+    /** 带用户态身份（每个 APP 一个 ID）的授权：同一 IP 上不同 APP 各走各的条目 */
+    public static int decide(Context ctx, String ip, String ua, String app) {
         Acl.init(ctx);
-        int st = Acl.lookup(ip, ua);
+        int st = Acl.lookup(ip, ua, app);
         if (st == Acl.ALLOW || st == Acl.ONCE) return Acl.ALLOW;
         if (st == Acl.DENY) return Acl.DENY;
 
-        String k = Acl.key(ip, ua);
+        String k = Acl.key(ip, ua, app);
         Pending p;
         boolean needAsk = false;
         synchronized (WAIT) {
@@ -55,7 +60,7 @@ public final class AuthPrompt {
         }
         if (needAsk) {
             DiagLog.log("新客户端请求取流：" + k + "，等用户确认");
-            ask(ctx, k, ip, ua);
+            ask(ctx, k, ip, ua, app);
         }
 
         try {
@@ -69,17 +74,17 @@ public final class AuthPrompt {
 
         int r = p.result;
         if (r == RESULT_ALLOW) {
-            Acl.set(ip, ua, Acl.ALLOW);
+            Acl.setByKey(k, Acl.ALLOW);
             DiagLog.log("已允许（永久）：" + k);
             return Acl.ALLOW;
         }
         if (r == RESULT_ONCE) {
-            Acl.set(ip, ua, Acl.ONCE);
+            Acl.setByKey(k, Acl.ONCE);
             DiagLog.log("已允许（仅本次）：" + k);
             return Acl.ALLOW;
         }
         if (r == RESULT_DENY) {
-            Acl.set(ip, ua, Acl.DENY);
+            Acl.setByKey(k, Acl.DENY);
             DiagLog.log("已拉黑：" + k);
             return Acl.DENY;
         }
@@ -96,16 +101,13 @@ public final class AuthPrompt {
             p.result = r;
             p.latch.countDown();
         } else {
-            // 没人等（比如用户点晚了），直接按结果落盘
-            String[] parts = k.split("\\|", 2);
-            if (parts.length == 2) {
-                Acl.set(parts[0], parts[1], r == RESULT_DENY ? Acl.DENY
-                        : (r == RESULT_ONCE ? Acl.ONCE : Acl.ALLOW));
-            }
+            // 没人等（比如用户点晚了），直接按 key 落盘
+            Acl.setByKey(k, r == RESULT_DENY ? Acl.DENY
+                    : (r == RESULT_ONCE ? Acl.ONCE : Acl.ALLOW));
         }
     }
 
-    private static void ask(Context ctx, String k, String ip, String ua) {
+    private static void ask(Context ctx, String k, String ip, String ua, String app) {
         boolean shown = false;
         try {
             Intent i = new Intent(ctx, AuthActivity.class);
@@ -114,15 +116,16 @@ public final class AuthPrompt {
             i.putExtra(AuthActivity.EXTRA_KEY, k);
             i.putExtra(AuthActivity.EXTRA_IP, ip);
             i.putExtra(AuthActivity.EXTRA_UA, Acl.tag(ua));
+            i.putExtra(AuthActivity.EXTRA_APP, AppId.tag(app));
             ctx.startActivity(i);
             shown = true;
         } catch (Exception e) {
             DiagLog.log("弹窗被系统拦了，改发通知：" + e);
         }
-        notifyAsk(ctx, k, ip, ua, shown);
+        notifyAsk(ctx, k, ip, ua, app, shown);
     }
 
-    private static void notifyAsk(Context ctx, String k, String ip, String ua, boolean silentTitle) {
+    private static void notifyAsk(Context ctx, String k, String ip, String ua, String app, boolean silentTitle) {
         try {
             int lvl = ctx.getSharedPreferences("acl", Context.MODE_PRIVATE).getInt("notify_level", 1);
             if (lvl <= 0) {
@@ -147,7 +150,8 @@ public final class AuthPrompt {
                 try { nm.deleteNotificationChannel("acl"); } catch (Exception ignored) {}
             }
             String title = L.t("aclTitle");
-            String text = L.t("aclDevice") + " " + ip + "  ·  " + Acl.tag(ua);
+            String text = L.t("aclDevice") + " " + ip + "  ·  " + Acl.tag(ua)
+                    + (AppId.anonymous(app) ? "" : "  ·  " + AppId.tag(app));
 
             PendingIntent pa = action(ctx, k, RESULT_ALLOW, 0);
             PendingIntent po = action(ctx, k, RESULT_ONCE, 1);

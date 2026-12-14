@@ -21,6 +21,7 @@ public class AuthActivity extends Activity {
     public static final String EXTRA_KEY = "acl_key";
     public static final String EXTRA_IP = "acl_ip";
     public static final String EXTRA_UA = "acl_ua";
+    public static final String EXTRA_APP = "acl_app";
 
     private String key;
     private int left = 25;
@@ -59,7 +60,9 @@ public class AuthActivity extends Activity {
         root.addView(title);
 
         TextView who = new TextView(this);
-        who.setText(L.t("aclDevice") + " " + ip + "\n" + L.t("aclProgram") + " " + ua);
+        String app = getIntent() == null ? null : getIntent().getStringExtra(EXTRA_APP);
+        who.setText(L.t("aclDevice") + " " + ip + "\n" + L.t("aclProgram") + " " + ua
+                + (app == null || AppId.ANON.equals(app) ? "" : "\nAPP ID  " + app));
         who.setTextSize(14f);
         who.setPadding(0, pad / 2, 0, pad / 2);
         root.addView(who);

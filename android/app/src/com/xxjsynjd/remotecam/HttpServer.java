@@ -112,6 +112,7 @@ public class HttpServer {
             // 收请求头：需要 User-Agent 来区分「哪个设备上的哪个程序」
             String ua = "";
             String manifHeader = null;
+            String appId = null;
             String h;
             while ((h = r.readLine()) != null && h.length() > 0) {
                 int ci = h.indexOf(':');
@@ -120,6 +121,7 @@ public class HttpServer {
                 String value = h.substring(ci + 1).trim();
                 if ("user-agent".equalsIgnoreCase(name)) ua = value;
                 else if ("x-cam-manifest".equalsIgnoreCase(name)) manifHeader = value;
+                else if (AppId.HEADER.equalsIgnoreCase(name)) appId = value;
             }
             String ip = "?";
             try {
@@ -154,7 +156,7 @@ public class HttpServer {
                 // 第二层：站点规则（Windows 防火墙式前置拦截）
                 int rule = Rules.evaluate(Rules.IN, ip, s.getLocalPort(), ua);
                 if (rule == Rules.DENY) {
-                    DiagLog.log("入站规则拒绝：" + ip);
+                    DiagLog.log("入站规则拒绝：" + ip + (AppId.anonymous(appId) ? "" : " app=" + AppId.tag(appId)));
                     if (streamDenied(s, ip, ua)) streamMjpeg(s);
                     return;
                 }
@@ -163,7 +165,7 @@ public class HttpServer {
                     return;
                 }
                 // 第二层：设备授权；被拒就推黑屏字幕帧，用户后来放行自动接回真实流
-                if (AuthPrompt.decide(host.context(), ip, ua) != Acl.ALLOW) {
+                if (AuthPrompt.decide(host.context(), ip, ua, appId) != Acl.ALLOW) {
                     if (streamDenied(s, ip, ua)) streamMjpeg(s);
                 } else {
                     streamMjpeg(s);
@@ -176,7 +178,7 @@ public class HttpServer {
                 }
                 int rule2 = Rules.evaluate(Rules.IN, ip, s.getLocalPort(), ua);
                 if (rule2 == Rules.DENY || (rule2 != Rules.ALLOW
-                        && AuthPrompt.decide(host.context(), ip, ua) != Acl.ALLOW)) {
+                        && AuthPrompt.decide(host.context(), ip, ua, appId) != Acl.ALLOW)) {
                     send(s, "image/jpeg", DenyFrame.jpeg(ip, ua), true);
                     return;
                 }
@@ -211,7 +213,7 @@ public class HttpServer {
                 }
                 int rf = Rules.evaluate(Rules.IN, ip, s.getLocalPort(), ua);
                 if (rf == Rules.DENY || (rf != Rules.ALLOW
-                        && AuthPrompt.decide(host.context(), ip, ua) != Acl.ALLOW)) {
+                        && AuthPrompt.decide(host.context(), ip, ua, appId) != Acl.ALLOW)) {
                     send(s, "image/jpeg", DenyFrame.jpeg(ip, ua), true);
                     return;
                 }

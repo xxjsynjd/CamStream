@@ -38,8 +38,19 @@ public final class Acl {
         return (ip == null ? "?" : ip) + "|" + tag(ua);
     }
 
+    /** 带用户态身份（每个 APP 一个 ID）的 key：IP + 程序标识 + APP ID */
+    public static String key(String ip, String ua, String app) {
+        String base = key(ip, ua);
+        String a = AppId.tag(app);
+        return AppId.ANON.equals(a) ? base : base + "|" + a;
+    }
+
     public static synchronized int lookup(String ip, String ua) {
-        String k = key(ip, ua);
+        return lookup(ip, ua, null);
+    }
+
+    public static synchronized int lookup(String ip, String ua, String app) {
+        String k = key(ip, ua, app);
         Integer s = SESSION.get(k);
         if (s != null) return s.intValue();
         if (sp == null) return UNKNOWN;
@@ -47,7 +58,15 @@ public final class Acl {
     }
 
     public static synchronized void set(String ip, String ua, int v) {
-        String k = key(ip, ua);
+        set(ip, ua, null, v);
+    }
+
+    public static synchronized void set(String ip, String ua, String app, int v) {
+        setByKey(key(ip, ua, app), v);
+    }
+
+    /** 直接按完整 key 写状态（授权弹窗拿到 key 就能用，不用再拆 IP/UA/APP） */
+    public static synchronized void setByKey(String k, int v) {
         if (v == ONCE) {
             SESSION.put(k, Integer.valueOf(ONCE));
             if (sp != null) sp.edit().remove(k).apply();
