@@ -1360,7 +1360,7 @@ static int run_cmd(int argc, char **argv);
 
 /* 白名单子命令 */
 static const char *ALLOW[] = {
-	"status", "config", "log", "snap", "url", "update-app", "plugin", "obs",
+	"status", "config", "log", "snap", "url", "update-app", "plugin", "obs", "fingerpoint",
 	"startservice", "stopservice", "restartservice",
 	"doctor", "help", "?", "-h", "--help", NULL
 };
@@ -1660,6 +1660,48 @@ static int cmd_ctl(const char *op, const char *arg)
 	return 0;
 }
 
+
+/* 服务端 TLS 证书指纹（SHA-256，64 位 hex）
+ * 为什么不用 HTTP 端点：直连 TLS 拿到的是对端真实证书，
+ * 和插件 mbedtls / APP Java 侧算的是同一份 DER 摘要，天然对齐。 */
+static int cmd_fingerpoint(int argc, char **argv)
+{
+	char host[128] = "127.0.0.1";
+	int port = g_app_port;
+	if (argc > 1) {
+		char tmp[128];
+		snprintf(tmp, sizeof tmp, "%s", argv[1]);
+		char *colon = strchr(tmp, ':');
+		if (colon) {
+			*colon = 0;
+			port = atoi(colon + 1);
+		}
+		if (tmp[0]) snprintf(host, sizeof host, "%s", tmp);
+	}
+
+	char cmd[640];
+	snprintf(cmd, sizeof cmd,
+		 "openssl s_client -connect %s:%d -tls1_2 </dev/null 2>/dev/null"
+		 " | openssl x509 -outform DER 2>/dev/null"
+		 " | sha256sum | cut -d' ' -f1",
+		 host, port);
+
+	char out[160] = {0};
+	if (sh_capture(cmd, out, sizeof out) != 0 || strlen(out) < 64) {
+		of("%s\n", ERC("拿不到证书指纹：确认服务端已以 HTTPS 启动（camctl status 看端口）"));
+		return 1;
+	}
+	/* sha256sum 输出 64 hex + "\n"（cut 后带换行） */
+	out[64] = 0;
+	for (int i = 0; i < 64; i++) {
+		if (out[i] >= 'A' && out[i] <= 'F') out[i] += 32;
+	}
+	of("证书指纹（%s:%d）\n%s\n", host, port, out);
+	of("%s\n", DMC("  · 配对响应里 cert= 那一行就是这个值"));
+	of("cert=%s\n", out);
+	return 0;
+}
+
 /* ------------------------------------------------------------------ 分发 */
 static int run_cmd(int argc, char **argv)
 {
@@ -1670,6 +1712,7 @@ static int run_cmd(int argc, char **argv)
 	if (!strcmp(c, "log")) return cmd_log(argc, argv);
 	if (!strcmp(c, "snap")) return cmd_snap(argc, argv);
 	if (!strcmp(c, "url")) return cmd_url(argc, argv);
+	if (!strcmp(c, "fingerpoint")) return cmd_fingerpoint(argc, argv);
 	if (!strcmp(c, "update-app")) return cmd_update_app(argc, argv);
 	if (!strcmp(c, "plugin")) return cmd_plugin(argc, argv);
 	if (!strcmp(c, "obs")) return cmd_obs(argc, argv);

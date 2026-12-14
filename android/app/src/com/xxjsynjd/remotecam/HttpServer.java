@@ -325,6 +325,13 @@ public class HttpServer {
                 if (arg == null) arg = param(query, "value");
                 send(s, "application/json; charset=utf-8",
                         host.control(op, arg).getBytes("UTF-8"), true);
+            } else if ("/api/fingerprint".equals(route)
+                    || "/api/cert".equals(route)) {
+                /* 只回证书 SHA-256：证书本身是公开信息，这不降低安全性；
+                 * 给 camctl fingerpoint / 网页做 pinning 核对用。 */
+                String fpTxt = Tls.fingerprint(host.context());
+                send(s, "text/plain; charset=utf-8",
+                        (fpTxt == null ? "unavailable\n" : fpTxt + "\n").getBytes("UTF-8"), true);
             } else if ("/api/status".equals(route)) {
                 send(s, "application/json; charset=utf-8",
                         host.statusJson().getBytes("UTF-8"), true);

@@ -38,6 +38,7 @@ source ~/.bashrc
 | 命令 | 作用 |
 |---|---|
 | `camctl status` | 帧率、分辨率、在线客户端、已出帧、单帧大小、运行时长、当前参数 |
+| `camctl fingerpoint [host:port]` | 打印服务端 TLS 证书 SHA-256（`cert=` 行，直接可粘进 apppair.txt） |
 | `camctl url` | OBS 源、快照、网页控制台、状态接口 |
 | `camctl config -q 85 -f 20` | 改参数（`-c` 摄像头 `-p` 档位 `-q` 质量 `-m` 模式 `-f` 帧率 `-r` 方向 `-P` 端口） |
 | `camctl log` / `camctl log -f` | 拉最近日志 / 持续跟踪（新增部分只增量输出） |

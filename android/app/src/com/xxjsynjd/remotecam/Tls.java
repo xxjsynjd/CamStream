@@ -24,8 +24,8 @@ public final class Tls {
 
     public static final String PASS = "camstream";
     public static final String ASSET = "server.p12";
-    /** 指纹落到这里，方便人眼核对 / 手工 pinning */
-    public static final String FINGERPRINT_FILE = CamManifest.DIR + "/server.sha256";
+    /** 指纹只落在 APP 私有目录（/data/data/<pkg>/files/），公共目录不再留痕 */
+    public static final String FINGERPRINT_NAME = "server.sha256";
 
     private static SSLContext ctx;
     private static String fp;
@@ -70,7 +70,10 @@ public final class Tls {
             for (byte b : d) sb.append(String.format("%02x", b & 0xff));
             fp = sb.toString();
             try {
-                File f = new File(FINGERPRINT_FILE);
+                File f = new File(c.getFilesDir(), FINGERPRINT_NAME);
+                /* 老版本写在 /sdcard，顺手清掉 */
+                File legacy = new File(CamManifest.DIR + "/server.sha256");
+                if (legacy.exists()) legacy.delete();
                 f.getParentFile().mkdirs();
                 FileOutputStream o = new FileOutputStream(f);
                 o.write((fp + "\n").getBytes("UTF-8"));
