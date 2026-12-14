@@ -1315,7 +1315,9 @@ static void rc_update(void *data, obs_data_t *settings)
 	const char *scale = obs_data_get_string(settings, "scale");
 	int timeout_s = (int)obs_data_get_int(settings, "timeout");
 
+	char old_url[512];
 	pthread_mutex_lock(&ctx->lock);
+	snprintf(old_url, sizeof(old_url), "%s", ctx->url);
 	snprintf(ctx->url, sizeof(ctx->url), "%s", url ? url : "");
 	ctx->timeout_s = timeout_s > 0 ? timeout_s : 5;
 	if (!scale || strcmp(scale, "1") == 0)
@@ -1328,8 +1330,20 @@ static void rc_update(void *data, obs_data_t *settings)
 		ctx->scale_denom = 2;
 	pthread_mutex_unlock(&ctx->lock);
 
-	if (obs_source_showing(ctx->source))
+	/* 只有服务端地址变了才重启取流线程。之前是无条件 rc_start_thread()，
+	   而它内部 pthread_join 是跑在 UI 线程上的：改任何一项属性（包括在属性页
+	   切摄像头）都会把正在 recv/connect 的线程停掉再等它结束，面板就卡在
+	   那里几秒。切摄像头/画质这类是服务端参数，改完服务端自己会断流重连，
+	   本地线程完全不用动。 */
+	bool url_changed = strcmp(old_url, ctx->url) != 0;
+	if (url_changed) {
+		if (obs_source_showing(ctx->source))
+			rc_start_thread(ctx);
+		else
+			rc_stop_thread(ctx);
+	} else if (!ctx->thread_valid && obs_source_showing(ctx->source)) {
 		rc_start_thread(ctx);
+	}
 
 	ctx->log_err_only = obs_data_get_bool(settings, "log_err_only");
 
