@@ -1,6 +1,7 @@
 package com.xxjsynjd.remotecam;
 
 import android.content.Context;
+import android.util.Base64;
 import android.util.Log;
 
 import java.io.BufferedReader;
@@ -113,6 +114,7 @@ public class HttpServer {
             String ua = "";
             String manifHeader = null;
             String appId = null;
+            String sigHeader = null;
             String h;
             while ((h = r.readLine()) != null && h.length() > 0) {
                 int ci = h.indexOf(':');
@@ -122,6 +124,7 @@ public class HttpServer {
                 if ("user-agent".equalsIgnoreCase(name)) ua = value;
                 else if ("x-cam-manifest".equalsIgnoreCase(name)) manifHeader = value;
                 else if (AppId.HEADER.equalsIgnoreCase(name)) appId = value;
+                else if (SigCheck.HEADER.equalsIgnoreCase(name)) sigHeader = value;
             }
             String ip = "?";
             try {
@@ -153,6 +156,16 @@ public class HttpServer {
                     streamNoSignal(s, ip, ua, manifestReason(manif));
                     return;
                 }
+                // 已配对的 APP：必须带合法签名，不允许退化成人工授权
+                String aTag = AppId.tag(appId);
+                if (PairStore.paired(aTag)) {
+                    int sc = SigCheck.verify(aTag, path, sigHeader);
+                    if (sc != SigCheck.OK) {
+                        DiagLog.log("签名校验失败（" + SigCheck.reason(sc) + "）：" + ip + " app=" + aTag);
+                        streamNoSignal(s, ip, ua, "signature required");
+                        return;
+                    }
+                }
                 // 第二层：站点规则（Windows 防火墙式前置拦截）
                 int rule = Rules.evaluate(Rules.IN, ip, s.getLocalPort(), ua);
                 if (rule == Rules.DENY) {
@@ -175,6 +188,15 @@ public class HttpServer {
                     DiagLog.log("未带 manifest/未声明 snapshot：" + ip);
                     send(s, "image/jpeg", NoSignalFrame.jpeg(ip, ua, manifestReason(manif)), true);
                     return;
+                }
+                String sTag = AppId.tag(appId);
+                if (PairStore.paired(sTag)) {
+                    int sc2 = SigCheck.verify(sTag, path, sigHeader);
+                    if (sc2 != SigCheck.OK) {
+                        DiagLog.log("签名校验失败（" + SigCheck.reason(sc2) + "）：" + ip + " app=" + sTag);
+                        send(s, "image/jpeg", NoSignalFrame.jpeg(ip, ua, "signature required"), true);
+                        return;
+                    }
                 }
                 int rule2 = Rules.evaluate(Rules.IN, ip, s.getLocalPort(), ua);
                 if (rule2 == Rules.DENY || (rule2 != Rules.ALLOW
@@ -204,12 +226,47 @@ public class HttpServer {
                 String xml = CamManifest.plain();
                 DiagLog.log("清单已下发：" + ip);
                 send(s, "text/xml; charset=utf-8", xml.getBytes("UTF-8"), true);
+            } else if ("/api/pair".equals(route)) {
+                // 配对发密钥：私有网段 + 配对码；成功后该 APP 之后必须带签名
+                if (!isPrivateIp(ip)) {
+                    send(s, "text/plain", "local network only".getBytes("UTF-8"), true);
+                    return;
+                }
+                String app = param(query, "app");
+                if (AppId.anonymous(app)) {
+                    send(s, "text/plain", "app id required".getBytes("UTF-8"), true);
+                    return;
+                }
+                if (!CamPair.verify(param(query, "pair"))) {
+                    DiagLog.log("配对被拒（配对码错误/失效）：" + ip);
+                    send(s, "text/plain", "pair code required or expired".getBytes("UTF-8"), true);
+                    return;
+                }
+                try {
+                    byte[] k = PairStore.issue(app);
+                    String body = "app=" + AppId.tag(app) + "\nkey="
+                            + Base64.encodeToString(k, Base64.NO_WRAP) + "\n";
+                    DiagLog.log("已下发配对密钥：" + ip + " app=" + AppId.tag(app));
+                    send(s, "text/plain; charset=utf-8", body.getBytes("UTF-8"), true);
+                } catch (Exception e) {
+                    DiagLog.log("配对失败：" + e);
+                    send(s, "text/plain", "pair failed".getBytes("UTF-8"), true);
+                }
             } else if ("/api/frame".equals(route)) {
                 // 单帧：内存解码 → 落临时文件 → 回给请求方，不起长连接，拿去也留不下流
                 if (!CamManifest.declared(manif, "stream")) {
                     DiagLog.log("未带 manifest/未声明 stream：" + ip);
                     send(s, "image/jpeg", NoSignalFrame.jpeg(ip, ua, manifestReason(manif)), true);
                     return;
+                }
+                String fTag = AppId.tag(appId);
+                if (PairStore.paired(fTag)) {
+                    int sc3 = SigCheck.verify(fTag, path, sigHeader);
+                    if (sc3 != SigCheck.OK) {
+                        DiagLog.log("签名校验失败（" + SigCheck.reason(sc3) + "）：" + ip + " app=" + fTag);
+                        send(s, "image/jpeg", NoSignalFrame.jpeg(ip, ua, "signature required"), true);
+                        return;
+                    }
                 }
                 int rf = Rules.evaluate(Rules.IN, ip, s.getLocalPort(), ua);
                 if (rf == Rules.DENY || (rf != Rules.ALLOW
