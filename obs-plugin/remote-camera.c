@@ -30,6 +30,9 @@
 #include <setjmp.h>
 #include <jpeglib.h>
 
+/* 配对自证：X-App-Id / X-App-Sig（HMAC-SHA256），实现在 rc_auth.inc */
+#include "rc_auth.inc"
+
 /* ---------------- 跨平台 socket shim ---------------- */
 
 #ifdef _WIN32
@@ -701,9 +704,10 @@ static void *rc_cfg_thread(void *param)
 	int n = snprintf(req, sizeof(req),
 			 "GET %s HTTP/1.0\r\nHost: %s:%d\r\n"
 			 "User-Agent: obs-remote-camera/1.0\r\n"
-			 "%s"
+			 "%s%s"
 			 "Connection: close\r\n\r\n",
-			 r->path, r->host, r->port, rc_manifest_header());
+			 r->path, r->host, r->port, rc_manifest_header(),
+			 rc_pair_headers(r->path));
 	if (n > 0 && write(fd, req, (size_t)n) == n) {
 		char resp[1024];
 		rc_ssize_t got = recv(fd, resp, sizeof(resp) - 1, 0);
@@ -842,9 +846,9 @@ static void rc_fill_cam_list(const char *url, obs_property_t *cam, int timeout_s
 			int n = snprintf(req, sizeof(req),
 					 "GET /cameras HTTP/1.0\r\nHost: %s:%d\r\n"
 					 "User-Agent: obs-remote-camera/1.0\r\n"
-					 "%s"
+					 "%s%s"
 					 "Connection: close\r\n\r\n",
-					 host, port, rc_manifest_header());
+					 host, port, rc_manifest_header(), rc_pair_headers("/cameras"));
 			if (n > 0 && write(fd, req, (size_t)n) == n) {
 				char resp[8192];
 				size_t total = 0;
@@ -982,9 +986,9 @@ static void rc_run_http(struct rc_data *ctx, const char *host, int port,
 			 "Host: %s:%d\r\n"
 			 "User-Agent: obs-remote-camera/1.0\r\n"
 			 "Accept: */*\r\n"
-			 "%s"
+			 "%s%s"
 			 "Connection: close\r\n\r\n",
-			 path, host, port, rc_manifest_header());
+			 path, host, port, rc_manifest_header(), rc_pair_headers(path));
 	if (send(fd, req, (size_t)n, RC_SEND_FLAGS) != n) {
 		blog(LOG_WARNING, "[remote-camera] 发送 HTTP 请求失败");
 		if (rc_untrack_fd(ctx, fd, false)) RC_CLOSE(fd);

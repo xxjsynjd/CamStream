@@ -102,6 +102,34 @@ cmake --build ~/obs-build --target remote-camera
 
 需要 libobs 头文件、libjpeg。Termux 下这套（OBS 33.0.3 + aarch64）是实际验证过的组合。
 
+## 配对自证（可选）
+
+服务端 1.6.37 起支持「APP 配对」：配对过的 APP 每次请求必须带 `X-App-Id` + `X-App-Sig`
+（HMAC-SHA256，覆盖 `app|path|ts|nonce`，30 秒窗口、nonce 一次性）。没配对就跟以前一样走人工授权。
+
+**步骤**
+
+1. 手机 APP 界面点「生成权限清单配对码」，拿到 6 位数字（10 分钟、一次、错 5 次作废）
+2. 在插件所在设备上执行一条命令，把服务端返回的 `app=... / key=...` 直接存成配对文件
+
+```bash
+# 同一个设备上采集（Termux）
+mkdir -p ~/.config/obs-studio/plugins/remote-camera
+curl -s "http://127.0.0.1:8080/api/pair?app=remote-camera/pad&pair=123456" \
+  > ~/.config/obs-studio/plugins/remote-camera/apppair.txt
+```
+
+```powershell
+# Windows：换成手机/平板的局域网 IP
+curl.exe -s "http://192.168.1.20:8080/api/pair?app=remote-camera/pc&pair=123456" ^
+  -o "%APPDATA%\obs-studio\plugins\remote-camera\apppair.txt"
+```
+
+3. 重启 OBS，之后每次请求自动带签名。日志里能看到「已加载配对身份：remote-camera/pc」。
+
+**注意**：签名对时间敏感（±30 秒），手机和插件的系统时间要一致；`app=` 一旦配对就固定，
+改了名字要重新配对（`/sdcard/CamStream/pairs/` 里是按 app 名哈希的文件）。
+
 ## 已知限制
 
 - 服务端没有鉴权，同网段任何人都能看画面，只能内网用。要公网访问请套反向代理加认证。
