@@ -97,6 +97,7 @@ Section "OBS 插件（必需）" SEC_CORE
   Delete "$INSTDIR\bin\64bit\remote-camera.dll"   ; 覆盖旧版
   File "${DLL}"
   SetOutPath "$INSTDIR"
+  File "${MANIFEST}"   ; 插件按 %APPDATA%\obs-studio\plugins\remote-camera\CamManifest.xml 读取权限声明
   FileOpen $9 "$INSTDIR\安装说明.txt" w
   FileWriteUTF16LE $9 "CamStream 远端摄像头（OBS 插件）v${VER}$\r$\n$\r$\n1. 手机端装 CamStream APK，打开服务（默认端口 12569）$\r$\n2. OBS 里 来源 -> + -> 远端摄像头（网络取流）$\r$\n3. 服务端地址填 http://<手机IP>:12569/video$\r$\n4. 属性面板里的「服务端」六项下拉可以直接远程改手机的摄像头/分辨率/质量/模式/帧率/方向$\r$\n$\r$\n注意：本插件是交叉编译产物，若 OBS 提示加载失败，请把日志里的符号名反馈到 $\r$\nhttps://github.com/xxjsynjd/CamStream/issues$\r$\n"
   FileWriteUTF16LE $9 "$\r$\nGPL-2.0 许可，源码同上仓库。$\r$\n"

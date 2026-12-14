@@ -72,6 +72,10 @@ public class CameraCore {
     private volatile int frameCount;
     private volatile long lastFrameAt;
     private volatile int width, height;
+    private volatile Surface recordSurface;
+    private volatile float zoom = 1.0f;
+    private volatile float maxZoom = 1.0f;
+    private volatile Rect activeArea;
 
     public CameraCore(Context ctx) {
         this.ctx = ctx;
@@ -191,6 +195,15 @@ public class CameraCore {
                 @Override
                 public void onOpened(CameraDevice cam) {
                     device = cam;
+                    try {
+                        CameraCharacteristics ch = cm.getCameraCharacteristics(String.valueOf(camId));
+                        activeArea = ch.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE);
+                        Float mz = ch.get(CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM);
+                        if (mz != null) maxZoom = Math.max(1.0f, mz);
+                        Log.i(TAG, "变焦范围 1.0x - " + maxZoom + "x");
+                    } catch (Throwable t) {
+                        Log.w(TAG, "读变焦参数失败: " + t);
+                    }
                     createSession();
                 }
 
@@ -354,29 +367,76 @@ public class CameraCore {
         return data;
     }
 
+    /** 当前会话的目标面：取帧 Surface，录像时再加编码器 Surface */
+    private List<Surface> targets() {
+        List<Surface> list = new ArrayList<Surface>();
+        if (reader != null) list.add(reader.getSurface());
+        Surface rs = recordSurface;
+        if (rs != null && rs.isValid()) list.add(rs);
+        return list;
+    }
+
+    /** 按当前状态（含变焦）构造重复请求 */
+    private CaptureRequest buildRequest() throws Exception {
+        CaptureRequest.Builder b = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
+        for (Surface s : targets()) b.addTarget(s);
+        b.set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO);
+        b.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE);
+        b.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON);
+        if (!MODE_YUV.equals(mode)) {
+            b.set(CaptureRequest.JPEG_QUALITY, (byte) jpegQuality);
+            b.set(CaptureRequest.JPEG_ORIENTATION, rotation);
+        }
+        Rect area = activeArea;
+        float z = zoom;
+        if (area != null && z > 1.001f) {
+            int cw = Math.round(area.width() / z);
+            int chh = Math.round(area.height() / z);
+            int cx = area.centerX() - cw / 2;
+            int cy = area.centerY() - chh / 2;
+            b.set(CaptureRequest.SCALER_CROP_REGION, new Rect(cx, cy, cx + cw, cy + chh));
+        }
+        return b.build();
+    }
+
+    /** 录像：把编码器的输入面挂进会话；传 null 拆除 */
+    public void setRecordSurface(Surface s) {
+        recordSurface = s;
+        if (!running || device == null || reader == null) return;
+        try { if (session != null) session.close(); } catch (Throwable ignored) {}
+        session = null;
+        createSession();
+    }
+
+    /** 数字变焦，1.0 为原图，上限由设备决定 */
+    public void setZoom(float z) {
+        float max = maxZoom > 1.0f ? maxZoom : 1.0f;
+        if (z < 1.0f) z = 1.0f;
+        if (z > max) z = max;
+        zoom = z;
+        if (session != null && running && request != null) {
+            try {
+                request = buildRequest();
+                session.setRepeatingRequest(request, captureCallback, handler);
+            } catch (Throwable t) {
+                reportError("变焦下发失败: " + t);
+            }
+        }
+    }
+
+    public float getZoom() { return zoom; }
+
+    public float getMaxZoom() { return maxZoom; }
+
     private void createSession() {
         try {
-            final Surface surface = reader.getSurface();
-            device.createCaptureSession(Arrays.asList(surface),
+            device.createCaptureSession(targets(),
                     new CameraCaptureSession.StateCallback() {
                         @Override
                         public void onConfigured(CameraCaptureSession s) {
                             session = s;
                             try {
-                                CaptureRequest.Builder b =
-                                        device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
-                                b.addTarget(surface);
-                                b.set(CaptureRequest.CONTROL_MODE,
-                                        CaptureRequest.CONTROL_MODE_AUTO);
-                                b.set(CaptureRequest.CONTROL_AF_MODE,
-                                        CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE);
-                                b.set(CaptureRequest.CONTROL_AE_MODE,
-                                        CaptureRequest.CONTROL_AE_MODE_ON);
-                                if (!MODE_YUV.equals(mode)) {
-                                    b.set(CaptureRequest.JPEG_QUALITY, (byte) jpegQuality);
-                                    b.set(CaptureRequest.JPEG_ORIENTATION, rotation);
-                                }
-                                request = b.build();
+                                request = buildRequest();
                                 s.setRepeatingRequest(request, captureCallback, handler);
                                 Log.i(TAG, "采集已启动 " + width + "x" + height
                                         + " 模式=" + mode);

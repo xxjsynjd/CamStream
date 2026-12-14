@@ -36,6 +36,8 @@ public class HttpServer {
                           String mode, String fps, String rot);
         String logTail(int maxChars);
         boolean requestStop();
+        /** 控制命令：freeze/unfreeze/zoom/zoomin/zoomout/shot/record_start/record_stop/state */
+        String control(String op, String arg);
         Context context();
     }
 
@@ -136,6 +138,10 @@ public class HttpServer {
             if ("/".equals(route) || "/index.html".equals(route)) {
                 byte[] html = readAsset("index.html");
                 send(s, "text/html; charset=utf-8", html, false);
+            } else if ("/console".equals(route) || "/console.html".equals(route)) {
+                /* 已合并进主页面，统一入口 */
+                byte[] html = readAsset("index.html");
+                send(s, "text/html; charset=utf-8", html, false);
             } else if ("/video".equals(route) || "/stream".equals(route)) {
                 // 第一层：CamManifest.xml 权限声明；没带或没声明就只给 No Signal Input
                 if (!CamManifest.declared(manif, "stream")) {
@@ -178,6 +184,12 @@ public class HttpServer {
                 } else {
                     send(s, "image/jpeg", f, true);
                 }
+            } else if ("/api/ctl".equals(route)) {
+                String op = param(query, "op");
+                String arg = param(query, "v");
+                if (arg == null) arg = param(query, "value");
+                send(s, "application/json; charset=utf-8",
+                        host.control(op, arg).getBytes("UTF-8"), true);
             } else if ("/api/status".equals(route)) {
                 send(s, "application/json; charset=utf-8",
                         host.statusJson().getBytes("UTF-8"), true);

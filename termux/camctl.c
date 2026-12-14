@@ -1310,6 +1310,12 @@ static const char *CMD_HELP =
 "  log                         最近 200 行日志\n"
 "  log -f                      持续跟踪（Ctrl+C 退出）\n"
 "  snap -n 3                   抓 3 张 jpg 到 ~/snaps\n"
+"  freeze                      冻结画面（保持当前帧）\n"
+"  unfreeze                    解冻恢复实时画面\n"
+"  zoom 2.5                    直接设定变焦倍数（1.0 为原图）\n"
+"  zoomin [步长] | zoomout [步长]  按步长加减，默认 0.5\n"
+"  shot                        在设备上拍一张，存 /sdcard/CamStream/shot\n"
+"  record start | record stop  开始 / 停止录像（mp4 存 /sdcard/CamStream/rec）\n"
 "  update-app --check          检查新版 APP\n"
 "  update-app                  下载并拉起安装器\n"
 "  plugin check                看插件 .so 状态\n"
@@ -1634,6 +1640,26 @@ static int cmd_web(int argc, char **argv)
 	return 0;
 }
 
+/* ------------------------------------------------------------------ 控制 */
+static int cmd_ctl(const char *op, const char *arg)
+{
+	char path[256];
+	if (arg && *arg) snprintf(path, sizeof path, "/api/ctl?op=%s&v=%s", op, arg);
+	else             snprintf(path, sizeof path, "/api/ctl?op=%s", op);
+
+	if (!need_alive()) return 1;
+	char *b; size_t n;
+	int code = http_req("GET", path, NULL, &b, &n, 8000);
+	if (code != 200) {
+		of("%s\n", ERC("命令没发出去"));
+		free(b);
+		return 1;
+	}
+	of("%s\n", b);
+	free(b);
+	return 0;
+}
+
 /* ------------------------------------------------------------------ 分发 */
 static int run_cmd(int argc, char **argv)
 {
@@ -1649,6 +1675,22 @@ static int run_cmd(int argc, char **argv)
 	if (!strcmp(c, "obs")) return cmd_obs(argc, argv);
 	if (!strcmp(c, "doctor")) return cmd_doctor(argc, argv);
 	if (!strcmp(c, "binlist")) return cmd_binlist(argc, argv);
+	if (!strcmp(c, "freeze")) return cmd_ctl("freeze", NULL);
+	if (!strcmp(c, "unfreeze")) return cmd_ctl("unfreeze", NULL);
+	if (!strcmp(c, "zoom")) {
+		if (argc < 2) { of("%s\n", ERC("用法：camctl zoom 2.5")); return 2; }
+		return cmd_ctl("zoom", argv[1]);
+	}
+	if (!strcmp(c, "zoomin")) return cmd_ctl("zoomin", argc > 1 ? argv[1] : NULL);
+	if (!strcmp(c, "zoomout")) return cmd_ctl("zoomout", argc > 1 ? argv[1] : NULL);
+	if (!strcmp(c, "shot")) return cmd_ctl("shot", NULL);
+	if (!strcmp(c, "record")) {
+		if (argc < 2) { of("%s\n", ERC("用法：camctl record start | stop")); return 2; }
+		if (!strcmp(argv[1], "start")) return cmd_ctl("record_start", NULL);
+		if (!strcmp(argv[1], "stop")) return cmd_ctl("record_stop", NULL);
+		of("%s\n", ERC("用法：camctl record start | stop"));
+		return 2;
+	}
 	if (!strcmp(c, "startservice")) return cmd_service_start();
 	if (!strcmp(c, "stopservice")) return cmd_service_stop();
 	if (!strcmp(c, "restartservice")) {

@@ -40,6 +40,14 @@ public class CameraServerService extends Service implements HttpServer.Host {
     private volatile int consecutiveErrors;
     private volatile boolean stopping;
 
+    /* 冻结 / 变焦 / 录像 */
+    private volatile boolean frozen;
+    private volatile byte[] frozenFrame;
+    private android.media.MediaRecorder recorder;
+    private volatile boolean recording;
+    private volatile String recordPath;
+    private volatile long recordStart;
+
 
     @Override
     public void onCreate() {
@@ -285,7 +293,13 @@ public class CameraServerService extends Service implements HttpServer.Host {
     // ---------------- HttpServer.Host ----------------
 
     @Override
-    public byte[] latestFrame() { return latest; }
+    public byte[] latestFrame() {
+        if (frozen) {
+            byte[] f = frozenFrame;
+            if (f != null) return f;
+        }
+        return latest;
+    }
 
     @Override
     public long frameSeq() { return seq; }
@@ -336,8 +350,136 @@ public class CameraServerService extends Service implements HttpServer.Host {
                 + "\"maxfps\":" + cfg.maxFps() + ","
                 + "\"rotation\":\"" + cfg.rotation() + "\","
                 + "\"appliedRotation\":" + camera.getRotation() + ","
+                + "\"zoom\":" + camera.getZoom() + ","
+                + "\"zoomMax\":" + camera.getMaxZoom() + ","
+                + "\"frozen\":" + frozen + ","
+                + "\"recording\":" + recording + ","
                 + "\"presets\":[\"480p\",\"720p\",\"1080p\",\"max\"]"
                 + "}";
+    }
+
+    private void setFreeze(boolean on) {
+        if (on) {
+            frozenFrame = latest;
+            frozen = true;
+            DiagLog.log("画面已冻结（保持当前帧）");
+        } else {
+            frozen = false;
+            frozenFrame = null;
+            DiagLog.log("画面已解冻");
+        }
+    }
+
+    private String saveShot() throws Exception {
+        byte[] f = latestFrame();
+        if (f == null) return "no frame yet";
+        String dir = "/sdcard/CamStream/shot";
+        new java.io.File(dir).mkdirs();
+        String path = dir + "/CamStream-" + stamp() + ".jpg";
+        java.io.FileOutputStream o = new java.io.FileOutputStream(path);
+        try { o.write(f); } finally { o.close(); }
+        DiagLog.log("拍照 " + path + " (" + f.length + " 字节)");
+        return path;
+    }
+
+    private static String stamp() {
+        java.text.SimpleDateFormat f = new java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US);
+        return f.format(new java.util.Date());
+    }
+
+    private synchronized String startRecord() {
+        if (recording) return recordPath;
+        if (latest == null) return "no frame yet";
+        int w = camera.getWidth(), h = camera.getHeight();
+        int rot = camera.getRotation();
+        int vw = (rot % 180 == 0) ? w : h;
+        int vh = (rot % 180 == 0) ? h : w;
+        vw = vw / 2 * 2;
+        vh = vh / 2 * 2;
+        String dir = "/sdcard/CamStream/rec";
+        new java.io.File(dir).mkdirs();
+        final String path = dir + "/CamStream-" + stamp() + ".mp4";
+        android.media.MediaRecorder mr = new android.media.MediaRecorder();
+        try {
+            mr.setVideoSource(android.media.MediaRecorder.VideoSource.SURFACE);
+            mr.setOutputFormat(android.media.MediaRecorder.OutputFormat.MPEG_4);
+            mr.setOutputFile(path);
+            mr.setVideoSize(vw, vh);
+            mr.setVideoFrameRate(Math.max(5, Math.min(30, cfg.maxFps())));
+            mr.setVideoEncodingBitRate(Math.min(20000000, Math.max(2000000, vw * vh * 3)));
+            mr.setVideoEncoder(android.media.MediaRecorder.VideoEncoder.H264);
+            mr.prepare();
+            mr.start();
+            recorder = mr;
+            recordPath = path;
+            recordStart = System.currentTimeMillis();
+            recording = true;
+            camera.setRecordSurface(mr.getSurface());
+            DiagLog.log("开始录像 " + path + " " + vw + "x" + vh);
+            return path;
+        } catch (Throwable t) {
+            try { mr.reset(); mr.release(); } catch (Throwable ignored) {}
+            recorder = null;
+            recording = false;
+            DiagLog.log("录像启动失败：" + t);
+            return "error: " + t;
+        }
+    }
+
+    private synchronized String stopRecord() {
+        if (!recording) return "not recording";
+        String path = recordPath;
+        long ms = System.currentTimeMillis() - recordStart;
+        try {
+            recorder.stop();
+        } catch (Throwable t) {
+            DiagLog.log("录像收尾异常：" + t);
+            path = path + "|error=" + t;
+        }
+        try { recorder.reset(); recorder.release(); } catch (Throwable ignored) {}
+        recorder = null;
+        recording = false;
+        camera.setRecordSurface(null);
+        DiagLog.log("停止录像 " + path + " 时长 " + (ms / 1000) + "s");
+        return path;
+    }
+
+    @Override
+    public String control(String op, String arg) {
+        try {
+            if ("freeze".equals(op)) {
+                setFreeze(true);
+                return "{\"frozen\":true}";
+            }
+            if ("unfreeze".equals(op)) {
+                setFreeze(false);
+                return "{\"frozen\":false}";
+            }
+            if ("zoom".equals(op)) {
+                float z = Float.parseFloat(arg);
+                camera.setZoom(z);
+                return "{\"zoom\":" + camera.getZoom() + ",\"max\":" + camera.getMaxZoom() + "}";
+            }
+            if ("zoomin".equals(op) || "zoomout".equals(op)) {
+                float step = 0.5f;
+                try { if (arg != null && arg.trim().length() > 0) step = Math.abs(Float.parseFloat(arg.trim())); } catch (Throwable ignored) {}
+                float z = camera.getZoom() + ("zoomin".equals(op) ? step : -step);
+                camera.setZoom(z);
+                return "{\"zoom\":" + camera.getZoom() + ",\"max\":" + camera.getMaxZoom() + "}";
+            }
+            if ("shot".equals(op)) return "{\"file\":\"" + saveShot() + "\"}";
+            if ("record_start".equals(op)) return "{\"path\":\"" + startRecord() + "\",\"recording\":" + recording + "}";
+            if ("record_stop".equals(op)) return "{\"path\":\"" + stopRecord() + "\",\"recording\":" + recording + "}";
+            if ("state".equals(op)) {
+                return "{\"frozen\":" + frozen + ",\"zoom\":" + camera.getZoom()
+                        + ",\"max\":" + camera.getMaxZoom() + ",\"recording\":" + recording
+                        + ",\"file\":\"" + (recordPath == null ? "" : recordPath) + "\"}";
+            }
+            return "{\"error\":\"unknown op\"}";
+        } catch (Throwable t) {
+            DiagLog.log("控制命令失败 " + op + "：" + t);
+            return "{\"error\":\"" + t.toString().replace("\"", "'") + "\"}";
+        }
     }
 
     @Override

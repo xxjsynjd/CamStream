@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CamStream 控制台</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;font:14px/1.4 -apple-system,system-ui,"Segoe UI",sans-serif;background:#111;color:#ddd}
+  header{display:flex;gap:8px;align-items:center;padding:8px 12px;background:#1b1b1b;flex-wrap:wrap}
+  header input{flex:1;min-width:220px;background:#2a2a2a;border:1px solid #3a3a3a;color:#eee;padding:6px 8px;border-radius:4px}
+  #shot{width:100%;max-height:70vh;object-fit:contain;background:#000;display:block}
+  .bar{display:flex;flex-wrap:wrap;gap:8px;padding:10px 12px;align-items:center}
+  button{background:#2d6cdf;color:#fff;border:0;padding:8px 14px;border-radius:6px;cursor:pointer}
+  button:disabled{background:#444;color:#999;cursor:default}
+  button.warn{background:#b3492f}
+  input[type=number]{width:88px;background:#2a2a2a;border:1px solid #3a3a3a;color:#eee;padding:6px 8px;border-radius:4px}
+  #st{padding:0 12px 14px;color:#8b8b8b;white-space:pre-wrap;font-family:ui-monospace,monospace}
+  .tag{padding:3px 8px;border-radius:4px;background:#222;border:1px solid #333;color:#9ec5ff}
+</style>
+</head>
+<body>
+<header>
+  <strong>CamStream</strong>
+  <input id="api" placeholder="http://192.168.0.102:12569">
+  <button id="bConnect">连接</button>
+</header>
+
+<img id="shot" alt="画面">
+
+<div class="bar">
+  <button id="bFreeze">冻结</button>
+  <button id="bUnfreeze">解冻</button>
+  <span class="tag">变焦</span>
+  <button id="bZoomOut">&minus;</button>
+  <input id="zoomVal" type="number" step="0.1" min="1" value="1.0">
+  <button id="bZoomIn">&plus;</button>
+  <button id="bZoomSet">应用倍数</button>
+  <span class="tag" id="zoomMax">max ?</span>
+</div>
+
+<div class="bar">
+  <button id="bShot">拍照</button>
+  <button id="bRecStart">开始录像</button>
+  <button id="bRecStop" class="warn">停止录像</button>
+  <button id="bRefresh">刷新画面</button>
+  <button id="bState" style="background:#3a3a3a">读状态</button>
+</div>
+
+<div id="st">填上服务地址后点「连接」。取流需要本地有 CamManifest.xml（同目录或浏览器沙箱）。</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const img = $('shot');
+let api = '';
+let manifest = null;
+let retry = 500;
+
+function b64(s){ try{ return btoa(unescape(encodeURIComponent(s))); }catch(e){ return ''; } }
+
+async function findManifest(){
+  try{
+    const r = await fetch('CamManifest.xml',{cache:'no-store'});
+    if(r.ok){ const t=await r.text(); if(t.indexOf('camstream-manifest')>=0){ try{localStorage.setItem('camstream.manifest',t);}catch(e){} return t; } }
+  }catch(e){}
+  try{ const t=localStorage.getItem('camstream.manifest'); if(t&&t.indexOf('camstream-manifest')>=0) return t; }catch(e){}
+  return null;
+}
+
+function url(path, extra){
+  let u = api.replace(/\/+$/,'') + path;
+  const qs = [];
+  if(manifest) qs.push('m='+encodeURIComponent(b64(manifest)));
+  if(extra) qs.push(extra);
+  if(qs.length) u += (u.includes('?')?'&':'?') + qs.join('&');
+  return u;
+}
+
+function frame(){ img.src = url('/video', 't='+Date.now()); }
+img.onerror = img.onabort = () => { setTimeout(frame, retry); retry = Math.min(retry*2, 8000); };
+img.onload = () => { retry = 500; };
+
+async function ctl(op, v){
+  try{
+    const r = await fetch(url('/api/ctl', 'op='+op+(v!==undefined&&v!==null?'&v='+encodeURIComponent(v):'')), {cache:'no-store'});
+    const t = await r.text();
+    $('st').textContent = t;
+    syncFromState(t);
+  }catch(e){ $('st').textContent = '请求失败：'+e; }
+}
+
+function syncFromState(t){
+  try{
+    const o = JSON.parse(t);
+    if(o.max !== undefined) $('zoomMax').textContent = 'max '+Number(o.max).toFixed(1)+'x';
+    if(o.zoom !== undefined){ $('zoomVal').value = Number(o.zoom).toFixed(2); }
+  }catch(e){}
+}
+
+$('bConnect').onclick = async () => {
+  api = $('api').value.trim() || (location.origin.startsWith('http')?location.origin:'http://127.0.0.1:12569');
+  $('api').value = api;
+  localStorage.setItem('camstream.api', api);
+  manifest = await findManifest();
+  frame();
+  ctl('state');
+};
+
+$('bFreeze').onclick   = () => ctl('freeze');
+$('bUnfreeze').onclick = () => ctl('unfreeze');
+$('bZoomIn').onclick   = () => ctl('zoomin', '0.5');
+$('bZoomOut').onclick  = () => ctl('zoomout', '0.5');
+$('bZoomSet').onclick  = () => ctl('zoom', $('zoomVal').value);
+$('bShot').onclick     = async () => { await ctl('shot'); window.open(url('/snapshot', 't='+Date.now()), '_blank'); };
+$('bRecStart').onclick = () => ctl('record_start');
+$('bRecStop').onclick  = () => ctl('record_stop');
+$('bRefresh').onclick  = () => frame();
+$('bState').onclick    = () => ctl('state');
+
+(function init(){
+  const saved = localStorage.getItem('camstream.api');
+  if(saved){ }
+  $('api').value = saved || (location.origin.startsWith('http') && !location.origin.includes('null') ? location.origin : '');
+})();
+</script>
+</body>
+</html>
