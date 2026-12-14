@@ -130,7 +130,11 @@ struct rc_data {
 	/* 服务端日志转发：本插件主动连 /api/log/stream，把每行打到 OBS 日志 + 终端 */
 	pthread_t log_thread;
 	bool log_thread_valid;
-	volatile bool log_running;
+
+	/* 常驻线程控制：线程只在 create/destroy 建/收，UI 线程永不 join */
+	volatile bool active;      /* 是否需要拉流（activate/deactivate 控制） */
+	volatile bool log_wanted;  /* 是否需要日志转发 */
+	uint32_t gen;              /* url 变更代数，线程据此重连 */
 
 	/* 正在阻塞中的 socket：销毁时主动 close 打断 recv，否则 pthread_join 要干等
 	   5 秒（取流超时）甚至 30 秒（日志流超时），OBS 退出看起来就是卡死 */
@@ -655,7 +659,7 @@ static void rc_drain_jpegs(struct rc_data *ctx, uint8_t *buf, size_t *len,
 
 /* MJPEG / HTTP 模式 */
 static void rc_run_http(struct rc_data *ctx, const char *host, int port,
-			const char *path)
+			const char *path, uint32_t gen)
 {
 	rc_sock_t fd = rc_connect(host, port, ctx->timeout_s);
 	if (fd == RC_INVALID_SOCK) {
@@ -688,7 +692,7 @@ static void rc_run_http(struct rc_data *ctx, const char *host, int port,
 		return;
 	}
 
-	while (ctx->running) {
+	while (ctx->running && ctx->active && ctx->gen == gen) {
 		if (len + 65536 > cap) {
 			if (cap >= RC_MAX_BUF) {
 				blog(LOG_WARNING, "[remote-camera] 缓冲超限，丢数据重来");
@@ -720,7 +724,8 @@ static void rc_run_http(struct rc_data *ctx, const char *host, int port,
 }
 
 /* 裸 TCP 长度前缀模式：[4 字节大端长度][JPEG] */
-static void rc_run_tcp(struct rc_data *ctx, const char *host, int port)
+static void rc_run_tcp(struct rc_data *ctx, const char *host, int port,
+		       uint32_t gen)
 {
 	rc_sock_t fd = rc_connect(host, port, ctx->timeout_s);
 	if (fd == RC_INVALID_SOCK) {
@@ -734,10 +739,10 @@ static void rc_run_tcp(struct rc_data *ctx, const char *host, int port)
 	uint8_t *payload = NULL;
 	size_t payload_cap = 0;
 
-	while (ctx->running) {
+	while (ctx->running && ctx->active && ctx->gen == gen) {
 		uint8_t hdr[4];
 		size_t got = 0;
-		while (got < 4 && ctx->running) {
+		while (got < 4 && ctx->running && ctx->active && ctx->gen == gen) {
 			rc_ssize_t r = recv(fd, hdr + got, 4 - got, 0);
 			if (r <= 0)
 				goto done;
@@ -760,7 +765,7 @@ static void rc_run_tcp(struct rc_data *ctx, const char *host, int port)
 		}
 
 		size_t need = flen, off = 0;
-		while (off < need && ctx->running) {
+		while (off < need && ctx->running && ctx->active && ctx->gen == gen) {
 			rc_ssize_t r = recv(fd, payload + off, need - off, 0);
 			if (r <= 0)
 				goto done;
@@ -797,11 +802,11 @@ static bool rc_is_error_line(const char *s)
 	return false;
 }
 
-/* 可被 log_running 打断的等待：销毁时不必干等满 3 秒 */
+/* 可被 running/log_wanted 打断的等待：销毁时不必干等满 3 秒 */
 static void rc_nap_log(struct rc_data *ctx, int ms)
 {
 	int step = 100;
-	for (int t = 0; t < ms && ctx->log_running; t += step)
+	for (int t = 0; t < ms && ctx->running && ctx->log_wanted; t += step)
 		os_sleep_ms(step);
 }
 
@@ -812,7 +817,13 @@ static void *rc_log_thread(void *param)
 	size_t linelen = 0;
 	char last_ts[24] = "";
 
-	while (ctx->log_running) {
+	while (ctx->running) {
+		if (!ctx->log_wanted) {
+			/* 这里不能用 rc_nap_log：它一进来就发现 log_wanted=false 直接返回，
+			   会变成 100% CPU 的空转。未开启时老老实实睡 100ms。 */
+			os_sleep_ms(100);
+			continue;
+		}
 		bool is_http = true;
 		char host[256] = {0};
 		char path[256] = {0};
@@ -855,7 +866,7 @@ static void *rc_log_thread(void *param)
 		linelen = 0;
 
 		char buf[4096];
-		while (ctx->log_running) {
+		while (ctx->running && ctx->log_wanted) {
 			rc_ssize_t n = recv(fd, buf, sizeof(buf), 0);
 			if (n <= 0)
 				break;
@@ -905,7 +916,7 @@ static void *rc_log_thread(void *param)
 		}
 
 		if (rc_untrack_fd(ctx, fd, true)) RC_CLOSE(fd);
-		if (ctx->log_running)
+		if (ctx->running && ctx->log_wanted)
 			blog(LOG_DEBUG, "[remote-camera] 日志流断开，1 秒后重连");
 		rc_nap_log(ctx, 1000);
 	}
@@ -917,10 +928,17 @@ static void *rc_thread(void *param)
 	struct rc_data *ctx = (struct rc_data *)param;
 
 	while (ctx->running) {
+		if (!ctx->active) {
+			os_sleep_ms(100);
+			continue;
+		}
+
 		char url[512];
+		uint32_t gen;
 		int scale_denom;
 		pthread_mutex_lock(&ctx->lock);
 		snprintf(url, sizeof(url), "%s", ctx->url);
+		gen = ctx->gen;
 		scale_denom = ctx->scale_denom;
 		pthread_mutex_unlock(&ctx->lock);
 
@@ -932,16 +950,20 @@ static void *rc_thread(void *param)
 			if (rc_parse_url(url, &is_http, host, sizeof(host), &port,
 					 path, sizeof(path)) == 0) {
 				if (is_http)
-					rc_run_http(ctx, host, port, path);
+					rc_run_http(ctx, host, port, path, gen);
 				else
-					rc_run_tcp(ctx, host, port);
+					rc_run_tcp(ctx, host, port, gen);
 			} else {
 				blog(LOG_ERROR, "[remote-camera] 地址无效：%s", url);
 			}
 		}
 
-		/* 2 秒退避，避免服务端没起来时刷屏 */
-		for (int i = 0; i < 20 && ctx->running; i++)
+		/* url 变了就跳过退避，立刻用新地址重连 */
+		if (ctx->gen != gen)
+			continue;
+
+		/* 2 秒退避，避免服务端没起来时刷屏（可被 active/running 打断） */
+		for (int i = 0; i < 20 && ctx->running && ctx->active; i++)
 			os_sleep_ms(100);
 	}
 
@@ -949,27 +971,27 @@ static void *rc_thread(void *param)
 	return NULL;
 }
 
-static void rc_stop_thread(struct rc_data *ctx)
+/* 常驻线程：只在 create 时创建、destroy 时回收。
+   activate/deactivate/update 一律只改标志位并把阻塞的 socket 打断，
+   绝不在 UI 线程里 pthread_join —— 那是前面几轮卡死的共同根因。 */
+static void rc_thread_ensure(struct rc_data *ctx)
 {
-	if (ctx->thread_valid) {
-		ctx->running = false;
-		rc_kill_fd(ctx, false); /* 立刻打断阻塞中的 recv，避免 join 干等超时 */
-		pthread_join(ctx->thread, NULL);
-		ctx->thread_valid = false;
-	}
-}
-
-static void rc_start_thread(struct rc_data *ctx)
-{
-	rc_stop_thread(ctx);
+	if (ctx->thread_valid)
+		return;
 	ctx->running = true;
 	if (pthread_create(&ctx->thread, NULL, rc_thread, ctx) == 0) {
 		ctx->thread_valid = true;
-		blog(LOG_INFO, "[remote-camera] 取流线程启动 url=%s", ctx->url);
+		blog(LOG_INFO, "[remote-camera] 取流线程已创建 url=%s", ctx->url);
 	} else {
-		ctx->running = false;
-		blog(LOG_ERROR, "[remote-camera] 线程创建失败");
+		blog(LOG_ERROR, "[remote-camera] 取流线程创建失败");
 	}
+}
+
+/* 让线程立刻回到主循环重读 url（不 join） */
+static void rc_thread_resync(struct rc_data *ctx)
+{
+	rc_thread_ensure(ctx);
+	rc_kill_fd(ctx, false);
 }
 
 /* ---------------- obs 接口 ---------------- */
@@ -1266,17 +1288,17 @@ static void *rc_create(obs_data_t *settings, obs_source_t *source)
 	ctx->log_err_only = obs_data_get_bool(settings, "log_err_only");
 	blog(LOG_INFO, "[remote-camera] create 诊断: url=%s log_feed=%d",
 	     ctx->url, (int)obs_data_get_bool(settings, "log_feed"));
-	if (obs_data_get_bool(settings, "log_feed")) {
-		ctx->log_running = true;
-		if (pthread_create(&ctx->log_thread, NULL, rc_log_thread, ctx) ==
-		    0) {
-			ctx->log_thread_valid = true;
-			blog(LOG_INFO,
-			     "[remote-camera] 已开启服务端日志转发");
-		} else {
-			ctx->log_running = false;
-			blog(LOG_ERROR, "[remote-camera] 日志线程创建失败");
-		}
+	/* 两个线程都在这里一次性创建、常驻到 destroy；是否真正连流由
+	   active / log_wanted 决定，所以属性变更时不需要停线程、不需要 join。 */
+	ctx->log_wanted = obs_data_get_bool(settings, "log_feed");
+	ctx->running = true;
+	rc_thread_ensure(ctx);
+	if (pthread_create(&ctx->log_thread, NULL, rc_log_thread, ctx) == 0) {
+		ctx->log_thread_valid = true;
+		if (ctx->log_wanted)
+			blog(LOG_INFO, "[remote-camera] 已开启服务端日志转发");
+	} else {
+		blog(LOG_ERROR, "[remote-camera] 日志线程创建失败");
 	}
 
 	obs_source_update(source, settings);
@@ -1289,7 +1311,8 @@ static void rc_destroy(void *data)
 
 	/* 先把两个线程手里阻塞的 socket 关掉，再 join。
 	   否则 OBS 退出要干等 5 秒（取流超时）/ 30 秒（日志流超时），表现出来就是卡死。 */
-	ctx->log_running = false;
+	ctx->log_wanted = false;
+	ctx->active = false;
 	ctx->running = false;
 	rc_kill_fd(ctx, true);
 	rc_kill_fd(ctx, false);
@@ -1320,6 +1343,8 @@ static void rc_update(void *data, obs_data_t *settings)
 	snprintf(old_url, sizeof(old_url), "%s", ctx->url);
 	snprintf(ctx->url, sizeof(ctx->url), "%s", url ? url : "");
 	ctx->timeout_s = timeout_s > 0 ? timeout_s : 5;
+	if (strcmp(old_url, ctx->url) != 0)
+		ctx->gen++;   /* 线程看到代数变化会重连 */
 	if (!scale || strcmp(scale, "1") == 0)
 		ctx->scale_denom = 1;
 	else if (strcmp(scale, "4") == 0)
@@ -1330,40 +1355,29 @@ static void rc_update(void *data, obs_data_t *settings)
 		ctx->scale_denom = 2;
 	pthread_mutex_unlock(&ctx->lock);
 
-	/* 只有服务端地址变了才重启取流线程。之前是无条件 rc_start_thread()，
-	   而它内部 pthread_join 是跑在 UI 线程上的：改任何一项属性（包括在属性页
-	   切摄像头）都会把正在 recv/connect 的线程停掉再等它结束，面板就卡在
-	   那里几秒。切摄像头/画质这类是服务端参数，改完服务端自己会断流重连，
-	   本地线程完全不用动。 */
+	/* 线程是常驻的，这里只改标志：
+	   - 地址变了 → gen++ 并打断当前连接，线程自己用新地址重连
+	   - 显示中 → active=true
+	   - 日志开关变了 → log_wanted 跟着变，并打断日志流
+	   全程没有一个 pthread_join，UI 线程不会再被拖住。 */
 	bool url_changed = strcmp(old_url, ctx->url) != 0;
-	if (url_changed) {
-		if (obs_source_showing(ctx->source))
-			rc_start_thread(ctx);
-		else
-			rc_stop_thread(ctx);
-	} else if (!ctx->thread_valid && obs_source_showing(ctx->source)) {
-		rc_start_thread(ctx);
-	}
+
+	rc_thread_ensure(ctx);
+	if (obs_source_showing(ctx->source))
+		ctx->active = true;
+	if (url_changed)
+		rc_kill_fd(ctx, false);
 
 	ctx->log_err_only = obs_data_get_bool(settings, "log_err_only");
 
 	bool want_log = obs_data_get_bool(settings, "log_feed");
-	if (want_log && !ctx->log_thread_valid) {
-		ctx->log_running = true;
-		if (pthread_create(&ctx->log_thread, NULL, rc_log_thread, ctx) ==
-		    0) {
-			ctx->log_thread_valid = true;
-			blog(LOG_INFO, "[remote-camera] 已开启服务端日志转发");
-		} else {
-			ctx->log_running = false;
-			blog(LOG_ERROR, "[remote-camera] 日志线程创建失败");
-		}
-	} else if (!want_log && ctx->log_thread_valid) {
-		ctx->log_running = false;
+	if (want_log != ctx->log_wanted) {
+		ctx->log_wanted = want_log;
 		rc_kill_fd(ctx, true);
-		pthread_join(ctx->log_thread, NULL);
-		ctx->log_thread_valid = false;
-		blog(LOG_INFO, "[remote-camera] 已关闭服务端日志转发");
+		if (want_log)
+			blog(LOG_INFO, "[remote-camera] 已开启服务端日志转发");
+		else
+			blog(LOG_INFO, "[remote-camera] 已关闭服务端日志转发");
 	}
 }
 
@@ -1379,7 +1393,7 @@ static void rc_save(void *data, obs_data_t *settings)
 	if (!ctx)
 		return;
 	obs_data_set_string(settings, "url", ctx->url);
-	obs_data_set_bool(settings, "log_feed", ctx->log_running);
+	obs_data_set_bool(settings, "log_feed", ctx->log_wanted);
 	obs_data_set_bool(settings, "log_err_only", ctx->log_err_only);
 }
 
@@ -1488,13 +1502,19 @@ static obs_properties_t *rc_get_properties(void *data)
 static void rc_activate(void *data)
 {
 	struct rc_data *ctx = (struct rc_data *)data;
-	rc_start_thread(ctx);
+	ctx->active = true;
+	rc_thread_resync(ctx);
+	/* 日志线程若被关过，重新开时立刻连上 */
+	if (ctx->log_thread_valid && ctx->log_wanted)
+		rc_kill_fd(ctx, true);
 }
 
 static void rc_deactivate(void *data)
 {
 	struct rc_data *ctx = (struct rc_data *)data;
-	rc_stop_thread(ctx);
+	ctx->active = false;
+	/* 不 join：只把阻塞中的 socket 打断，线程自己回到主循环等待 */
+	rc_kill_fd(ctx, false);
 }
 
 static uint32_t rc_get_width(void *data)
