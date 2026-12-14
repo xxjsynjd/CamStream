@@ -177,21 +177,22 @@ static bool rc_untrack_fd(struct rc_data *ctx, rc_sock_t fd, bool is_log)
 	return mine;
 }
 
+/* 只打断、不 close。close 永远由持有该 socket 的线程自己完成。
+ *
+ * 为什么不能在这里 closesocket：Windows 上从另一个线程 close 一个正在被
+ * recv 使用的 SOCKET，winsock 会先释放内部结构，recv 侧再访问它就是访问
+ * 已释放内存 —— 表现正好是「切摄像头一秒钟 OBS 进程直接消失」。shutdown
+ * 已经足够唤醒阻塞的 recv（Linux/Android 上更是只有它才行）。 */
 static void rc_kill_fd(struct rc_data *ctx, bool is_log)
 {
 	pthread_mutex_lock(&ctx->sock_lock);
 	rc_sock_t *slot = is_log ? &ctx->cur_log_fd : &ctx->cur_fd;
 	if (*slot != RC_INVALID_SOCK) {
-		/* shutdown 必须先做：Linux/Android 上 close() 不会唤醒另一个线程里阻塞的
-		 * recv，只有 shutdown 会。Windows 上 closesocket 本身能打断，但 shutdown
-		 * 一样成立。跨平台统一 shutdown + close 两件套。 */
 #ifdef _WIN32
 		shutdown(*slot, SD_BOTH);
 #else
 		shutdown(*slot, SHUT_RDWR);
 #endif
-		RC_CLOSE(*slot);
-		*slot = RC_INVALID_SOCK;
 	}
 	pthread_mutex_unlock(&ctx->sock_lock);
 }
@@ -299,6 +300,10 @@ static bool rc_push_jpeg(struct rc_data *ctx, const uint8_t *jpg, size_t len,
 	uint8_t *volatile rgb = NULL;
 	bool ok = false;
 	int w = 0, h = 0;
+
+	/* 源已经隐藏/正在销毁就别再往 OBS 输出帧了 */
+	if (!ctx->running || (!ctx->active && ctx->source == NULL))
+		return false;
 
 	memset(&cinfo, 0, sizeof(cinfo));
 	memset(&jerr, 0, sizeof(jerr));
@@ -435,8 +440,10 @@ static int rc_parse_url(const char *url, bool *is_http, char *host, size_t hostl
 	return (host[0] == '\0') ? -1 : 0;
 }
 
-/* 带超时的连接 */
-static int rc_connect(const char *host, int port, int timeout_s)
+/* 带超时的连接；ctx 非空时 socket 一创建就登记，连 select 等待期间
+   也能被 rc_kill_fd 的 shutdown 打断（否则销毁时要陪它等满 timeout）。 */
+static rc_sock_t rc_connect(struct rc_data *ctx, const char *host, int port,
+			    int timeout_s, bool is_log)
 {
 	struct addrinfo hints, *res = NULL, *rp;
 	char portstr[16];
@@ -448,12 +455,14 @@ static int rc_connect(const char *host, int port, int timeout_s)
 	snprintf(portstr, sizeof(portstr), "%d", port);
 
 	if (getaddrinfo(host, portstr, &hints, &res) != 0)
-		return -1;
+		return RC_INVALID_SOCK;
 
 	for (rp = res; rp; rp = rp->ai_next) {
 		fd = socket(rp->ai_family, rp->ai_socktype, rp->ai_protocol);
 		if (fd == RC_INVALID_SOCK)
 			continue;
+		if (ctx)
+			rc_track_fd(ctx, fd, is_log);
 
 		rc_set_nonblock(fd, true);
 
@@ -490,6 +499,12 @@ static int rc_connect(const char *host, int port, int timeout_s)
 			break;
 		}
 
+		if (ctx && !rc_untrack_fd(ctx, fd, is_log)) {
+			/* 已被销毁路径打断并置空，close 归对方 */
+			fd = RC_INVALID_SOCK;
+			freeaddrinfo(res);
+			return fd;
+		}
 		RC_CLOSE(fd);
 		fd = RC_INVALID_SOCK;
 	}
@@ -511,7 +526,7 @@ struct rc_cfg_req {
 static void *rc_cfg_thread(void *param)
 {
 	struct rc_cfg_req *r = (struct rc_cfg_req *)param;
-	rc_sock_t fd = rc_connect(r->host, r->port, 3);
+	rc_sock_t fd = rc_connect(NULL, r->host, r->port, 3, false);
 	if (fd == RC_INVALID_SOCK) {
 		blog(LOG_WARNING, "[remote-camera] 配置下发失败：连不上 %s:%d",
 		     r->host, r->port);
@@ -661,7 +676,7 @@ static void rc_drain_jpegs(struct rc_data *ctx, uint8_t *buf, size_t *len,
 static void rc_run_http(struct rc_data *ctx, const char *host, int port,
 			const char *path, uint32_t gen)
 {
-	rc_sock_t fd = rc_connect(host, port, ctx->timeout_s);
+	rc_sock_t fd = rc_connect(ctx, host, port, ctx->timeout_s, false);
 	if (fd == RC_INVALID_SOCK) {
 		blog(LOG_WARNING, "[remote-camera] 连不上 %s:%d", host, port);
 		return;
@@ -678,12 +693,11 @@ static void rc_run_http(struct rc_data *ctx, const char *host, int port,
 			 path, host, port, rc_manifest_header());
 	if (send(fd, req, (size_t)n, RC_SEND_FLAGS) != n) {
 		blog(LOG_WARNING, "[remote-camera] 发送 HTTP 请求失败");
-		RC_CLOSE(fd);
+		if (rc_untrack_fd(ctx, fd, false)) RC_CLOSE(fd);
 		return;
 	}
 
 	blog(LOG_INFO, "[remote-camera] 已连接 http://%s:%d%s", host, port, path);
-	rc_track_fd(ctx, fd, false);
 
 	size_t cap = 1 << 20, len = 0;
 	uint8_t *buf = (uint8_t *)malloc(cap);
@@ -727,14 +741,13 @@ static void rc_run_http(struct rc_data *ctx, const char *host, int port,
 static void rc_run_tcp(struct rc_data *ctx, const char *host, int port,
 		       uint32_t gen)
 {
-	rc_sock_t fd = rc_connect(host, port, ctx->timeout_s);
+	rc_sock_t fd = rc_connect(ctx, host, port, ctx->timeout_s, false);
 	if (fd == RC_INVALID_SOCK) {
 		blog(LOG_WARNING, "[remote-camera] 连不上 %s:%d", host, port);
 		return;
 	}
 
 	blog(LOG_INFO, "[remote-camera] 已连接 tcp://%s:%d", host, port);
-	rc_track_fd(ctx, fd, false);
 
 	uint8_t *payload = NULL;
 	size_t payload_cap = 0;
@@ -841,7 +854,7 @@ static void *rc_log_thread(void *param)
 			continue;
 		}
 
-		rc_sock_t fd = rc_connect(host, port, 5);
+		rc_sock_t fd = rc_connect(ctx, host, port, 5, true);
 		if (fd == RC_INVALID_SOCK) {
 			rc_nap_log(ctx, 3000);
 			continue;
@@ -853,13 +866,12 @@ static void *rc_log_thread(void *param)
 				   "Accept: text/plain\r\n"
 				   "Connection: close\r\n\r\n";
 		if (send(fd, req, sizeof(req) - 1, RC_SEND_FLAGS) <= 0) {
-			RC_CLOSE(fd);
+			if (rc_untrack_fd(ctx, fd, true)) RC_CLOSE(fd);
 			rc_nap_log(ctx, 3000);
 			continue;
 		}
 
 		blog(LOG_INFO, "[remote-camera] 日志流已连上 %s:%d", host, port);
-		rc_track_fd(ctx, fd, true);
 
 		bool in_header = true;
 		int nl = 0;
@@ -935,11 +947,9 @@ static void *rc_thread(void *param)
 
 		char url[512];
 		uint32_t gen;
-		int scale_denom;
 		pthread_mutex_lock(&ctx->lock);
 		snprintf(url, sizeof(url), "%s", ctx->url);
 		gen = ctx->gen;
-		scale_denom = ctx->scale_denom;
 		pthread_mutex_unlock(&ctx->lock);
 
 		if (url[0]) {
