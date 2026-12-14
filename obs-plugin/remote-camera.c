@@ -146,6 +146,16 @@ struct rc_data {
 	pthread_mutex_t ref_lock;
 	int refs;
 	volatile bool doomed;
+
+	/* 复用缓冲：每帧 malloc/free 1.5MB RGB + 2MB 帧只会把 CPU 送进墙里 */
+	uint8_t *rgb_buf;
+	size_t rgb_cap;
+	struct obs_source_frame frame;
+	uint32_t frame_w, frame_h;
+
+	/* 解码耗时统计 */
+	uint64_t dec_ns;
+	uint64_t dec_cnt;
 };
 
 /* ---------------- JPEG 解码 ---------------- */
@@ -172,6 +182,8 @@ static void rc_release(struct rc_data *ctx)
 	pthread_mutex_unlock(&ctx->ref_lock);
 	if (left > 0)
 		return;
+	free(ctx->rgb_buf);
+	obs_source_frame_free(&ctx->frame);
 	pthread_mutex_destroy(&ctx->sock_lock);
 	pthread_mutex_destroy(&ctx->ref_lock);
 	pthread_mutex_destroy(&ctx->lock);
@@ -326,8 +338,9 @@ static bool rc_push_jpeg(struct rc_data *ctx, const uint8_t *jpg, size_t len,
 {
 	struct jpeg_decompress_struct cinfo;
 	struct rc_jpeg_err jerr;
-	uint8_t *volatile rgb = NULL;
+	uint8_t *rgb = NULL;
 	bool ok = false;
+	uint64_t dec_t0 = os_gettime_ns();
 	int w = 0, h = 0;
 
 	/* 源已经隐藏/正在销毁就别再往 OBS 输出帧了 */
@@ -342,7 +355,6 @@ static bool rc_push_jpeg(struct rc_data *ctx, const uint8_t *jpg, size_t len,
 
 	if (setjmp(jerr.jump)) {
 		jpeg_destroy_decompress(&cinfo);
-		free((void *)rgb);
 		ctx->frames_bad++;
 		return false;
 	}
@@ -368,12 +380,18 @@ static bool rc_push_jpeg(struct rc_data *ctx, const uint8_t *jpg, size_t len,
 		return false;
 	}
 
-	rgb = (uint8_t *)malloc((size_t)w * h * 3);
-	if (!rgb) {
-		jpeg_abort_decompress(&cinfo);
-		jpeg_destroy_decompress(&cinfo);
-		return false;
+	size_t need = (size_t)w * h * 3;
+	if (ctx->rgb_cap < need) {
+		uint8_t *nb = (uint8_t *)realloc(ctx->rgb_buf, need);
+		if (!nb) {
+			jpeg_abort_decompress(&cinfo);
+			jpeg_destroy_decompress(&cinfo);
+			return false;
+		}
+		ctx->rgb_buf = nb;
+		ctx->rgb_cap = need;
 	}
+	rgb = ctx->rgb_buf;
 
 	while (cinfo.output_scanline < cinfo.output_height) {
 		uint8_t *row = rgb + (size_t)cinfo.output_scanline * w * 3;
@@ -388,14 +406,21 @@ static bool rc_push_jpeg(struct rc_data *ctx, const uint8_t *jpg, size_t len,
 	ctx->height = (uint32_t)h;
 	pthread_mutex_unlock(&ctx->lock);
 
-	struct obs_source_frame frame;
-	memset(&frame, 0, sizeof(frame));
-	obs_source_frame_init(&frame, VIDEO_FORMAT_BGRA, (uint32_t)w, (uint32_t)h);
+	struct obs_source_frame *frame = &ctx->frame;
 
-	if (frame.data[0]) {
+	if (ctx->frame_w != (uint32_t)w || ctx->frame_h != (uint32_t)h) {
+		obs_source_frame_free(frame);
+		memset(frame, 0, sizeof(*frame));
+		obs_source_frame_init(frame, VIDEO_FORMAT_BGRA, (uint32_t)w,
+				      (uint32_t)h);
+		ctx->frame_w = (uint32_t)w;
+		ctx->frame_h = (uint32_t)h;
+	}
+
+	if (frame->data[0]) {
 		for (int j = 0; j < h; j++) {
 			const uint8_t *sp = rgb + (size_t)j * w * 3;
-			uint8_t *dp = frame.data[0] + (size_t)j * frame.linesize[0];
+			uint8_t *dp = frame->data[0] + (size_t)j * frame->linesize[0];
 			for (int i = 0; i < w; i++) {
 				dp[i * 4 + 0] = sp[i * 3 + 2];
 				dp[i * 4 + 1] = sp[i * 3 + 1];
@@ -404,14 +429,17 @@ static bool rc_push_jpeg(struct rc_data *ctx, const uint8_t *jpg, size_t len,
 			}
 		}
 
-		frame.timestamp = os_gettime_ns();
-		/* 持锁复核一遍：销毁路径可能刚把 source 摘掉 */
+		frame->timestamp = os_gettime_ns();
+		/* 锁只用来取指针：绝不能在持锁时调用 obs_source_output_video，
+		   那是要分配帧、等 async 队列的重活，UI 线程改设置时会一起等在这里。 */
 		pthread_mutex_lock(&ctx->lock);
-		if (ctx->source && !ctx->doomed)
-			obs_source_output_video(ctx->source, &frame);
-		else
+		obs_source_t *src = ctx->source;
+		if (!src || ctx->doomed)
 			ok = false;
 		pthread_mutex_unlock(&ctx->lock);
+
+		if (ok)
+			obs_source_output_video(src, frame);
 		ctx->frames++;
 		if ((ctx->frames % 100) == 1)
 			blog(LOG_INFO,
@@ -421,8 +449,8 @@ static bool rc_push_jpeg(struct rc_data *ctx, const uint8_t *jpg, size_t len,
 		ok = true;
 	}
 
-	obs_source_frame_free(&frame);
-	free((void *)rgb);
+	ctx->dec_ns += os_gettime_ns() - dec_t0;
+	ctx->dec_cnt++;
 	return ok;
 }
 
@@ -581,6 +609,17 @@ static rc_sock_t rc_connect(struct rc_data *ctx, const char *host, int port,
 #else
 			setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
 #endif
+			/* 接收窗口放大：默认 64KB 在 30fps/70KB 帧下会被卡成细碎的小包 */
+			{
+				int rcv = 1 << 20;
+#ifdef _WIN32
+				setsockopt(fd, SOL_SOCKET, SO_RCVBUF,
+					   (const char *)&rcv, sizeof(rcv));
+#else
+				setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &rcv,
+					   sizeof(rcv));
+#endif
+			}
 			rc_set_recv_timeout(fd, timeout_s);
 #ifdef __APPLE__
 			setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
@@ -890,12 +929,18 @@ static void rc_run_http(struct rc_data *ctx, const char *host, int port,
 		uint64_t now = os_gettime_ns();
 		if (now - stat_t0 >= 1000000000ULL) {
 			uint64_t fr = ctx->frames - stat_frames;
+			double dec_ms = ctx->dec_cnt
+						? (double)ctx->dec_ns /
+							  (double)ctx->dec_cnt / 1e6
+						: 0.0;
+			ctx->dec_ns = 0;
+			ctx->dec_cnt = 0;
 			blog(LOG_INFO,
-			     "[remote-camera][STAT] %.1fs 读到 %.1f KB / %llu 帧（%.1f fps），残余缓冲 %zu KB",
+			     "[remote-camera][STAT] %.1fs 读到 %.1f KB / %llu 帧（%.1f fps），解码 %.1f ms/帧，残余缓冲 %zu KB",
 			     (double)(now - stat_t0) / 1e9,
 			     (double)stat_bytes / 1024.0,
 			     (unsigned long long)fr,
-			     (double)fr * 1e9 / (double)(now - stat_t0),
+			     (double)fr * 1e9 / (double)(now - stat_t0), dec_ms,
 			     len / 1024);
 			stat_t0 = now;
 			stat_bytes = 0;
