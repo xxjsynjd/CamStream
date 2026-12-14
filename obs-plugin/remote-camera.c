@@ -106,6 +106,9 @@ static void rc_set_recv_timeout(rc_sock_t fd, int sec)
 #endif
 
 /* 语言判定（定义在文件后段，这里先声明，供属性面板提前调用） */
+/* TLS 客户端（mbedTLS + 证书指纹 pinning），依赖上面的 socket shim */
+#include "rc_tls.inc"
+
 static const char *rc_tr(const char *zh);
 
 #define RC_ID "remote_camera_source"
@@ -460,20 +463,21 @@ static bool rc_push_jpeg(struct rc_data *ctx, const uint8_t *jpg, size_t len,
 /* ---------------- 网络 ---------------- */
 
 /* 解析 url，返回 0=http(tcp) 1=tcp；host/port/path 均被填充 */
-static int rc_parse_url(const char *url, bool *is_http, char *host, size_t hostlen,
-			int *port, char *path, size_t pathlen)
+static int rc_parse_url(const char *url, bool *is_http, bool *tls, char *host,
+			size_t hostlen, int *port, char *path, size_t pathlen)
 {
 	const char *p = url;
 	*is_http = true;
+	*tls = false;
 	snprintf(path, pathlen, "/");
 
 	if (strncmp(p, "http://", 7) == 0) {
 		p += 7;
 		*is_http = true;
 	} else if (strncmp(p, "https://", 8) == 0) {
-		/* 不做 TLS，避免再拖一个 mbedtls 依赖 */
-		blog(LOG_ERROR, "[remote-camera] 不支持 https，请用 http 或 tcp");
-		return -1;
+		p += 8;
+		*is_http = true;
+		*tls = true;
 	} else if (strncmp(p, "tcp://", 6) == 0) {
 		p += 6;
 		*is_http = false;
@@ -491,7 +495,7 @@ static int rc_parse_url(const char *url, bool *is_http, char *host, size_t hostl
 	hostpart[hostpart_len] = '\0';
 
 	char *colon = strrchr(hostpart, ':');
-	*port = *is_http ? 8080 : 9000;
+	*port = *tls ? 443 : (*is_http ? 8080 : 9000);
 	if (colon) {
 		*colon = '\0';
 		*port = atoi(colon + 1);
@@ -654,6 +658,7 @@ struct rc_cfg_req {
 	char host[128];
 	int port;
 	char path[512];
+	bool tls;
 };
 
 /* 属性页连点会连续触发下发，每次一个 detached 线程。服务端正在重启采集时
@@ -666,6 +671,7 @@ static bool g_cfg_pending = false;
 static char g_cfg_host[128];
 static int g_cfg_port = 0;
 static char g_cfg_path[512];
+static bool g_cfg_tls = false;
 
 /* 取下一个待发请求；没有就清 busy 并返回 NULL */
 static struct rc_cfg_req *rc_cfg_next(void)
@@ -676,6 +682,7 @@ static struct rc_cfg_req *rc_cfg_next(void)
 		r = (struct rc_cfg_req *)bzalloc(sizeof(*r));
 		snprintf(r->host, sizeof(r->host), "%s", g_cfg_host);
 		r->port = g_cfg_port;
+		r->tls = g_cfg_tls;
 		snprintf(r->path, sizeof(r->path), "%s", g_cfg_path);
 		g_cfg_pending = false;
 	} else {
@@ -700,6 +707,14 @@ static void *rc_cfg_thread(void *param)
 		continue;
 	}
 
+	if (r->tls && !rc_tls_attach(fd, r->host)) {
+		blog(LOG_ERROR, "[remote-camera][TLS] 配置下发放弃 TLS，跳过本次");
+		RC_CLOSE(fd);
+		bfree(r);
+		r = rc_cfg_next();
+		continue;
+	}
+
 	char req[8192];
 	int n = snprintf(req, sizeof(req),
 			 "GET %s HTTP/1.0\r\nHost: %s:%d\r\n"
@@ -708,9 +723,9 @@ static void *rc_cfg_thread(void *param)
 			 "Connection: close\r\n\r\n",
 			 r->path, r->host, r->port, rc_manifest_header(),
 			 rc_pair_headers(r->path));
-	if (n > 0 && write(fd, req, (size_t)n) == n) {
+	if (n > 0 && rc_io_wr(fd, req, (size_t)n) == n) {
 		char resp[1024];
-		rc_ssize_t got = recv(fd, resp, sizeof(resp) - 1, 0);
+		rc_ssize_t got = rc_io_rd(fd, resp, sizeof(resp) - 1);
 		if (got > 0) {
 			resp[got] = '\0';
 			char *body = strstr(resp, "\r\n\r\n");
@@ -721,6 +736,7 @@ static void *rc_cfg_thread(void *param)
 			blog(LOG_WARNING, "[remote-camera] 下发 %s 无响应", r->path);
 		}
 	}
+	rc_tls_detach(fd);
 	RC_CLOSE(fd);
 	bfree(r);
 	r = rc_cfg_next();
@@ -735,11 +751,12 @@ static void rc_post_config(obs_data_t *settings, const char *key, const char *va
 	char host[128], path[512];
 	int port = 0;
 	bool is_http = true;
+	bool tls = false;
 
 	const char *u = obs_data_get_string(settings, "url");
 	snprintf(url, sizeof(url), "%s", u ? u : "");
 	host[0] = '\0';
-	if (rc_parse_url(url, &is_http, host, sizeof(host), &port, path,
+	if (rc_parse_url(url, &is_http, &tls, host, sizeof(host), &port, path,
 			 sizeof(path)) != 0 || !is_http) {
 		blog(LOG_WARNING, "[remote-camera] 服务端地址无效，无法下发 %s", key);
 		return;
@@ -748,6 +765,7 @@ static void rc_post_config(obs_data_t *settings, const char *key, const char *va
 	struct rc_cfg_req *r = (struct rc_cfg_req *)bzalloc(sizeof(*r));
 	snprintf(r->host, sizeof(r->host), "%s", host);
 	r->port = port;
+	r->tls = tls;
 	snprintf(r->path, sizeof(r->path), "/api/config?%s=%s", key, val);
 
 	pthread_mutex_lock(&g_cfg_lock);
@@ -755,6 +773,7 @@ static void rc_post_config(obs_data_t *settings, const char *key, const char *va
 		/* 已有请求在飞：只留最后这一个，避免线程堆积 */
 		snprintf(g_cfg_host, sizeof(g_cfg_host), "%s", host);
 		g_cfg_port = port;
+		g_cfg_tls = tls;
 		snprintf(g_cfg_path, sizeof(g_cfg_path), "%s", r->path);
 		g_cfg_pending = true;
 		pthread_mutex_unlock(&g_cfg_lock);
@@ -836,12 +855,15 @@ static void rc_fill_cam_list(const char *url, obs_property_t *cam, int timeout_s
 	char host[128], path[512];
 	int port = 0;
 	bool is_http = true;
+	bool tls = false;
 
 	if (url && *url &&
-	    rc_parse_url(url, &is_http, host, sizeof(host), &port, path,
+	    rc_parse_url(url, &is_http, &tls, host, sizeof(host), &port, path,
 			 sizeof(path)) == 0 && is_http) {
 		rc_sock_t fd = rc_connect(NULL, host, port, timeout_s, false);
-		if (fd != RC_INVALID_SOCK) {
+		if (fd != RC_INVALID_SOCK && tls && !rc_tls_attach(fd, host)) {
+			RC_CLOSE(fd);
+		} else if (fd != RC_INVALID_SOCK) {
 			char req[1024];
 			int n = snprintf(req, sizeof(req),
 					 "GET /cameras HTTP/1.0\r\nHost: %s:%d\r\n"
@@ -849,12 +871,12 @@ static void rc_fill_cam_list(const char *url, obs_property_t *cam, int timeout_s
 					 "%s%s"
 					 "Connection: close\r\n\r\n",
 					 host, port, rc_manifest_header(), rc_pair_headers("/cameras"));
-			if (n > 0 && write(fd, req, (size_t)n) == n) {
+			if (n > 0 && rc_io_wr(fd, req, (size_t)n) == n) {
 				char resp[8192];
 				size_t total = 0;
 				while (total < sizeof(resp) - 1) {
-					rc_ssize_t got = recv(fd, resp + total,
-							      sizeof(resp) - 1 - total, 0);
+					rc_ssize_t got = rc_io_rd(fd, resp + total,
+							      sizeof(resp) - 1 - total);
 					if (got <= 0)
 						break;
 					total += (size_t)got;
@@ -901,6 +923,7 @@ static void rc_fill_cam_list(const char *url, obs_property_t *cam, int timeout_s
 					added++;
 				}
 			}
+			rc_tls_detach(fd);
 			RC_CLOSE(fd);
 			blog(LOG_INFO, "[remote-camera] 服务端设备列表：%s:%d 共 %d 个",
 			     host, port, added);
@@ -970,13 +993,21 @@ static void rc_drain_jpegs(struct rc_data *ctx, uint8_t *buf, size_t *len,
 	}
 }
 
+static void rc_nap_log(struct rc_data *ctx, int ms);
+
 /* MJPEG / HTTP 模式 */
 static void rc_run_http(struct rc_data *ctx, const char *host, int port,
-			const char *path, uint32_t gen)
+			const char *path, uint32_t gen, bool tls)
 {
 	rc_sock_t fd = rc_connect(ctx, host, port, ctx->timeout_s, false);
 	if (fd == RC_INVALID_SOCK) {
 		blog(LOG_WARNING, "[remote-camera] 连不上 %s:%d", host, port);
+		return;
+	}
+	if (tls && !rc_tls_attach(fd, host)) {
+		blog(LOG_ERROR, "[remote-camera][TLS] 建链失败，2 秒后重连");
+		if (rc_untrack_fd(ctx, fd, false)) RC_CLOSE(fd);
+		rc_nap_log(ctx, 2000);
 		return;
 	}
 
@@ -989,18 +1020,19 @@ static void rc_run_http(struct rc_data *ctx, const char *host, int port,
 			 "%s%s"
 			 "Connection: close\r\n\r\n",
 			 path, host, port, rc_manifest_header(), rc_pair_headers(path));
-	if (send(fd, req, (size_t)n, RC_SEND_FLAGS) != n) {
+	if (rc_io_wr(fd, req, (size_t)n) != n) {
 		blog(LOG_WARNING, "[remote-camera] 发送 HTTP 请求失败");
-		if (rc_untrack_fd(ctx, fd, false)) RC_CLOSE(fd);
+		if (rc_untrack_fd(ctx, fd, false)) { rc_tls_detach(fd); RC_CLOSE(fd); }
 		return;
 	}
 
-	blog(LOG_INFO, "[remote-camera] 已连接 http://%s:%d%s", host, port, path);
+	blog(LOG_INFO, "[remote-camera] 已连接 %s://%s:%d%s", tls ? "https" : "http",
+	     host, port, path);
 
 	size_t cap = 1 << 20, len = 0;
 	uint8_t *buf = (uint8_t *)malloc(cap);
 	if (!buf) {
-		if (rc_untrack_fd(ctx, fd, false)) RC_CLOSE(fd);
+		if (rc_untrack_fd(ctx, fd, false)) { rc_tls_detach(fd); RC_CLOSE(fd); }
 		return;
 	}
 
@@ -1023,7 +1055,7 @@ static void rc_run_http(struct rc_data *ctx, const char *host, int port,
 			}
 		}
 
-		rc_ssize_t r = recv(fd, buf + len, cap - len, 0);
+		rc_ssize_t r = rc_io_rd(fd, buf + len, cap - len);
 		if (r <= 0) {
 			if (r < 0 && (RC_LASTERR() == RC_EWOULDBLOCK))
 				blog(LOG_WARNING, "[remote-camera] 读超时 %ds，重连",
@@ -1059,7 +1091,7 @@ static void rc_run_http(struct rc_data *ctx, const char *host, int port,
 	}
 
 	free(buf);
-	if (rc_untrack_fd(ctx, fd, false)) RC_CLOSE(fd);
+	if (rc_untrack_fd(ctx, fd, false)) { rc_tls_detach(fd); RC_CLOSE(fd); }
 }
 
 /* 裸 TCP 长度前缀模式：[4 字节大端长度][JPEG] */
@@ -1081,7 +1113,7 @@ static void rc_run_tcp(struct rc_data *ctx, const char *host, int port,
 		uint8_t hdr[4];
 		size_t got = 0;
 		while (got < 4 && ctx->running && ctx->active && ctx->gen == gen) {
-			rc_ssize_t r = recv(fd, hdr + got, 4 - got, 0);
+			rc_ssize_t r = rc_io_rd(fd, hdr + got, 4 - got);
 			if (r <= 0)
 				goto done;
 			got += (size_t)r;
@@ -1104,7 +1136,7 @@ static void rc_run_tcp(struct rc_data *ctx, const char *host, int port,
 
 		size_t need = flen, off = 0;
 		while (off < need && ctx->running && ctx->active && ctx->gen == gen) {
-			rc_ssize_t r = recv(fd, payload + off, need - off, 0);
+			rc_ssize_t r = rc_io_rd(fd, payload + off, need - off);
 			if (r <= 0)
 				goto done;
 			off += (size_t)r;
@@ -1116,7 +1148,7 @@ static void rc_run_tcp(struct rc_data *ctx, const char *host, int port,
 
 done:
 	free(payload);
-	if (rc_untrack_fd(ctx, fd, false)) RC_CLOSE(fd);
+	if (rc_untrack_fd(ctx, fd, false)) { rc_tls_detach(fd); RC_CLOSE(fd); }
 }
 
 /* ---------------- 服务端日志转发 ---------------- */
@@ -1163,6 +1195,7 @@ static void *rc_log_thread(void *param)
 			continue;
 		}
 		bool is_http = true;
+		bool tls = false;
 		char host[256] = {0};
 		char path[256] = {0};
 		char url[512];
@@ -1172,7 +1205,7 @@ static void *rc_log_thread(void *param)
 		snprintf(url, sizeof(url), "%s", ctx->url);
 		pthread_mutex_unlock(&ctx->lock);
 
-		if (rc_parse_url(url, &is_http, host, sizeof(host), &port, path,
+		if (rc_parse_url(url, &is_http, &tls, host, sizeof(host), &port, path,
 				 sizeof(path)) != 0 ||
 		    !is_http || port <= 0) {
 			rc_nap_log(ctx, 3000);
@@ -1184,14 +1217,20 @@ static void *rc_log_thread(void *param)
 			rc_nap_log(ctx, 3000);
 			continue;
 		}
+		if (tls && !rc_tls_attach(fd, host)) {
+			blog(LOG_ERROR, "[remote-camera][TLS] 日志流建链失败");
+			if (rc_untrack_fd(ctx, fd, true)) RC_CLOSE(fd);
+			rc_nap_log(ctx, 3000);
+			continue;
+		}
 		rc_set_recv_timeout(fd, 30); /* 服务端只在有日志时才发数据，超时太短会一直重连 */
 
 		const char req[] = "GET /api/log/stream HTTP/1.1\r\n"
 				   "Host: camstream\r\n"
 				   "Accept: text/plain\r\n"
 				   "Connection: close\r\n\r\n";
-		if (send(fd, req, sizeof(req) - 1, RC_SEND_FLAGS) <= 0) {
-			if (rc_untrack_fd(ctx, fd, true)) RC_CLOSE(fd);
+		if (rc_io_wr(fd, req, sizeof(req) - 1) <= 0) {
+			if (rc_untrack_fd(ctx, fd, true)) { rc_tls_detach(fd); RC_CLOSE(fd); }
 			rc_nap_log(ctx, 3000);
 			continue;
 		}
@@ -1204,7 +1243,7 @@ static void *rc_log_thread(void *param)
 
 		char buf[4096];
 		while (ctx->running && ctx->log_wanted) {
-			rc_ssize_t n = recv(fd, buf, sizeof(buf), 0);
+			rc_ssize_t n = rc_io_rd(fd, buf, sizeof(buf));
 			if (n <= 0)
 				break;
 			for (rc_ssize_t i = 0; i < n; i++) {
@@ -1252,7 +1291,7 @@ static void *rc_log_thread(void *param)
 			}
 		}
 
-		if (rc_untrack_fd(ctx, fd, true)) RC_CLOSE(fd);
+		if (rc_untrack_fd(ctx, fd, true)) { rc_tls_detach(fd); RC_CLOSE(fd); }
 		if (ctx->running && ctx->log_wanted)
 			blog(LOG_DEBUG, "[remote-camera] 日志流断开，1 秒后重连");
 		rc_nap_log(ctx, 1000);
@@ -1281,13 +1320,14 @@ static void *rc_thread(void *param)
 
 		if (url[0]) {
 			bool is_http = true;
+			bool tls = false;
 			char host[300], path[256];
 			int port = 0;
 
-			if (rc_parse_url(url, &is_http, host, sizeof(host), &port,
+			if (rc_parse_url(url, &is_http, &tls, host, sizeof(host), &port,
 					 path, sizeof(path)) == 0) {
 				if (is_http)
-					rc_run_http(ctx, host, port, path, gen);
+					rc_run_http(ctx, host, port, path, gen, tls);
 				else
 					rc_run_tcp(ctx, host, port, gen);
 			} else {

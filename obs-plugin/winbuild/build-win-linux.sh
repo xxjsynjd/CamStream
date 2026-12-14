@@ -12,6 +12,7 @@ OBS_SRC=${OBS_SRC:-/home/user/obs-src}
 OBS_CFG=${OBS_CFG:-/home/user/obs-build-linux/config}
 JPEG=${JPEG:-/home/user/llvmmingw/mingw64}
 OUT=${OUT:-remote-camera-win64.dll}
+MBEDTLS=${MBEDTLS:-/home/user/Doubao/chats/38459606870317826/.build/mbedtls-3.6.7}
 
 CFG=$OBS_SRC/libobs/obs-config.h
 cp -f "$CFG" /tmp/obs-config.h.bak
@@ -24,12 +25,12 @@ grep -n "LIBOBS_API_MAJOR_VER\|LIBOBS_API_MINOR_VER\|LIBOBS_API_PATCH_VER" "$CFG
 
 x86_64-w64-mingw32-gcc -c -O2 ../remote-camera.c -o rc.o \
     -Wno-incompatible-pointer-types -Wno-pointer-sign \
-    -I"$OBS_SRC/libobs" -I"$OBS_CFG" -I"$JPEG/include"
+    -I"$OBS_SRC/libobs" -I"$OBS_CFG" -I"$JPEG/include" -I"$MBEDTLS/include"
 
 x86_64-w64-mingw32-dlltool -m i386:x86-64 -d obs.def -l libobs.a -D obs.dll
 
-x86_64-w64-mingw32-gcc -shared -o "$OUT" rc.o libobs.a "$JPEG/lib/libjpeg.a" \
-    -static -lpthread -lws2_32 \
+x86_64-w64-mingw32-gcc -shared -o "$OUT" rc.o libobs.a "$JPEG/lib/libjpeg.a" "$MBEDTLS/libmbedtls_all.a" \
+    -static -lpthread -lws2_32 -lbcrypt \
     -Wl,--exclude-all-symbols module.def
 
 x86_64-w64-mingw32-strip --strip-unneeded "$OUT"
