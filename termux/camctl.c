@@ -1680,14 +1680,18 @@ static int cmd_fingerpoint(int argc, char **argv)
 	}
 
 	char cmd[640];
+	/* s_client 的 stdout 混有 "Connecting to ..." 这类行，x509 直接读会解析失败
+	 * 退化成空输入的摘要在 (e3b0c442…)。所以先用 awk 只截 PEM 块。 */
 	snprintf(cmd, sizeof cmd,
-		 "openssl s_client -connect %s:%d -tls1_2 </dev/null 2>/dev/null"
+		 "timeout 8 openssl s_client -connect %s:%d </dev/null 2>/dev/null"
+		 " | awk '/BEGIN CERTIFICATE/,/END CERTIFICATE/'"
 		 " | openssl x509 -outform DER 2>/dev/null"
 		 " | sha256sum | cut -d' ' -f1",
 		 host, port);
 
 	char out[160] = {0};
-	if (sh_capture(cmd, out, sizeof out) != 0 || strlen(out) < 64) {
+	if (sh_capture(cmd, out, sizeof out) != 0 || strlen(out) < 64 ||
+	    strncmp(out, "e3b0c442", 8) == 0) {
 		of("%s\n", ERC("拿不到证书指纹：确认服务端已以 HTTPS 启动（camctl status 看端口）"));
 		return 1;
 	}
