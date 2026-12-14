@@ -16,6 +16,8 @@ import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import javax.net.ssl.SSLContext;
+
 /**
  * 管理面 + 数据面合一的 HTTP 服务。
  *
@@ -56,37 +58,68 @@ public class HttpServer {
 
     public int clientCount() { return clients.get(); }
 
+    private ServerSocket plainSocket;
+
     public void start(int port) {
         stop();
         running = true;
-        try {
-            serverSocket = new ServerSocket(port);
-            serverSocket.setReuseAddress(true);
-        } catch (Exception e) {
-            Log.e(TAG, "监听 " + port + " 失败: " + e);
-            running = false;
-            return;
-        }
+        boolean tls = false;
 
-        acceptThread = new Thread(new Runnable() {
+        /* 主端口：优先 HTTPS（自签证书 + 客户端 pinning） */
+        try {
+            SSLContext sc = Tls.context(host.context());
+            serverSocket = (ServerSocket) sc.getServerSocketFactory().createServerSocket(port);
+            serverSocket.setReuseAddress(true);
+            tls = true;
+            DiagLog.log("HTTPS 已监听 :" + port + "（证书指纹 " + Tls.fingerprint(host.context()) + "）");
+        } catch (Exception e) {
+            Log.e(TAG, "HTTPS 起不来，回落明文: " + e);
+            DiagLog.log("HTTPS 起不来，回落明文: " + e);
+            try {
+                serverSocket = new ServerSocket(port);
+                serverSocket.setReuseAddress(true);
+            } catch (Exception e2) {
+                Log.e(TAG, "监听 " + port + " 失败: " + e2);
+                running = false;
+                return;
+            }
+        }
+        acceptThread = spawnAccept(serverSocket, "https-accept");
+
+        /* 兼容明文端口 port-1：还没升级 TLS 的老客户端不至于断掉 */
+        if (tls && port > 1024) {
+            try {
+                plainSocket = new ServerSocket(port - 1);
+                plainSocket.setReuseAddress(true);
+                spawnAccept(plainSocket, "http-accept");
+                DiagLog.log("兼容明文端口已监听 :" + (port - 1));
+            } catch (Exception e) {
+                Log.w(TAG, "明文兼容端口没起来: " + e);
+            }
+        }
+    }
+
+    private Thread spawnAccept(final ServerSocket ss, String name) {
+        Thread t = new Thread(new Runnable() {
             @Override
             public void run() {
-                while (running) {
+                while (running && ss != null && !ss.isClosed()) {
                     try {
-                        final Socket s = serverSocket.accept();
+                        final Socket s = ss.accept();
                         new Thread(new Runnable() {
                             @Override
                             public void run() {
                                 handle(s);
                             }
-                        }, "http-client").start();
+                        }, name + "-client").start();
                     } catch (Exception e) {
-                        if (running) Log.w(TAG, "accept 异常: " + e);
+                        if (running) Log.w(TAG, name + " accept 异常: " + e);
                     }
                 }
             }
-        }, "http-accept");
-        acceptThread.start();
+        }, name);
+        t.start();
+        return t;
     }
 
     public void stop() {
@@ -95,7 +128,12 @@ public class HttpServer {
             if (serverSocket != null) serverSocket.close();
         } catch (Exception ignored) {
         }
+        try {
+            if (plainSocket != null) plainSocket.close();
+        } catch (Exception ignored) {
+        }
         serverSocket = null;
+        plainSocket = null;
     }
 
     private void handle(Socket s) {
@@ -245,7 +283,8 @@ public class HttpServer {
                 try {
                     byte[] k = PairStore.issue(app);
                     String body = "app=" + AppId.tag(app) + "\nkey="
-                            + Base64.encodeToString(k, Base64.NO_WRAP) + "\n";
+                            + Base64.encodeToString(k, Base64.NO_WRAP)
+                            + "\ncert=" + Tls.fingerprint(host.context()) + "\n";
                     DiagLog.log("已下发配对密钥：" + ip + " app=" + AppId.tag(app));
                     send(s, "text/plain; charset=utf-8", body.getBytes("UTF-8"), true);
                 } catch (Exception e) {

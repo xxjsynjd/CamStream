@@ -18,6 +18,17 @@ KS="$HERE/camstream.keystore"
 rm -rf "$WORK" "$OUT"
 mkdir -p "$WORK/classes" "$WORK/dex" "$OUT"
 
+# TLS 自签证书：不进仓库，构建时按需生成（指纹会随构建变化，配对时会下发给客户端）
+if [ ! -f "$APP/assets/server.p12" ]; then
+  mkdir -p "$APP/assets"
+  openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 3650 \
+    -keyout "$WORK/server.key" -out "$WORK/server.crt" \
+    -subj "/CN=CamStream Lan Server/O=xxjsynjd" >/dev/null 2>&1
+  openssl pkcs12 -export -inkey "$WORK/server.key" -in "$WORK/server.crt" \
+    -out "$APP/assets/server.p12" -passout pass:camstream >/dev/null 2>&1
+  echo "    已生成自签证书 assets/server.p12"
+fi
+
 echo "==> 1/6 资源编译"
 RES_ARG=""
 if [ -d "$APP/res" ]; then
@@ -77,8 +88,8 @@ fi
 "$BT/apksigner" sign \
   --ks "$KS" --ks-pass pass:camstream --key-pass pass:camstream \
   --ks-key-alias camstream \
-  --out "$OUT/CameraStreamingService-1.6.37.apk" \
+  --out "$OUT/CameraStreamingService-1.6.38.apk" \
   "$WORK/aligned.apk"
 
-"$BT/apksigner" verify --print-certs "$OUT/CameraStreamingService-1.6.37.apk" | head -3
-ls -lh "$OUT/CameraStreamingService-1.6.37.apk" | awk '{print "产出：" $9 "  " $5}'
+"$BT/apksigner" verify --print-certs "$OUT/CameraStreamingService-1.6.38.apk" | head -3
+ls -lh "$OUT/CameraStreamingService-1.6.38.apk" | awk '{print "产出：" $9 "  " $5}'
