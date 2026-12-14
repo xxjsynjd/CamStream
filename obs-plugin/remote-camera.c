@@ -486,6 +486,7 @@ static rc_sock_t rc_connect(struct rc_data *ctx, const char *host, int port,
 	char portstr[16];
 	rc_sock_t fd = RC_INVALID_SOCK;
 	bool numeric = false;
+	uint64_t t0 = os_gettime_ns();
 
 	/* 字面 IP 一律自己算 sockaddr，绝不递给 getaddrinfo。
 	   Windows 的 getaddrinfo 即使参数是 "172.19.77.22"，在网络栈抽风/虚拟网卡
@@ -598,6 +599,10 @@ static rc_sock_t rc_connect(struct rc_data *ctx, const char *host, int port,
 
 	if (!numeric && res)
 		freeaddrinfo(res);
+	blog(LOG_INFO,
+	     "[remote-camera][NET] connect %s:%d → %s（%llu ms）", host, port,
+	     fd == RC_INVALID_SOCK ? "失败" : "成功",
+	     (unsigned long long)((os_gettime_ns() - t0) / 1000000));
 	return fd;
 }
 
@@ -682,6 +687,7 @@ static bool rc_on_cfg_modified(obs_properties_t *props, obs_property_t *p,
 
 	const char *name = obs_property_name(p);
 	const char *val = obs_data_get_string(settings, name);
+	blog(LOG_INFO, "[remote-camera][UI] cfg_modified 进 %s=%s", name, val ? val : "(null)");
 	if (!val || val[0] == '\0')
 		return false;
 
@@ -701,6 +707,7 @@ static bool rc_on_cfg_modified(obs_properties_t *props, obs_property_t *p,
 
 	if (key)
 		rc_post_config(settings, key, val);
+	blog(LOG_INFO, "[remote-camera][UI] cfg_modified 出 %s", key ? key : "(无映射)");
 
 	/* 关键：不再复位成空。值留在 settings 里才会被写进场景配置，
 	   否则每次选完就被清空，配置文件里永远是空的。 */
@@ -1094,6 +1101,7 @@ static void rc_thread_resync(struct rc_data *ctx)
 {
 	rc_thread_ensure(ctx);
 	rc_kill_fd(ctx, false);
+	blog(LOG_INFO, "[remote-camera][UI] deactivate 出");
 }
 
 /* ---------------- obs 接口 ---------------- */
@@ -1372,6 +1380,7 @@ static const char *rc_get_name(void *unused)
 
 static void *rc_create(obs_data_t *settings, obs_source_t *source)
 {
+	blog(LOG_INFO, "[remote-camera][UI] create 进");
 	struct rc_data *ctx = (struct rc_data *)bzalloc(sizeof(*ctx));
 	ctx->source = source;
 	pthread_mutex_init(&ctx->lock, NULL);
@@ -1408,11 +1417,13 @@ static void *rc_create(obs_data_t *settings, obs_source_t *source)
 	}
 
 	obs_source_update(source, settings);
+	blog(LOG_INFO, "[remote-camera][UI] create 出");
 	return ctx;
 }
 
 static void rc_destroy(void *data)
 {
+	blog(LOG_INFO, "[remote-camera][UI] destroy 进");
 	struct rc_data *ctx = (struct rc_data *)data;
 
 	/* 不 join。先停标志、打断阻塞点、把 source 摘掉，然后放掉源这一份引用。
@@ -1430,10 +1441,12 @@ static void rc_destroy(void *data)
 	pthread_mutex_unlock(&ctx->lock);
 
 	rc_release(ctx);
+	blog(LOG_INFO, "[remote-camera][UI] destroy 出");
 }
 
 static void rc_update(void *data, obs_data_t *settings)
 {
+	blog(LOG_INFO, "[remote-camera][UI] update 进");
 	struct rc_data *ctx = (struct rc_data *)data;
 	const char *url = obs_data_get_string(settings, "url");
 	const char *scale = obs_data_get_string(settings, "scale");
@@ -1481,6 +1494,7 @@ static void rc_update(void *data, obs_data_t *settings)
 		else
 			blog(LOG_INFO, "[remote-camera] 已关闭服务端日志转发");
 	}
+	blog(LOG_INFO, "[remote-camera][UI] update 出");
 }
 
 /* 显式 save/load：不实现 save 时，属性面板的改动不会被物化到场景 JSON */
@@ -1516,6 +1530,7 @@ static void rc_get_defaults(obs_data_t *settings)
 
 static obs_properties_t *rc_get_properties(void *data)
 {
+	blog(LOG_INFO, "[remote-camera][UI] get_properties 进");
 	UNUSED_PARAMETER(data);
 	obs_properties_t *props = obs_properties_create();
 
@@ -1598,21 +1613,25 @@ static obs_properties_t *rc_get_properties(void *data)
 		      "画面断一两秒后自动重连。"),
 		OBS_TEXT_INFO);
 
+	blog(LOG_INFO, "[remote-camera][UI] get_properties 出");
 	return props;
 }
 
 static void rc_activate(void *data)
 {
+	blog(LOG_INFO, "[remote-camera][UI] activate 进");
 	struct rc_data *ctx = (struct rc_data *)data;
 	ctx->active = true;
 	rc_thread_resync(ctx);
 	/* 日志线程若被关过，重新开时立刻连上 */
 	if (ctx->log_thread_valid && ctx->log_wanted)
 		rc_kill_fd(ctx, true);
+	blog(LOG_INFO, "[remote-camera][UI] activate 出");
 }
 
 static void rc_deactivate(void *data)
 {
+	blog(LOG_INFO, "[remote-camera][UI] deactivate 进");
 	struct rc_data *ctx = (struct rc_data *)data;
 	ctx->active = false;
 	/* 不 join：只把阻塞中的 socket 打断，线程自己回到主循环等待 */
