@@ -11,9 +11,11 @@ import java.security.SecureRandom;
 public final class CamPair {
 
     private static final long TTL_MS = 10L * 60 * 1000;
+    private static final int MAX_TRIES = 5;
 
     private static String code;
     private static long born;
+    private static int tries;
     private static final SecureRandom rnd = new SecureRandom();
 
     private CamPair() {}
@@ -21,7 +23,8 @@ public final class CamPair {
     public static synchronized String gen() {
         code = String.format("%06d", rnd.nextInt(1000000));
         born = SystemClock.elapsedRealtime();
-        DiagLog.log("已生成清单配对码（10 分钟 / 一次）");
+        tries = 0;
+        DiagLog.log("已生成清单配对码（10 分钟 / 一次 / 5 次错误作废）");
         return code;
     }
 
@@ -41,7 +44,13 @@ public final class CamPair {
             return false;
         }
         String a = in.trim();
-        if (!code.equals(a)) return false;
+        if (!code.equals(a)) {
+            if (++tries >= MAX_TRIES) {
+                DiagLog.log("配对码连续错 " + tries + " 次，作废");
+                code = null;
+            }
+            return false;
+        }
         code = null; // 一次性
         return true;
     }

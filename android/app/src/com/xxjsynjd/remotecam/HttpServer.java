@@ -187,10 +187,15 @@ public class HttpServer {
                     send(s, "image/jpeg", f, true);
                 }
             } else if ("/api/manifest".equals(route)) {
-                // 清单下发：必须带配对码，明文只在内存里解码，回给请求方一次
+                // 清单下发：只在私有网段 + 必须带配对码；明文只在内存里解码，回一次
+                if (!isPrivateIp(ip)) {
+                    DiagLog.log("清单请求来自非私有网段，直接拒：" + ip);
+                    send(s, "text/plain", "local network only".getBytes("UTF-8"), true);
+                    return;
+                }
                 String pair = param(query, "pair");
                 if (!CamPair.verify(pair)) {
-                    DiagLog.log("清单请求被拒（配对码缺失/失效）：" + ip);
+                    DiagLog.log("清单请求被拒（配对码错误/失效/尝试过多）：" + ip);
                     send(s, "text/plain", "pair code required or expired".getBytes("UTF-8"), true);
                     return;
                 }
@@ -275,6 +280,21 @@ public class HttpServer {
             if (key.equals(p.substring(0, e))) return p.substring(e + 1);
         }
         return null;
+    }
+
+    /** 10/172.16-31/192.168/127 才算私有网段；公网地址一律不给清单 */
+    private static boolean isPrivateIp(String ip) {
+        if (ip == null || ip.length() == 0 || "?".equals(ip)) return false;
+        if (ip.startsWith("127.") || ip.startsWith("10.") || ip.startsWith("192.168.")) return true;
+        if (ip.startsWith("172.")) {
+            try {
+                String[] p = ip.split("\\.");
+                int o = Integer.parseInt(p[1]);
+                return p.length == 4 && o >= 16 && o <= 31;
+            } catch (Throwable ignored) {
+            }
+        }
+        return false;
     }
 
     private static String manifestReason(String manif) {
