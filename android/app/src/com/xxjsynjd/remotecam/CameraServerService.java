@@ -56,6 +56,7 @@ public class CameraServerService extends Service implements HttpServer.Host {
         camera = new CameraCore(this);
         http = new HttpServer(this);
         DiagLog.init(this);
+        CamManifest.init(this);
         Acl.init(this);
         Rules.init(this);
         DiagLog.log("服务创建");
@@ -285,6 +286,7 @@ public class CameraServerService extends Service implements HttpServer.Host {
     public void onDestroy() {
         stopEverything();
         try { camera.shutdown(); } catch (Exception ignored) {}
+        try { FrameStore.cleanup(); } catch (Exception ignored) {}
         super.onDestroy();
     }
 

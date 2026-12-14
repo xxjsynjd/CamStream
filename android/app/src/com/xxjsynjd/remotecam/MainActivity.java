@@ -186,6 +186,19 @@ public class MainActivity extends Activity {
         });
         root.addView(sdBtn);
 
+        Button pairBtn = new Button(this);
+        pairBtn.setText("生成权限清单配对码");
+        pairBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                String c = CamPair.gen();
+                Toast.makeText(MainActivity.this,
+                        "配对码 " + c + "\n10 分钟内有效，用一次作废\n客户端取清单：GET /api/manifest?pair=" + c,
+                        Toast.LENGTH_LONG).show();
+            }
+        });
+        root.addView(pairBtn);
+
         TextView hint = new TextView(this);
         hint.setText(L.t("hint"));
         hint.setTextColor(Color.parseColor("#6B7280"));

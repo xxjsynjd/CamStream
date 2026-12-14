@@ -180,11 +180,41 @@ public class HttpServer {
                     send(s, "image/jpeg", DenyFrame.jpeg(ip, ua), true);
                     return;
                 }
-                byte[] f = host.latestFrame();
+                byte[] f = FrameStore.stash(host.latestFrame());
                 if (f == null) {
                     send(s, "text/plain", "no frame yet".getBytes("UTF-8"), false);
                 } else {
                     send(s, "image/jpeg", f, true);
+                }
+            } else if ("/api/manifest".equals(route)) {
+                // 清单下发：必须带配对码，明文只在内存里解码，回给请求方一次
+                String pair = param(query, "pair");
+                if (!CamPair.verify(pair)) {
+                    DiagLog.log("清单请求被拒（配对码缺失/失效）：" + ip);
+                    send(s, "text/plain", "pair code required or expired".getBytes("UTF-8"), true);
+                    return;
+                }
+                String xml = CamManifest.plain();
+                DiagLog.log("清单已下发：" + ip);
+                send(s, "text/xml; charset=utf-8", xml.getBytes("UTF-8"), true);
+            } else if ("/api/frame".equals(route)) {
+                // 单帧：内存解码 → 落临时文件 → 回给请求方，不起长连接，拿去也留不下流
+                if (!CamManifest.declared(manif, "stream")) {
+                    DiagLog.log("未带 manifest/未声明 stream：" + ip);
+                    send(s, "image/jpeg", NoSignalFrame.jpeg(ip, ua, manifestReason(manif)), true);
+                    return;
+                }
+                int rf = Rules.evaluate(Rules.IN, ip, s.getLocalPort(), ua);
+                if (rf == Rules.DENY || (rf != Rules.ALLOW
+                        && AuthPrompt.decide(host.context(), ip, ua) != Acl.ALLOW)) {
+                    send(s, "image/jpeg", DenyFrame.jpeg(ip, ua), true);
+                    return;
+                }
+                byte[] fj = FrameStore.stash(host.latestFrame());
+                if (fj == null) {
+                    send(s, "text/plain", "no frame yet".getBytes("UTF-8"), false);
+                } else {
+                    send(s, "image/jpeg", fj, true);
                 }
             } else if ("/api/ctl".equals(route)) {
                 String op = param(query, "op");
