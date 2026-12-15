@@ -228,6 +228,10 @@ public class HttpServer {
                 /* 已合并进主页面，统一入口 */
                 byte[] html = readAsset("index.html");
                 send(s, "text/html; charset=utf-8", html, false);
+            } else if ("/privacy".equals(route) || "/privacy.html".equals(route)) {
+                /* 隐私政策：给商店审核与用户随时查，不需要任何凭据 */
+                byte[] html = readAsset("privacy.html");
+                send(s, "text/html; charset=utf-8", html, false);
             } else if ("/video".equals(route) || "/stream".equals(route)) {
                 // 第一层：CamManifest.xml 权限声明；没带或没声明就只给 No Signal Input
                 boolean webOk = WebAuth.check(webTok) || WebAuth.check(queryValue(query, "wt"));
