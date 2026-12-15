@@ -15,6 +15,7 @@ OUT="$HERE/out"
 WORK="$HERE/build"
 KS="$HERE/camstream.keystore"
 
+VER=$(grep -o 'android:versionName="[^"]*"' "$APP/AndroidManifest.xml" | head -1 | sed 's/.*="\(.*\)"/\1/')
 rm -rf "$WORK" "$OUT"
 mkdir -p "$WORK/classes" "$WORK/dex" "$OUT"
 
@@ -88,8 +89,8 @@ fi
 "$BT/apksigner" sign \
   --ks "$KS" --ks-pass pass:camstream --key-pass pass:camstream \
   --ks-key-alias camstream \
-  --out "$OUT/CameraStreamingService-1.6.39.apk" \
+  --out "$OUT/CameraStreamingService-$VER.apk" \
   "$WORK/aligned.apk"
 
-"$BT/apksigner" verify --print-certs "$OUT/CameraStreamingService-1.6.39.apk" | head -3
-ls -lh "$OUT/CameraStreamingService-1.6.39.apk" | awk '{print "产出：" $9 "  " $5}'
+"$BT/apksigner" verify --print-certs "$OUT/CameraStreamingService-$VER.apk" | head -3
+ls -lh "$OUT/CameraStreamingService-$VER.apk" | awk '{print "产出：" $9 "  " $5}'

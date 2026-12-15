@@ -25,8 +25,13 @@ import javax.crypto.spec.SecretKeySpec;
  */
 public final class CamManifest {
 
-    public static final String DIR = "/sdcard/CamStream";
-    public static final String LEGACY_XML = DIR + "/CamManifest.xml"; // 旧明文，迁移后删除
+    /* 设置类文件整体搬进 APP 私有目录：/data/data/<pkg>/files/cfg。
+     * 共享存储上只留“给人看”的东西（日志、截图、录像），
+     * 清单密文、配对密钥、规则、白名单、单帧缓存都不再出现在 /sdcard。 */
+    public static final String DIR =
+            "/data/data/com.xxjsynjd.remotecam/files/cfg";
+    public static final String LEGACY_DIR = "/sdcard/CamStream";
+    public static final String LEGACY_XML = LEGACY_DIR + "/CamManifest.xml"; // 旧明文，迁移后删除
     public static final String ENC = DIR + "/cammanifest.enc";
     private static final String MAGIC = "CM1:";
 

@@ -650,8 +650,17 @@ static int cmd_config_network(int argc, char **argv)
 	/* 服务端只在启动时写 port.txt，改端口这条路上不会更新它；
 	 * camctl 自己补写，这样下一次不带 -P 调 camctl 也能自动对上。 */
 	{
-		FILE *pf = fopen("/sdcard/CamStream/port.txt", "w");
-		if (pf) { fprintf(pf, "%d\n", port); fclose(pf); }
+		const char *home = getenv("HOME");
+		if (home && *home) {
+			char pth[512], cmd[640];
+			snprintf(pth, sizeof pth, "%s/.config/camstream", home);
+			snprintf(cmd, sizeof cmd, "mkdir -p '%s'", pth);
+			if (system(cmd) == 0) {
+				snprintf(pth, sizeof pth, "%s/.config/camstream/port", home);
+				FILE *pf = fopen(pth, "w");
+				if (pf) { fprintf(pf, "%d\n", port); fclose(pf); }
+			}
+		}
 	}
 	of("%s HTTPS %d / 明文 %d\n", OKC("已设置："), port, port - 1);
 	if (g_plain)
@@ -660,10 +669,297 @@ static int cmd_config_network(int argc, char **argv)
 	return 0;
 }
 
+/* ================= 配置导出 / 导入 / 交互控制台 ================= */
+
+static int cfg_apply_kv(const char *key, const char *val)
+{
+	char path[512];
+	snprintf(path, sizeof path, "/api/config?%s=%s", key, val);
+	char *r = NULL; size_t rn = 0;
+	int code = http_req("GET", path, NULL, &r, &rn, 10000);
+	free(r);
+	return code == 200 ? 0 : 1;
+}
+
+static void cfg_show_cur(void)
+{
+	char *b; size_t n;
+	if (http_req("GET", "/api/status", NULL, &b, &n, 5000) != 200) { free(b); return; }
+	char preset[32] = "", mode[32] = "", rot[32] = "";
+	json_str(b, "preset", preset, sizeof preset);
+	json_str(b, "mode", mode, sizeof mode);
+	json_str(b, "rotation", rot, sizeof rot);
+	of("  %-10s %.0f\n", "camera", json_num(b, "camera", 0));
+	of("  %-10s %s\n", "preset", preset);
+	of("  %-10s %.0f\n", "quality", json_num(b, "quality", 100));
+	of("  %-10s %s\n", "mode", mode);
+	of("  %-10s %.0f\n", "fps", json_num(b, "maxfps", 20));
+	of("  %-10s %s\n", "rotation", rot);
+	of("  %-10s %.0f\n", "port", json_num(b, "port", g_app_port));
+	free(b);
+}
+
+static int cfg_export(const char *file)
+{
+	char *b; size_t n;
+	if (http_req("GET", "/api/status", NULL, &b, &n, 5000) != 200) { free(b); return 1; }
+	FILE *f = fopen(file, "w");
+	if (!f) { of("%s %s\n", ERC("写不了："), file); free(b); return 1; }
+	fprintf(f, "# camstream-config v2\n");
+	fprintf(f, "# camctl config import <本文件> 可原样下发\n");
+	fprintf(f, "camera=%.0f\n", json_num(b, "camera", 0));
+	char s64[64] = "";
+	json_str(b, "preset", s64, sizeof s64); fprintf(f, "preset=%s\n", s64);
+	fprintf(f, "quality=%.0f\n", json_num(b, "quality", 100));
+	json_str(b, "mode", s64, sizeof s64); fprintf(f, "mode=%s\n", s64);
+	fprintf(f, "fps=%.0f\n", json_num(b, "maxfps", 20));
+	json_str(b, "rotation", s64, sizeof s64); fprintf(f, "rot=%s\n", s64);
+	fprintf(f, "port=%.0f\n", json_num(b, "port", g_app_port));
+	fclose(f);
+	of("%s %s\n", OKC("已导出："), file);
+	free(b);
+	return 0;
+}
+
+static int cfg_import(const char *file)
+{
+	FILE *f = fopen(file, "r");
+	if (!f) { of("%s %s\n", ERC("读不了："), file); return 1; }
+	char q[512] = "";
+	char line[256];
+	int cnt = 0, bad = 0;
+	while (fgets(line, sizeof line, f)) {
+		char *p = line;
+		while (*p == ' ' || *p == '\t') p++;
+		if (*p == '#' || *p == '\n' || *p == '\r' || !*p) continue;
+		char *eq = strchr(p, '=');
+		if (!eq) { bad++; continue; }
+		*eq = 0;
+		char *v = eq + 1;
+		char *e = v + strlen(v);
+		while (e > v && (e[-1] == '\n' || e[-1] == '\r' || e[-1] == ' ')) *--e = 0;
+		char *k = p, *ke = eq;
+		while (ke > k && (ke[-1] == ' ' || ke[-1] == '\t')) *--ke = 0;
+		if (!*k || !*v) { bad++; continue; }
+		if (cnt++) strncat(q, "&", sizeof q - strlen(q) - 1);
+		strncat(q, k, sizeof q - strlen(q) - 1);
+		strncat(q, "=", sizeof q - strlen(q) - 1);
+		strncat(q, v, sizeof q - strlen(q) - 1);
+	}
+	fclose(f);
+	if (!cnt) { of("%s 文件里没有可用的 key=value\n", ERC("导入失败：")); return 1; }
+	char path[1024];
+	snprintf(path, sizeof path, "/api/config?%s", q);
+	char *r = NULL; size_t rn = 0;
+	int code = http_req("GET", path, NULL, &r, &rn, 10000);
+	free(r);
+	if (code != 200) { of("%s（HTTP %d）\n", ERC("下发失败"), code); return 1; }
+	/* 端口若被改，记进 Termux 自己的提示文件 */
+	char portv[16] = "";
+	char *pp = strstr(q, "port=");
+	if (pp) { pp += 5; size_t i = 0; while (*pp && *pp != '&' && i + 1 < sizeof portv) portv[i++] = *pp++; portv[i] = 0; }
+	if (portv[0]) {
+		int np = atoi(portv);
+		if (np > 0 && np < 65536) {
+			g_app_port = np;
+			const char *home = getenv("HOME");
+			if (home && *home) {
+				char pth[512], cmd[640];
+				snprintf(pth, sizeof pth, "%s/.config/camstream", home);
+				snprintf(cmd, sizeof cmd, "mkdir -p '%s'", pth);
+				if (system(cmd) == 0) {
+					snprintf(pth, sizeof pth, "%s/.config/camstream/port", home);
+					FILE *pf = fopen(pth, "w");
+					if (pf) { fprintf(pf, "%d\n", np); fclose(pf); }
+				}
+			}
+		}
+	}
+	of("%s %d 项%s\n", OKC("已导入："), cnt, bad ? "（跳过若干无效行）" : "");
+	return 0;
+}
+
+/* ---- 交互控制台：提示符仿华为交换机 <camstream> / [camstream] ---- */
+
+static void cfg_console_help(int mode)
+{
+	of("%s\n", BDC("可用命令"));
+	of("  %-22s %s\n", "display status", "看当前采集/网络参数（简写 dis st）");
+	of("  %-22s %s\n", "display current-configuration", "看全部配置（简写 dis cu）");
+	of("  %-22s %s\n", "system-view", "进入配置视图，提示符变 [camstream]（简写 sys）");
+	if (mode) {
+		of("  %-22s %s\n", "camera 0|1", "后摄 / 前摄");
+		of("  %-22s %s\n", "preset 480p|720p|1080p", "分辨率档");
+		of("  %-22s %s\n", "quality 30-100", "JPEG 质量");
+		of("  %-22s %s\n", "mode jpeg|raw", "取流模式");
+		of("  %-22s %s\n", "fps 1-60", "帧率上限");
+		of("  %-22s %s\n", "rot 0|90|180|270", "旋转");
+		of("  %-22s %s\n", "port <端口>", "改端口（1024-65535）");
+		of("  %-22s %s\n", "return", "回到 <camstream> 用户视图");
+	}
+	of("  %-22s %s\n", "export <文件>", "导出配置到文件");
+	of("  %-22s %s\n", "import <文件>", "从文件导入并下发");
+	of("  %-22s %s\n", "save", "导出到 ~/.config/camstream/cfg.ini");
+	of("  %-22s %s\n", "quit", "退出控制台（Ctrl+D 同效）");
+}
+
+static int cfg_console(void)
+{
+	if (!need_alive()) return 1;
+	oputs(DMC("CamStream 配置控制台 —— ? 看帮助，quit 退出\n"));
+	of("%s\n", BDC("当前配置"));
+	cfg_show_cur();
+
+	int mode = 0;          /* 0 = <camstream>  1 = [camstream] */
+	char line[512];
+
+	while (1) {
+		oputs(mode ? "[camstream] " : "<camstream> ");
+		fflush(stdout);
+		if (!fgets(line, sizeof line, stdin)) { oputs("\n"); break; }
+		char *p = line;
+		while (*p == ' ' || *p == '\t') p++;
+		char *nl = p + strlen(p);
+		while (nl > p && (nl[-1] == '\n' || nl[-1] == '\r' || nl[-1] == ' ')) *--nl = 0;
+		if (!*p) continue;
+
+		/* 取第一个词 */
+		char cmd[64] = "";
+		char rest[448] = "";
+		size_t i = 0;
+		while (*p && *p != ' ' && *p != '\t' && i + 1 < sizeof cmd) cmd[i++] = *p++;
+		cmd[i] = 0;
+		while (*p == ' ' || *p == '\t') p++;
+		snprintf(rest, sizeof rest, "%s", p);
+
+		if (!strcmp(cmd, "?") || !strcmp(cmd, "help")) { cfg_console_help(mode); continue; }
+
+		if (!strcmp(cmd, "quit") || !strcmp(cmd, "exit")) break;
+
+		if (!strcmp(cmd, "return") || !strcmp(cmd, "ret")) { mode = 0; continue; }
+
+		if (!strcmp(cmd, "system-view") || !strcmp(cmd, "sys") || !strcmp(cmd, "system")) {
+			mode = 1;
+			oputs(DMC("进入配置视图\n"));
+			continue;
+		}
+
+	if (!strcmp(cmd, "display") || !strcmp(cmd, "dis")) {
+			if (!strncmp(rest, "cu", 2) || !strcmp(rest, "current-configuration")) {
+				of("%s\n", BDC("当前配置"));
+				cfg_show_cur();
+			} else {
+				of("%s\n", BDC("运行状态"));
+				char *b; size_t n;
+				if (http_req("GET", "/api/status", NULL, &b, &n, 5000) == 200) {
+					char ip[64] = "";
+					json_str(b, "ip", ip, sizeof ip);
+					of("  %-10s %s\n", "地址", ip);
+					of("  %-10s %.0f\n", "端口", json_num(b, "port", g_app_port));
+					of("  %-10s %.0f\n", "在线客户端", json_num(b, "clients", 0));
+					of("  %-10s %.0f\n", "已出帧", json_num(b, "frames", 0));
+					of("  %-10s %.0f fps\n", "实测帧率", json_num(b, "fps", 0));
+				}
+				free(b);
+			}
+			continue;
+		}
+
+		if (!strcmp(cmd, "status")) {
+			of("%s\n", BDC("运行状态"));
+			char *b; size_t n;
+			if (http_req("GET", "/api/status", NULL, &b, &n, 5000) == 200) {
+				char ip[64] = "";
+				json_str(b, "ip", ip, sizeof ip);
+				of("  %-10s %s\n", "地址", ip);
+				of("  %-10s %.0f\n", "端口", json_num(b, "port", g_app_port));
+				of("  %-10s %.0f\n", "已出帧", json_num(b, "frames", 0));
+				of("  %-10s %.0f fps\n", "实测帧率", json_num(b, "fps", 0));
+			}
+			free(b);
+			continue;
+		}
+
+		if (!strcmp(cmd, "export")) {
+			if (!rest[0]) { of("%s export <文件>\n", ERC("用法：")); continue; }
+			cfg_export(rest);
+			continue;
+		}
+		if (!strcmp(cmd, "import")) {
+			if (!rest[0]) { of("%s import <文件>\n", ERC("用法：")); continue; }
+			cfg_import(rest);
+			continue;
+		}
+		if (!strcmp(cmd, "save")) {
+			const char *home = getenv("HOME");
+			char pth[512];
+			if (home && *home) {
+				snprintf(pth, sizeof pth, "%s/.config/camstream", home);
+				char mc[640];
+				snprintf(mc, sizeof mc, "mkdir -p '%s'", pth);
+				system(mc);
+				snprintf(pth, sizeof pth, "%s/.config/camstream/cfg.ini", home);
+				cfg_export(pth);
+			} else of("%s 没有 HOME\n", ERC("保存失败："));
+			continue;
+		}
+
+		/* 配置视图下的 set 类命令 */
+		struct { const char *name, *key; } setmap[] = {
+			{"camera", "cam"}, {"cam", "cam"},
+			{"preset", "preset"},
+			{"quality", "quality"}, {"q", "quality"},
+			{"mode", "mode"},
+			{"fps", "fps"},
+			{"rot", "rot"}, {"rotation", "rot"},
+			{"port", "port"},
+		};
+		int handled = 0;
+		for (size_t k = 0; k < sizeof setmap / sizeof setmap[0]; k++) {
+			if (strcmp(cmd, setmap[k].name)) continue;
+			if (!rest[0]) { of("%s %s <值>\n", ERC("缺参数："), setmap[k].name); handled = 1; break; }
+			if (!mode) { of("%s 先 system-view 再改\n", ERC("在用户视图不能改配置：")); handled = 1; break; }
+			if (!strcmp(setmap[k].key, "port")) {
+				int np = atoi(rest);
+				if (np < 1024 || np > 65535) { of("%s 端口要 1024-65535\n", ERC("参数不对：")); handled = 1; break; }
+			}
+			if (cfg_apply_kv(setmap[k].key, rest) == 0) {
+				of("%s %s=%s\n", OKC("已生效："), setmap[k].key, rest);
+				if (!strcmp(setmap[k].key, "port")) {
+					g_app_port = atoi(rest);
+					const char *home = getenv("HOME");
+					if (home && *home) {
+						char pth[512], mc[640];
+						snprintf(pth, sizeof pth, "%s/.config/camstream", home);
+						snprintf(mc, sizeof mc, "mkdir -p '%s'", pth);
+						system(mc);
+						snprintf(pth, sizeof pth, "%s/.config/camstream/port", home);
+						FILE *pf = fopen(pth, "w");
+						if (pf) { fprintf(pf, "%s\n", rest); fclose(pf); }
+					}
+				}
+			} else of("%s %s\n", ERC("下发失败："), setmap[k].name);
+			handled = 1;
+			break;
+		}
+		if (!handled) of("%s %s（? 看命令）\n", ERC("不认识："), cmd);
+	}
+	return 0;
+}
+
 static int cmd_config(int argc, char **argv)
 {
 	if (argc > 1 && !strcmp(argv[1], "network"))
 		return cmd_config_network(argc - 1, argv + 1);
+	if (argc > 1 && !strcmp(argv[1], "export")) {
+		if (argc <= 2) { of("%s camctl config export <文件>\n", ERC("用法：")); return 1; }
+		return cfg_export(argv[2]);
+	}
+	if (argc > 1 && !strcmp(argv[1], "import")) {
+		if (argc <= 2) { of("%s camctl config import <文件>\n", ERC("用法：")); return 1; }
+		return cfg_import(argv[2]);
+	}
+	if (argc == 1) return cfg_console();
 	if (!need_alive()) return 1;
 	char *b; size_t n;
 	if (http_req("GET", "/api/status", NULL, &b, &n, 5000) != 200) { free(b); return 1; }
@@ -1441,7 +1737,12 @@ static const char *CMD_HELP =
 "  startservice                无头拉起 APP 摄像头服务（不用点界面）\n"
 "  stopservice                 停止该服务\n"
 "  restartservice              先停再起\n"
-"  config -q 85 -f 20          改参数（-c 摄像头 -p 档位 -q 质量 -m 模式 -f 帧率 -r 方向 -P 端口）\n  config network             看监听地址与 HTTPS / 明文两个端口\n  config network -P 12569    单独改端口（明文兼容口自动为 主口-1）\n"
+"  config -q 85 -f 20          改参数（-c 摄像头 -p 档位 -q 质量 -m 模式 -f 帧率 -r 方向 -P 端口）\n"
+"  config network              看监听地址与 HTTPS / 明文两个端口\n"
+"  config network -P 12569     单独改端口（明文兼容口自动为 主口-1）\n"
+"  config                      进配置控制台（提示符仿华为 <camstream> / [camstream]）\n"
+"  config export <文件>         导出当前配置\n"
+"  config import <文件>         从文件导入并下发\n"
 "  log                         最近 200 行日志\n"
 "  log -f                      持续跟踪（Ctrl+C 退出）\n"
 "  snap -n 3                   抓 3 张 jpg 到 ~/snaps\n"
@@ -1894,11 +2195,25 @@ int main(int argc, char **argv)
 		if (argc > 2) { g_app_port = atoi(argv[2]); start = 3; port_explicit = 1; }
 	}
 	if (!port_explicit) {
-		/* APP 启动时把实际端口写在这，换手机或改端口后不必再手打 -P */
+		/* 1.6.40 起 APP 的设置文件全搬进 /data/data/<pkg>/files/cfg，
+		 * Termux 读不到那份 port.txt，所以端口提示改存 Termux 自己的
+		 * ~/.config/camstream/port；旧路径留着做一次兼容回退。 */
+		char pth[512];
+		const char *home = getenv("HOME");
+		if (home && *home) {
+			snprintf(pth, sizeof pth, "%s/.config/camstream/port", home);
+			FILE *pf = fopen(pth, "r");
+			if (pf) {
+				int p = 0;
+				if (fscanf(pf, "%d", &p) == 1 && p > 0 && p < 65536) g_app_port = p;
+				fclose(pf);
+			}
+		}
 		FILE *pf = fopen("/sdcard/CamStream/port.txt", "r");
 		if (pf) {
 			int p = 0;
-			if (fscanf(pf, "%d", &p) == 1 && p > 0 && p < 65536) g_app_port = p;
+			if (fscanf(pf, "%d", &p) == 1 && p > 0 && p < 65536 && g_app_port == 12569)
+				g_app_port = p;
 			fclose(pf);
 		}
 	}

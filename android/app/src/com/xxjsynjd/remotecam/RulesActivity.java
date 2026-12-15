@@ -382,7 +382,7 @@ public class RulesActivity extends Activity {
                     @Override
                     public void onClick(DialogInterface d, int w) {
                         if (w == 0) browseRemote(addr, "/data/data/com.termux/files/usr/bin");
-                        else browseDir(addr, "/sdcard/CamStream");
+                        else browseDir(addr, CamManifest.DIR);
                     }
                 })
                 .setNegativeButton(L.t("cancel"), null)
@@ -512,7 +512,7 @@ public class RulesActivity extends Activity {
     }
 
     private void browseFallbackList(final EditText addr) {
-        File f = new File("/sdcard/CamStream/bin-list.txt");
+        File f = new File(CamManifest.DIR, "bin-list.txt");
         if (!f.exists()) {
             Toast.makeText(this, L.t("rulesBinListMissing"), Toast.LENGTH_LONG).show();
             return;
@@ -583,7 +583,7 @@ public class RulesActivity extends Activity {
 
     private void exportRules() {
         try {
-            File f = new File("/sdcard/CamStream/rules.json");
+            File f = new File(CamManifest.DIR, "rules.json");
             File d = f.getParentFile();
             if (d != null) d.mkdirs();
             FileOutputStream o = new FileOutputStream(f);
@@ -597,7 +597,7 @@ public class RulesActivity extends Activity {
 
     private void importRules() {
         try {
-            File f = new File("/sdcard/CamStream/rules.json");
+            File f = new File(CamManifest.DIR, "rules.json");
             FileInputStream in = new FileInputStream(f);
             byte[] buf = new byte[(int) f.length()];
             int n = in.read(buf);

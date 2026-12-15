@@ -128,7 +128,7 @@ public class CameraServerService extends Service implements HttpServer.Host {
 
     private void writePortHint(int port) {
         try {
-            java.io.File f = new java.io.File("/sdcard/CamStream/port.txt");
+            java.io.File f = new java.io.File(CamManifest.DIR, "port.txt");
             java.io.File dir = f.getParentFile();
             if (dir != null) dir.mkdirs();
             java.io.FileOutputStream o = new java.io.FileOutputStream(f);
@@ -141,6 +141,7 @@ public class CameraServerService extends Service implements HttpServer.Host {
 
     private void startEverything() {
         createChannel();
+        PrivCfg.migrate();
         CamManifest.ensureLocal();
         if (!startForegroundSafe(NOTI_ID, buildNotification("正在启动…"))) {
             DiagLog.log("前台服务被拒，放弃本次启动");
