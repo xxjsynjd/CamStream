@@ -528,6 +528,12 @@ public class CameraServerService extends Service implements HttpServer.Host {
         return "日志文件：" + DiagLog.path() + "\n\n" + DiagLog.tail(maxChars);
     }
 
+    /** 这台设没设配置口令（给网页进门探路用） */
+    @Override
+    public boolean hasCamPass() {
+        return cfg.hasPass();
+    }
+
     /** 配置口令：没设时一律通过；设了则比哈希 */
     public boolean checkCamPass(String given) {
         return cfg.checkPass(given);

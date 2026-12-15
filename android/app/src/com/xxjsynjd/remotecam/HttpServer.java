@@ -38,6 +38,7 @@ public class HttpServer {
         long frameSeq();
         String statusJson();
         boolean checkCamPass(String given);
+        boolean hasCamPass();
         String setCamPass(String pass, boolean clear);
         String remoteMode();
         String setRemoteMode(String mode);
@@ -203,6 +204,12 @@ public class HttpServer {
             String manif = manifHeader;
             if (manif == null) manif = queryValue(query, "m");
 
+            /* 三道读授权等价：清单声明 / 网页 token / 口令正确。
+             * 口令就是「验证是不是你本人」，设了口令的设备不该再逼人用配对码。 */
+            boolean authOk = CamManifest.declared(manif, null)
+                    || WebAuth.check(webTok)
+                    || host.checkCamPass(camPass);
+
             // 远程配置模式闸门：只拦 /api/*，不碰 /video /snapshot（OBS 本机拉流照旧）
             if (route.startsWith("/api/")) {
                 boolean loop = "127.0.0.1".equals(ip) || "::1".equals(ip)
@@ -359,19 +366,20 @@ public class HttpServer {
                 send(s, "text/plain; charset=utf-8",
                         ("token=" + wTok + "\ncert=" + Tls.fingerprint(host.context()) + "\n")
                                 .getBytes("UTF-8"), true);
+            } else if ("/api/hello".equals(route)) {
+                /* 页面进门前的探路：只告诉前端「这台设没设口令」，不泄露别的 */
+                send(s, "application/json; charset=utf-8",
+                        ("{\"pass\":" + host.hasCamPass() + ",\"https\":" + tlsOn + "}")
+                                .getBytes("UTF-8"), true);
             } else if ("/api/pass/check".equals(route)) {
-                // 口令校验：给控制台进门用，成功/失败都回 JSON
-                if (!CamManifest.declared(manif, null) && !WebAuth.check(webTok)) {
-                    send(s, "application/json; charset=utf-8",
-                            "{\"error\":\"manifest required\"}".getBytes("UTF-8"), true);
-                    return;
-                }
+                // 口令校验：给控制台进门用，成功/失败都回 JSON。
+                // 这一条不能设关卡——否则「口令错」会被答成「缺清单」，前端就永远不知道是错在哪。
                 boolean pok = host.checkCamPass(camPass);
                 send(s, "application/json; charset=utf-8",
                         ("{\"ok\":" + pok + "}").getBytes("UTF-8"), true);
             } else if ("/api/save".equals(route) || "/api/reload".equals(route)) {
                 // 保存配置 / 重启服务：与改配置同一套关卡
-                if (!CamManifest.declared(manif, null) && !WebAuth.check(webTok)) {
+                if (!authOk) {
                     send(s, "application/json; charset=utf-8",
                             "{\"error\":\"manifest required\"}".getBytes("UTF-8"), true);
                     return;
@@ -398,7 +406,7 @@ public class HttpServer {
                     send(s, "application/json; charset=utf-8", res.getBytes("UTF-8"), true);
                 }
             } else if ("/api/remote".equals(route)) {
-                if (!CamManifest.declared(manif, null) && !WebAuth.check(webTok)) {
+                if (!authOk) {
                     send(s, "application/json; charset=utf-8",
                             "{\"error\":\"manifest required\"}".getBytes("UTF-8"), true);
                     return;
@@ -427,7 +435,7 @@ public class HttpServer {
                 send(s, "application/json; charset=utf-8", res.getBytes("UTF-8"), true);
             } else if ("/api/rules".equals(route)) {
                 // 网络设置（入站/出站规则）：读要清单，写还要签名 + 口令
-                if (!CamManifest.declared(manif, null) && !WebAuth.check(webTok)) {
+                if (!authOk) {
                     send(s, "application/json; charset=utf-8",
                             "{\"error\":\"manifest required\"}".getBytes("UTF-8"), true);
                     return;
@@ -569,7 +577,7 @@ public class HttpServer {
                         (fpTxt == null ? "unavailable\n" : fpTxt + "\n").getBytes("UTF-8"), true);
             } else if ("/api/status".equals(route)) {
                 // 通道关：状态也是信息，没清单不告诉你是谁、跑了多久
-                if (!CamManifest.declared(manif, null) && !WebAuth.check(webTok)) {
+                if (!authOk) {
                     DiagLog.log("未带 manifest 读状态：" + ip);
                     send(s, "application/json; charset=utf-8",
                             "{\"error\":\"manifest required\"}".getBytes("UTF-8"), true);
@@ -595,7 +603,7 @@ public class HttpServer {
                 streamLog(s, true);
             } else if ("/api/guard/request".equals(route)) {
                 /* 重置前的系统锁屏验证：要清单 + 已配对签名 / 网页 token */
-                if (!CamManifest.declared(manif, null) && !WebAuth.check(webTok)) {
+                if (!authOk) {
                     send(s, "application/json; charset=utf-8",
                             "{\"error\":\"manifest required\"}".getBytes("UTF-8"), true);
                     return;
@@ -611,7 +619,7 @@ public class HttpServer {
                 send(s, "application/json; charset=utf-8",
                         host.guardRequest().getBytes("UTF-8"), true);
             } else if ("/api/guard/state".equals(route)) {
-                if (!CamManifest.declared(manif, null) && !WebAuth.check(webTok)) {
+                if (!authOk) {
                     send(s, "application/json; charset=utf-8",
                             "{\"error\":\"manifest required\"}".getBytes("UTF-8"), true);
                     return;
@@ -620,7 +628,7 @@ public class HttpServer {
                         host.guardState().getBytes("UTF-8"), true);
             } else if ("/api/passwd".equals(route)) {
                 // 设/清配置口令：必须清单 + 已配对签名，防止有人直接把口令改掉
-                if (!CamManifest.declared(manif, null) && !WebAuth.check(webTok)) {
+                if (!authOk) {
                     send(s, "application/json; charset=utf-8",
                             "{\"error\":\"manifest required\"}".getBytes("UTF-8"), true);
                     return;
@@ -652,7 +660,7 @@ public class HttpServer {
                 send(s, "application/json; charset=utf-8", res.getBytes("UTF-8"), true);
             } else if ("/api/config".equals(route)) {
                 // 通道关：改配置必须「清单声明 + 已配对签名」，两者缺一不可
-                if (!CamManifest.declared(manif, null) && !WebAuth.check(webTok)) {
+                if (!authOk) {
                     DiagLog.log("未带 manifest 改配置：" + ip);
                     send(s, "application/json; charset=utf-8",
                             "{\"error\":\"manifest required\"}".getBytes("UTF-8"), true);
