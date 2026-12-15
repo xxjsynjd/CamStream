@@ -149,7 +149,9 @@ curl -sk https://192.168.1.20:12569/api/fingerprint
 | 12569 | **HTTPS** | 浏览器、camctl、签名版插件（默认） |
 | 12568 | HTTP | 兼容旧版插件的过渡口，升级完可以不放行 |
 
-`apppair.txt` 里除了 `app=` / `key=`，多了一行 `cert=<64 位小写 hex>`；插件握手时逐字节比对，不匹配立刻失败并打卡片日志。
+`apppair.txt` 里除了 `app=` / `key=`，多了一行 `cert=<64 位小写 hex>`；插件握手完成后把对端叶子证书的 SHA-256 和它逐字比对，不匹配立刻断开并打日志。
+
+插件端用的是 **post-handshake pinning**：握手阶段 `VERIFY_NONE`（不依赖 CA 链），握手成功后用 `mbedtls_ssl_get_peer_cert()` 取证书自己算指纹。原因是 mbedTLS 3.6 在 `authmode=VERIFY_REQUIRED` 且没设 CA 链时，会把「缺信任锚」报成 `-0x7680 BAD_HS_SERVER_HELLO`，看起来像协议不兼容，其实只是配置错。中间人没有服务端私钥，伪造不出同一张证书，所以指纹比对与链校验等价，且省掉了自签证书的信任锚问题。
 
 ## 已知限制与安全边界
 
