@@ -38,6 +38,39 @@ public class Config {
     public int maxFps() { return sp.getInt("maxfps", 15); }
     public void setMaxFps(int f) { sp.edit().putInt("maxfps", f).apply(); }
 
+    /** ---------------- 配置口令 ---------------- */
+    /** 存的是 sha256("camstream-pass:"+明文)，不落明文；空串=没设口令 */
+    public String passHash() { return sp.getString("passhash", ""); }
+
+    public boolean hasPass() {
+        String h = passHash();
+        return h != null && h.length() > 0;
+    }
+
+    public void setPassHash(String h) {
+        sp.edit().putString("passhash", h == null ? "" : h).apply();
+    }
+
+    /** 与客户端传来的口令哈希（或明文）比对；没设口令时一律放行 */
+    public boolean checkPass(String given) {
+        if (!hasPass()) return true;
+        if (given == null || given.length() == 0) return false;
+        String want = passHash();
+        String h = given;
+        if (!given.startsWith(PREFIX_HASH) && given.length() != 64)
+            h = SigCheck.sha256Hex("camstream-pass:" + given);
+        return constantEq(want, h);
+    }
+
+    public static final String PREFIX_HASH = "camstream-pass:";
+
+    private static boolean constantEq(String a, String b) {
+        if (a == null || b == null || a.length() != b.length()) return false;
+        int d = 0;
+        for (int i = 0; i < a.length(); i++) d |= (a.charAt(i) ^ b.charAt(i));
+        return d == 0;
+    }
+
     public static int[] presetSize(String preset) {
         if ("1080p".equals(preset)) return new int[]{1920, 1080};
         if ("480p".equals(preset)) return new int[]{640, 480};

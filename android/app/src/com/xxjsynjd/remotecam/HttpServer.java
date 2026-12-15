@@ -35,6 +35,8 @@ public class HttpServer {
         byte[] latestFrame();
         long frameSeq();
         String statusJson();
+        boolean checkCamPass(String given);
+        String setCamPass(String pass, boolean clear);
         String applyConfig(String cam, String preset, String quality, String port,
                           String mode, String fps, String rot);
         String logTail(int maxChars);
@@ -151,6 +153,8 @@ public class HttpServer {
             // 收请求头：需要 User-Agent 来区分「哪个设备上的哪个程序」
             String ua = "";
             String manifHeader = null;
+            String camPass = null;
+            String webTok = null;
             String appId = null;
             String sigHeader = null;
             String h;
@@ -163,6 +167,8 @@ public class HttpServer {
                 else if ("x-cam-manifest".equalsIgnoreCase(name)) manifHeader = value;
                 else if (AppId.HEADER.equalsIgnoreCase(name)) appId = value;
                 else if (SigCheck.HEADER.equalsIgnoreCase(name)) sigHeader = value;
+                else if ("x-cam-pass".equalsIgnoreCase(name)) camPass = value;
+                else if (WebAuth.HEADER.equalsIgnoreCase(name)) webTok = value;
             }
             String ip = "?";
             try {
@@ -189,7 +195,8 @@ public class HttpServer {
                 send(s, "text/html; charset=utf-8", html, false);
             } else if ("/video".equals(route) || "/stream".equals(route)) {
                 // 第一层：CamManifest.xml 权限声明；没带或没声明就只给 No Signal Input
-                if (!CamManifest.declared(manif, "stream")) {
+                boolean webOk = WebAuth.check(webTok) || WebAuth.check(queryValue(query, "wt"));
+                if (!CamManifest.declared(manif, "stream") && !webOk) {
                     DiagLog.log("未带 manifest/未声明 stream：" + ip);
                     streamNoSignal(s, ip, ua, manifestReason(manif));
                     return;
@@ -222,7 +229,8 @@ public class HttpServer {
                     streamMjpeg(s);
                 }
             } else if ("/snapshot".equals(route) || "/shot.jpg".equals(route)) {
-                if (!CamManifest.declared(manif, "snapshot")) {
+                if (!CamManifest.declared(manif, "snapshot")
+                        && !WebAuth.check(webTok) && !WebAuth.check(queryValue(query, "wt"))) {
                     DiagLog.log("未带 manifest/未声明 snapshot：" + ip);
                     send(s, "image/jpeg", NoSignalFrame.jpeg(ip, ua, manifestReason(manif)), true);
                     return;
@@ -291,6 +299,32 @@ public class HttpServer {
                     DiagLog.log("配对失败：" + e);
                     send(s, "text/plain", "pair failed".getBytes("UTF-8"), true);
                 }
+            } else if ("/api/web/pair".equals(route)) {
+                // 浏览器进控制台的口子：私网 + 配对码 → 换一个 8 小时 token
+                if (!isPrivateIp(ip)) {
+                    send(s, "text/plain", "local network only".getBytes("UTF-8"), true);
+                    return;
+                }
+                if (!CamPair.verify(param(query, "pair"))) {
+                    DiagLog.log("网页配对失败（码错/过期）：" + ip);
+                    send(s, "text/plain", "pair code required or expired".getBytes("UTF-8"), true);
+                    return;
+                }
+                String wTok = WebAuth.issue();
+                DiagLog.log("网页已配对：" + ip);
+                send(s, "text/plain; charset=utf-8",
+                        ("token=" + wTok + "\ncert=" + Tls.fingerprint(host.context()) + "\n")
+                                .getBytes("UTF-8"), true);
+            } else if ("/api/pass/check".equals(route)) {
+                // 口令校验：给控制台进门用，成功/失败都回 JSON
+                if (!CamManifest.declared(manif, null) && !WebAuth.check(webTok)) {
+                    send(s, "application/json; charset=utf-8",
+                            "{\"error\":\"manifest required\"}".getBytes("UTF-8"), true);
+                    return;
+                }
+                boolean pok = host.checkCamPass(camPass);
+                send(s, "application/json; charset=utf-8",
+                        ("{\"ok\":" + pok + "}").getBytes("UTF-8"), true);
             } else if ("/api/frame".equals(route)) {
                 // 单帧：内存解码 → 落临时文件 → 回给请求方，不起长连接，拿去也留不下流
                 if (!CamManifest.declared(manif, "stream")) {
@@ -334,7 +368,7 @@ public class HttpServer {
                         (fpTxt == null ? "unavailable\n" : fpTxt + "\n").getBytes("UTF-8"), true);
             } else if ("/api/status".equals(route)) {
                 // 通道关：状态也是信息，没清单不告诉你是谁、跑了多久
-                if (!CamManifest.declared(manif, null)) {
+                if (!CamManifest.declared(manif, null) && !WebAuth.check(webTok)) {
                     DiagLog.log("未带 manifest 读状态：" + ip);
                     send(s, "application/json; charset=utf-8",
                             "{\"error\":\"manifest required\"}".getBytes("UTF-8"), true);
@@ -358,9 +392,27 @@ public class HttpServer {
                 streamLog(s, false);
             } else if ("/api/log/sse".equals(route)) {
                 streamLog(s, true);
+            } else if ("/api/passwd".equals(route)) {
+                // 设/清配置口令：必须清单 + 已配对签名，防止有人直接把口令改掉
+                if (!CamManifest.declared(manif, null) && !WebAuth.check(webTok)) {
+                    send(s, "application/json; charset=utf-8",
+                            "{\"error\":\"manifest required\"}".getBytes("UTF-8"), true);
+                    return;
+                }
+                String pTag = AppId.tag(appId);
+                int pSc = SigCheck.verify(pTag, path, sigHeader);
+                if ((!PairStore.paired(pTag) || pSc != SigCheck.OK) && !WebAuth.check(webTok)) {
+                    DiagLog.log("设口令被拒（" + SigCheck.reason(pSc) + "）：" + ip + " app=" + pTag);
+                    send(s, "application/json; charset=utf-8",
+                            "{\"error\":\"signature required\"}".getBytes("UTF-8"), true);
+                    return;
+                }
+                String res = host.setCamPass(param(query, "new"),
+                        "1".equals(param(query, "clear")));
+                send(s, "application/json; charset=utf-8", res.getBytes("UTF-8"), true);
             } else if ("/api/config".equals(route)) {
                 // 通道关：改配置必须「清单声明 + 已配对签名」，两者缺一不可
-                if (!CamManifest.declared(manif, null)) {
+                if (!CamManifest.declared(manif, null) && !WebAuth.check(webTok)) {
                     DiagLog.log("未带 manifest 改配置：" + ip);
                     send(s, "application/json; charset=utf-8",
                             "{\"error\":\"manifest required\"}".getBytes("UTF-8"), true);
@@ -368,10 +420,17 @@ public class HttpServer {
                 }
                 String cTag = AppId.tag(appId);
                 int cSc = SigCheck.verify(cTag, path, sigHeader);
-                if (!PairStore.paired(cTag) || cSc != SigCheck.OK) {
+                if ((!PairStore.paired(cTag) || cSc != SigCheck.OK) && !WebAuth.check(webTok)) {
                     DiagLog.log("改配置被拒（" + SigCheck.reason(cSc) + "）：" + ip + " app=" + cTag);
                     send(s, "application/json; charset=utf-8",
                             "{\"error\":\"signature required\"}".getBytes("UTF-8"), true);
+                    return;
+                }
+                // 第二关：口令（若 APP 里设了）
+                if (!host.checkCamPass(camPass)) {
+                    DiagLog.log("改配置口令错误：" + ip + " app=" + cTag);
+                    send(s, "application/json; charset=utf-8",
+                            "{\"error\":\"pass required\"}".getBytes("UTF-8"), true);
                     return;
                 }
                 String cam = param(query, "cam");

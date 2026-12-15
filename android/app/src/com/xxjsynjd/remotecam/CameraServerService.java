@@ -340,6 +340,7 @@ public class CameraServerService extends Service implements HttpServer.Host {
         int w = camera.getWidth(), h = camera.getHeight();
         return "{"
                 + "\"running\":" + running + ","
+                + "\"pass\":" + cfg.hasPass() + ","
                 + "\"camera\":" + cfg.cameraId() + ","
                 + "\"preset\":\"" + cfg.preset() + "\","
                 + "\"quality\":" + cfg.quality() + ","
@@ -499,7 +500,23 @@ public class CameraServerService extends Service implements HttpServer.Host {
         return "日志文件：" + DiagLog.path() + "\n\n" + DiagLog.tail(maxChars);
     }
 
-    @Override
+    /** 配置口令：没设时一律通过；设了则比哈希 */
+    public boolean checkCamPass(String given) {
+        return cfg.checkPass(given);
+    }
+
+    /** new 为空或 clear=true 即清除口令 */
+    public String setCamPass(String pass, boolean clear) {
+        if (clear || pass == null || pass.length() == 0) {
+            cfg.setPassHash("");
+            DiagLog.log("配置口令已清除");
+            return "{\"ok\":true,\"pass\":false}";
+        }
+        cfg.setPassHash(SigCheck.sha256Hex(Config.PREFIX_HASH + pass));
+        DiagLog.log("配置口令已设置（长度 " + pass.length() + "）");
+        return "{\"ok\":true,\"pass\":true}";
+    }
+
     public String applyConfig(String cam, String preset, String quality, String port,
                               String mode, String fps, String rot) {
         DiagLog.log("改配置 cam=" + cam + " preset=" + preset + " quality=" + quality

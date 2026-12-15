@@ -14,6 +14,7 @@
 #include <stdarg.h>
 #include <stdint.h>
 #include <unistd.h>
+#include <termios.h>
 #include <errno.h>
 #include <ctype.h>
 #include <time.h>
@@ -341,6 +342,8 @@ static const char SIGN_PY[] =
 "m=app+'\\n'+sys.argv[2]+'\\n'+ts+'\\n'+n\n"
 "print(app+'|'+ts+'|'+n+'|'+hmac.new(key,m.encode(),hashlib.sha256).hexdigest())\n";
 
+static char g_cam_pass[160];   /* 已算好的 sha256，不存明文 */
+
 static void camctl_cfgdir(char *out, size_t sz)
 {
 	const char *home = getenv("HOME");
@@ -422,6 +425,10 @@ static void camctl_sig_headers(const char *path, char *out, size_t cap)
 	size_t l = strlen(out);
 	snprintf(out + l, cap - l, "X-App-Id: %s\r\nX-App-Sig: ts=%s;nonce=%s;sig=%s\r\n",
 		 app, ts, n, sg);
+	if (g_cam_pass[0]) {
+		l = strlen(out);
+		snprintf(out + l, cap - l, "X-Cam-Pass: %s\r\n", g_cam_pass);
+	}
 }
 
 /* curl 用：-H 参数串（值里不能有 CRLF） */
@@ -441,6 +448,10 @@ static void camctl_curl_hdr(const char *path, char *out, size_t cap)
 	size_t l = strlen(out);
 	snprintf(out + l, cap - l, " -H 'X-App-Id: %s' -H 'X-App-Sig: ts=%s;nonce=%s;sig=%s'",
 		 app, ts, n, sg);
+	if (g_cam_pass[0]) {
+		l = strlen(out);
+		snprintf(out + l, cap - l, " -H 'X-Cam-Pass: %s'", g_cam_pass);
+	}
 }
 
 static int cmd_pair(int argc, char **argv)
@@ -483,6 +494,129 @@ static int cmd_pair(int argc, char **argv)
 	of("%s%s\n", OKC("已配对："), app);
 	if (cert[0]) of("证书指纹：%s\n", cert);
 	of("密钥已存到私有目录：%s（权限 600）\n", pth);
+	free(b);
+	return 0;
+}
+
+/* ---- 配置口令：隐藏输入、算 hash、进门校验 ---- */
+
+static void read_hidden(const char *prompt, char *out, size_t cap)
+{
+	out[0] = 0;
+	struct termios t, old;
+	int tty = isatty(0), have = 0;
+	if (tty && tcgetattr(0, &t) == 0) {
+		old = t;
+		t.c_lflag &= (unsigned)~ECHO;
+		if (tcsetattr(0, TCSAFLUSH, &t) == 0) have = 1;
+	}
+	fputs(prompt, stdout); fflush(stdout);
+	size_t o = 0; int c;
+	while ((c = getchar()) != EOF && c != '\n' && o + 1 < cap) out[o++] = (char)c;
+	out[o] = 0;
+	if (have) { tcsetattr(0, TCSAFLUSH, &old); fputc('\n', stdout); }
+}
+
+/* sha256("camstream-pass:"+明文) —— 与服务端 Config.checkPass 同算法 */
+static void pass_hex(const char *pass, char *out, size_t cap)
+{
+	out[0] = 0;
+	char dir[512], tf[600], cmd[1600], res[128];
+	camctl_cfgdir(dir, sizeof dir);
+	snprintf(tf, sizeof tf, "%s/.pwtmp", dir);
+	FILE *f = fopen(tf, "wb");
+	if (!f) return;
+	fprintf(f, "camstream-pass:%s", pass);
+	fclose(f);
+	snprintf(cmd, sizeof cmd, "sha256sum '%s' 2>/dev/null | cut -d' ' -f1", tf);
+	res[0] = 0;
+	if (sh_capture(cmd, res, sizeof res) == 0) {
+		char *nl = strchr(res, '\n'); if (nl) *nl = 0;
+		if (strlen(res) == 64) snprintf(out, cap, "%s", res);
+	}
+	unlink(tf);
+}
+
+/* 查服务端有没有设口令：1=有 0=没有 -1=不可达 */
+static int server_has_pass(void)
+{
+	char *b = NULL; size_t n = 0;
+	if (http_req("GET", "/api/status", NULL, &b, &n, 6000) != 200) { free(b); return -1; }
+	int r = (b && strstr(b, "\"pass\":true")) ? 1 : 0;
+	free(b);
+	return r;
+}
+
+/* 有口令就先要口令；返回 1=可继续 0=放弃 -1=服务不可达 */
+static int ensure_cam_pass(void)
+{
+	if (g_cam_pass[0]) return 1;
+	int hp = server_has_pass();
+	if (hp < 0) return -1;
+	if (hp == 0) return 1;
+	char pw[128], hx[160];
+	for (int i = 0; i < 3; i++) {
+		read_hidden("配置口令：", pw, sizeof pw);
+		if (!pw[0]) return 0;
+		pass_hex(pw, hx, sizeof hx);
+		if (!hx[0]) { of("%s\n", ERC("口令哈希失败")); return 0; }
+		snprintf(g_cam_pass, sizeof g_cam_pass, "%s", hx);
+		char *b = NULL; size_t n = 0;
+		int code = http_req("GET", "/api/pass/check", NULL, &b, &n, 6000);
+		int ok = (code == 200 && b && strstr(b, "\"ok\":true"));
+		free(b);
+		if (ok) return 1;
+		g_cam_pass[0] = 0;
+		of("%s\n", ERC("口令不对"));
+	}
+	return 0;
+}
+
+static void urlenc(const char *in, char *out, size_t cap)
+{
+	size_t o = 0;
+	for (const unsigned char *p = (const unsigned char *)in; *p && o + 4 < cap; p++) {
+		unsigned char c = *p;
+		if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+		    (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~')
+			out[o++] = (char)c;
+		else
+			o += (size_t)snprintf(out + o, cap - o, "%%%02X", c);
+	}
+	out[o] = 0;
+}
+
+/* camctl passwd [新口令] | passwd --clear */
+static int cmd_passwd(int argc, char **argv)
+{
+	const char *np = NULL;
+	int clear = 0;
+	if (argc >= 2) {
+		if (!strcmp(argv[1], "--clear") || !strcmp(argv[1], "clear")) clear = 1;
+		else np = argv[1];
+	}
+	char p1[128] = "", p2[128] = "";
+	if (!clear && !np) {
+		read_hidden("新口令：", p1, sizeof p1);
+		if (!p1[0]) { of("%s\n", ERC("口令为空，已取消")); return 1; }
+		read_hidden("再输一次：", p2, sizeof p2);
+		if (strcmp(p1, p2)) { of("%s\n", ERC("两次不一致")); return 1; }
+		np = p1;
+	}
+	char enc[512], path[640];
+	if (clear) snprintf(path, sizeof path, "/api/passwd?clear=1");
+	else { urlenc(np, enc, sizeof enc); snprintf(path, sizeof path, "/api/passwd?new=%s", enc); }
+	char *b = NULL; size_t n = 0;
+	int code = http_req("GET", path, NULL, &b, &n, 8000);
+	if (code != 200 || !b) {
+		of("%s%s\n", ERC("设置失败："), b ? b : "服务未响应");
+		if (code == 401 || (b && strstr(b, "signature")))
+			of("%s\n", DMC("提示：先 camctl pair <配对码>，口令端点要签名"));
+		free(b);
+		return 1;
+	}
+	if (clear) { g_cam_pass[0] = 0; of("%s\n", OKC("口令已清除，改配置不再需要口令")); }
+	else of("%s\n", OKC("口令已设置；之后 camctl / APP / 网页改配置都要先输它"));
 	free(b);
 	return 0;
 }
@@ -1019,6 +1153,7 @@ static int cfg_console(void)
 		if (!strcmp(cmd, "return") || !strcmp(cmd, "ret")) { mode = 0; continue; }
 
 		if (!strcmp(cmd, "system-view") || !strcmp(cmd, "sys") || !strcmp(cmd, "system")) {
+			if (ensure_cam_pass() < 1) { of("%s\n", ERC("未通过口令校验，留在用户视图")); continue; }
 			mode = 1;
 			oputs(DMC("进入配置视图\n"));
 			continue;
@@ -1140,6 +1275,7 @@ static int cmd_config(int argc, char **argv)
 		return cfg_import(argv[2]);
 	}
 	if (argc == 1) return cfg_console();
+	if (ensure_cam_pass() < 1) { of("%s\n", ERC("未通过口令校验，已取消")); return 1; }
 	if (!need_alive()) return 1;
 	char *b; size_t n;
 	if (http_req("GET", "/api/status", NULL, &b, &n, 5000) != 200) { free(b); return 1; }
@@ -1924,6 +2060,7 @@ static const char *CMD_HELP =
 "  config export <文件>         导出当前配置\n"
 "  config import <文件>         从文件导入并下发\n"
 "  pair <配对码>               与 APP 配对，之后读状态 / 改配置都带签名\n"
+"  passwd                      设配置口令（改设置前要输它；--clear 清除）\n"
 "  log                         最近 200 行日志\n"
 "  log -f                      持续跟踪（Ctrl+C 退出）\n"
 "  snap -n 3                   抓 3 张 jpg 到 ~/snaps\n"
@@ -1977,7 +2114,7 @@ static int run_cmd(int argc, char **argv);
 
 /* 白名单子命令 */
 static const char *ALLOW[] = {
-	"status", "config", "pair", "log", "snap", "url", "update-app", "plugin", "obs", "fingerpoint",
+	"status", "config", "pair", "passwd", "password", "log", "snap", "url", "update-app", "plugin", "obs", "fingerpoint",
 	"startservice", "stopservice", "restartservice",
 	"doctor", "help", "?", "-h", "--help", NULL
 };
@@ -2331,6 +2468,7 @@ static int run_cmd(int argc, char **argv)
 	if (!strcmp(c, "status")) return cmd_status(argc, argv);
 	if (!strcmp(c, "config")) return cmd_config(argc, argv);
 	if (!strcmp(c, "pair")) return cmd_pair(argc, argv);
+	if (!strcmp(c, "passwd") || !strcmp(c, "password")) return cmd_passwd(argc, argv);
 	if (!strcmp(c, "log")) return cmd_log(argc, argv);
 	if (!strcmp(c, "snap")) return cmd_snap(argc, argv);
 	if (!strcmp(c, "url")) return cmd_url(argc, argv);

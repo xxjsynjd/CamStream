@@ -56,6 +56,15 @@
 </style>
 </head>
 <body>
+<div id="pairBox" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.72);z-index:99;align-items:center;justify-content:center">
+  <div style="background:#1b1e24;border:1px solid #3a3f47;border-radius:12px;padding:24px;width:330px;color:#e8eaed;font:14px/1.5 system-ui">
+    <h3 style="margin:0 0 6px;font-size:17px">需要配对</h3>
+    <p style="margin:0 0 12px;color:#9aa3ad">在 APP 主界面看 6 位配对码，输入后即进入控制台（8 小时内有效）</p>
+    <input id="pairCode" maxlength="6" inputmode="numeric" style="width:100%;padding:9px;background:#0f1115;border:1px solid #3a3f47;border-radius:8px;color:#fff;font-size:20px;letter-spacing:7px;text-align:center" placeholder="000000">
+    <div id="pairMsg" style="color:#ff8a8a;min-height:18px;margin:8px 0"></div>
+    <button id="pairBtn" style="width:100%;padding:10px;background:#3b82f6;border:0;border-radius:8px;color:#fff;font-size:15px">配对并进入</button>
+  </div>
+</div>
 <header>
   <span class="dot" id="dot"></span>
   <h1>Camera Stream Service Console</h1>
@@ -179,6 +188,43 @@
 </div>
 
 <script>
+/* ---- 通道身份：网页用配对换来的 token，改配置再叠一层口令 ---- */
+var WEB_TOKEN = "", CAM_PASS = "", SERVER_PASS = false;
+try { WEB_TOKEN = localStorage.getItem("camstream.web") || ""; } catch (e) {}
+
+function api(url, opt){
+  opt = opt || {};
+  opt.cache = "no-store";
+  var h = opt.headers || {};
+  if (WEB_TOKEN) h["X-Web-Token"] = WEB_TOKEN;
+  if (CAM_PASS) h["X-Cam-Pass"] = CAM_PASS;
+  opt.headers = h;
+  return fetch(url, opt);
+}
+
+function showPair(){
+  document.getElementById("pairBox").style.display = "flex";
+  setTimeout(function(){ try{ document.getElementById("pairCode").focus(); }catch(e){} }, 50);
+}
+
+function doPair(){
+  var code = (document.getElementById("pairCode").value || "").trim();
+  var msg = document.getElementById("pairMsg");
+  if (!/^[0-9A-Za-z]{6}$/.test(code)) { msg.textContent = "请输入 6 位配对码"; return; }
+  msg.style.color = "#9aa3ad"; msg.textContent = "配对中…";
+  fetch("/api/web/pair?pair=" + encodeURIComponent(code), {cache:"no-store"}).then(function(r){
+    return r.text();
+  }).then(function(t){
+    var line = (t.split("\n") || []).filter(function(x){ return x.indexOf("token=") === 0; })[0];
+    if (!line) { msg.style.color = "#ff8a8a"; msg.textContent = t.trim() || "配对失败"; return; }
+    WEB_TOKEN = line.slice(6).trim();
+    try { localStorage.setItem("camstream.web", WEB_TOKEN); } catch (e) {}
+    document.getElementById("pairBox").style.display = "none";
+    msg.textContent = "";
+    cfgLoaded = false; refresh();
+  }).catch(function(){ msg.style.color = "#ff8a8a"; msg.textContent = "服务无响应"; });
+}
+
 var I18N = {
   zh: {
     connecting:"连接中…", running:"运行中", notRunning:"未运行", dead:"服务无响应",
@@ -362,7 +408,7 @@ function ensureCamOption(id){
 
 /* 拉服务端设备列表：内置前后摄 + USB 外接相机（LENS_FACING_EXTERNAL） */
 function loadCameras(){
-  fetch("/cameras", {cache:"no-store"}).then(function(r){ return r.json(); }).then(function(list){
+  api("/cameras").then(function(r){ return r.json(); }).then(function(list){
     if(!list || !list.length) return;
     var sel = document.getElementById("cam");
     var cur = sel.value;
@@ -389,7 +435,11 @@ function fmtUp(s){
 }
 
 function refresh(){
-  fetch("/api/status", {cache:"no-store"}).then(function(r){ return r.json(); }).then(function(j){
+  api("/api/status").then(function(r){
+    if (r.status === 401) { WEB_TOKEN = ""; try{ localStorage.removeItem("camstream.web"); }catch(e){} showPair(); throw new Error("pair"); }
+    return r.json();
+  }).then(function(j){
+    SERVER_PASS = !!j.pass;
     document.getElementById("dot").className = "dot" + (j.running? " on":"");
     document.getElementById("hdr").textContent = j.running
       ? (T("running") + " · " + j.ip + ":" + j.port)
@@ -435,12 +485,17 @@ function importManifest(file){
     if(t.indexOf("camstream-manifest") < 0){ alert("不是 CamManifest.xml"); return; }
     try{ localStorage.setItem("camstream.manifest", t); }catch(e){}
     alert("CamManifest.xml 已存入浏览器沙箱");
-    document.getElementById("preview").src = "/video?t=" + Date.now() + manifestParam();
+    document.getElementById("preview").src = "/video?t=" + Date.now() + manifestParam() + (WEB_TOKEN ? ("&wt=" + WEB_TOKEN) : "");
   };
   fr.readAsText(file);
 }
 
 function applyCfg(){
+  if (SERVER_PASS && !CAM_PASS) {
+    var p = window.prompt("这台设备设了配置口令，请输入口令：");
+    if (!p) return;
+    CAM_PASS = p;
+  }
   var q = new URLSearchParams({
     cam: document.getElementById("cam").value,
     preset: document.getElementById("preset").value,
@@ -450,16 +505,24 @@ function applyCfg(){
     rot: document.getElementById("rot").value,
     port: document.getElementById("port").value
   });
-  fetch("/api/config?" + q.toString(), {cache:"no-store"}).then(function(){
+  api("/api/config?" + q.toString()).then(function(r){
+    if (r.status === 401 || r.status === 403) {
+      var txt = "";
+      return r.text().then(function(t){
+        txt = t || "";
+        if (txt.indexOf("pass") >= 0) { CAM_PASS = ""; alert("口令不对，请重输"); }
+        else { WEB_TOKEN = ""; try{ localStorage.removeItem("camstream.web"); }catch(e){} showPair(); }
+      });
+    }
     cfgLoaded = false;
-    setTimeout(function(){ document.getElementById("preview").src = "/video?t=" + Date.now() + manifestParam(); }, 800);
+    setTimeout(function(){ document.getElementById("preview").src = "/video?t=" + Date.now() + manifestParam() + (WEB_TOKEN ? ("&wt=" + WEB_TOKEN) : ""); }, 800);
     setTimeout(refresh, 1000);
   }).catch(function(){});
 }
 
 function ctl(op, v){
   var u = "/api/ctl?op=" + op + (v!==undefined && v!==null ? "&v=" + encodeURIComponent(v) : "");
-  fetch(u, {cache:"no-store"}).then(function(r){ return r.text(); }).then(function(t){
+  api(u).then(function(r){ return r.text(); }).then(function(t){
     document.getElementById("ctlMsg").textContent = t;
     try{
       var o = JSON.parse(t);
@@ -471,6 +534,7 @@ function ctl(op, v){
 }
 
 document.getElementById("langSel").onchange = function(){ switchLang(this.value); };
+document.getElementById("pairBtn").onclick = doPair;
 document.getElementById("applyBtn").onclick = applyCfg;
 document.getElementById("bFreeze").onclick   = function(){ ctl("freeze"); };
 document.getElementById("bUnfreeze").onclick = function(){ ctl("unfreeze"); };
@@ -486,7 +550,7 @@ document.getElementById("bRecStop").onclick  = function(){ ctl("record_stop"); }
 document.getElementById("reloadBtn").onclick = refresh;
 
 applyLang();
-document.getElementById("preview").src = "/video?t=" + Date.now() + manifestParam();
+document.getElementById("preview").src = "/video?t=" + Date.now() + manifestParam() + (WEB_TOKEN ? ("&wt=" + WEB_TOKEN) : "");
 loadCameras();
 refresh();
 setInterval(refresh, 1000);

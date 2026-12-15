@@ -9,6 +9,7 @@ import android.os.Bundle;
 import android.provider.Settings;
 import android.view.View;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -373,19 +374,48 @@ public class MainActivity extends Activity {
                 Toast.makeText(this, "文件里没有可用的 key=value", Toast.LENGTH_LONG).show();
                 return;
             }
-            String err = applyViaLocal(q.toString());
-            if (err == null)
-                Toast.makeText(this, "已导入 " + cnt + " 项", Toast.LENGTH_SHORT).show();
-            else
-                Toast.makeText(this, "下发失败：" + err, Toast.LENGTH_LONG).show();
+            askPassThen(q.toString(), cnt);
         } catch (Exception e) {
             DiagLog.log("导入失败：" + e);
             Toast.makeText(this, "导入失败：" + e, Toast.LENGTH_LONG).show();
         }
     }
 
-    /** 走明文兼容口（主口-1）下发：清单头 + 自身签名，两级都要带 */
-    private String applyViaLocal(String query) {
+    /** 设了口令就先要口令，再下发 */
+    private void askPassThen(String query, int cnt) {
+        if (!cfg.hasPass()) { doApply(query, null, cnt); return; }
+        final EditText et = new EditText(this);
+        et.setHint("配置口令");
+        et.setSingleLine(true);
+        et.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("需要口令")
+                .setMessage("这台设备设了配置口令，改设置前先输入（口令只在本地算成哈希，明文不出内存）")
+                .setView(et)
+                .setPositiveButton("确定", new android.content.DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(android.content.DialogInterface d, int w) {
+                        String p = et.getText().toString();
+                        if (p.length() == 0) { Toast.makeText(MainActivity.this, "口令为空，已取消", Toast.LENGTH_SHORT).show(); return; }
+                        String h = SigCheck.sha256Hex(Config.PREFIX_HASH + p);
+                        doApply(query, h, cnt);
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void doApply(String query, String passHash, int cnt) {
+        String err = applyViaLocal(query, passHash);
+        if (err == null)
+            Toast.makeText(this, "已导入 " + cnt + " 项", Toast.LENGTH_SHORT).show();
+        else
+            Toast.makeText(this, "下发失败：" + err, Toast.LENGTH_LONG).show();
+    }
+
+    /** 走明文兼容口（主口-1）下发：清单头 + 自身签名 + 口令哈希 */
+    private String applyViaLocal(String query, String passHash) {
         java.net.HttpURLConnection c = null;
         try {
             int port = cfg.port() - 1;
@@ -401,6 +431,7 @@ public class MainActivity extends Activity {
             if (k == null) k = PairStore.issue(selfApp);
             c.setRequestProperty(AppId.HEADER, selfApp);
             c.setRequestProperty(SigCheck.HEADER, SigCheck.sign(k, selfApp, path));
+            if (passHash != null) c.setRequestProperty("X-Cam-Pass", passHash);
             c.setConnectTimeout(4000);
             c.setReadTimeout(8000);
             int code = c.getResponseCode();
