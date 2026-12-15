@@ -1249,6 +1249,8 @@ static void cfg_console_help(int mode)
 	of("  %-22s %s\n", "display status", "看当前采集/网络参数（简写 dis st）");
 	of("  %-22s %s\n", "display current-configuration", "看全部配置（简写 dis cu）");
 	of("  %-22s %s\n", "system-view", "进入配置视图，提示符变 [camstream]（简写 sys）");
+	of("  %-22s %s\n", "network [子命令]", "网络设置（入站/出站规则），不带参进子菜单");
+	of("  %-22s %s\n", "display network", "只看规则表");
 	if (mode) {
 		of("  %-22s %s\n", "camera 0|1", "后摄 / 前摄");
 		of("  %-22s %s\n", "preset 480p|720p|1080p", "分辨率档");
@@ -1299,6 +1301,18 @@ static int cfg_console(void)
 		if (!strcmp(cmd, "quit") || !strcmp(cmd, "exit")) break;
 
 		if (!strcmp(cmd, "return") || !strcmp(cmd, "ret")) { mode = 0; continue; }
+
+		if (!strcmp(cmd, "network") || !strcmp(cmd, "net")) {
+			char *argv[8] = {0};
+			int argc = 0;
+			char *save = NULL;
+			for (char *t = strtok_r(rest, " \t", &save); t && argc < 8; t = strtok_r(NULL, " \t", &save))
+				argv[argc++] = t;
+			if (argc == 0) net_console();
+			else net_do(argc, argv);
+			of("%s", "");
+			continue;
+		}
 
 		if (!strcmp(cmd, "system-view") || !strcmp(cmd, "sys") || !strcmp(cmd, "system")) {
 			if (ensure_cam_pass() < 1) { of("%s\n", ERC("未通过口令校验，留在用户视图")); continue; }
