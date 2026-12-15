@@ -496,9 +496,15 @@ function refresh(){
 
 function manifestB64(){
   try{
-    var t = localStorage.getItem("camstream.manifest");
-    if(t && t.indexOf("camstream-manifest")>=0)
-      return btoa(unescape(encodeURIComponent(t)));
+    var e = localStorage.getItem("camstream.manifest.enc");   /* 密文形态：base64 凭据，界面不出现明文 */
+    if(e) return e;
+    var t = localStorage.getItem("camstream.manifest");       /* 旧版明文，读到就转密文并抹掉 */
+    if(t && t.indexOf("camstream-manifest")>=0){
+      var b = btoa(unescape(encodeURIComponent(t)));
+      localStorage.setItem("camstream.manifest.enc", b);
+      localStorage.removeItem("camstream.manifest");
+      return b;
+    }
   }catch(e){}
   return "";
 }
@@ -512,9 +518,11 @@ function importManifest(file){
   var fr = new FileReader();
   fr.onload = function(){
     var t = String(fr.result || "");
-    if(t.indexOf("camstream-manifest") < 0){ alert("不是 CamManifest.xml"); return; }
-    try{ localStorage.setItem("camstream.manifest", t); }catch(e){}
-    alert("CamManifest.xml 已存入浏览器沙箱");
+    if(t.indexOf("camstream-manifest") < 0){ alert("凭据无效：内容不符合格式"); return; }
+    var b = "";
+    try{ b = btoa(unescape(encodeURIComponent(t))); }catch(e){ alert("凭据无法编码"); return; }
+    try{ localStorage.setItem("camstream.manifest.enc", b); localStorage.removeItem("camstream.manifest"); }catch(e){}
+    alert("凭据已写入沙箱（密文）\n" + b.slice(0,16) + "…" + b.slice(-8));
     document.getElementById("preview").src = "/video?t=" + Date.now() + manifestParam() + (WEB_TOKEN ? ("&wt=" + WEB_TOKEN) : "");
   };
   fr.readAsText(file);
@@ -596,7 +604,7 @@ setInterval(refresh, 1000);
            onchange="if(this.files[0]) importManifest(this.files[0])">
     <button onclick="document.getElementById('manifFile').click()"
             style="background:#222a35;color:#98a2b3;border:1px solid #303a48;border-radius:6px;padding:6px 12px;font-size:12px">
-      导入 CamManifest.xml
+      导入凭据文件
     </button>
   </div>
 </div>
