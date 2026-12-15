@@ -72,7 +72,7 @@ fi
 # ---------- 5. 编译插件 ----------
 for A in arm64 x86; do
   T=$([ "$A" = arm64 ] && echo aarch64-macos || echo x86_64-macos)
-  "$ZIG" cc -target "$T" -dynamiclib -undefined dynamic_lookup -O2 -fvisibility=hidden \
+  "$ZIG" cc -target "$T" -dynamiclib -undefined dynamic_lookup -O2 -fvisibility=hidden -DRC_NO_TLS \
     -Wl,-headerpad,0x1000 \
     -Wl,-install_name,@rpath/remote-camera.so \
     -I "$WORK/obs-src/libobs" -I "$WORK" -I "$WORK/simde" \
