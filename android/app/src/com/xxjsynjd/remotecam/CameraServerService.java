@@ -341,6 +341,7 @@ public class CameraServerService extends Service implements HttpServer.Host {
         return "{"
                 + "\"running\":" + running + ","
                 + "\"pass\":" + cfg.hasPass() + ","
+                + "\"remote\":\"" + cfg.remoteMode() + "\","
                 + "\"camera\":" + cfg.cameraId() + ","
                 + "\"preset\":\"" + cfg.preset() + "\","
                 + "\"quality\":" + cfg.quality() + ","
@@ -515,6 +516,15 @@ public class CameraServerService extends Service implements HttpServer.Host {
         cfg.setPassHash(SigCheck.sha256Hex(Config.PREFIX_HASH + pass));
         DiagLog.log("配置口令已设置（长度 " + pass.length() + "）");
         return "{\"ok\":true,\"pass\":true}";
+    }
+
+    public String remoteMode() { return cfg.remoteMode(); }
+
+    public String setRemoteMode(String m) {
+        if (!("https".equals(m) || "ssh".equals(m) || "off".equals(m))) m = "off";
+        cfg.setRemoteMode(m);
+        DiagLog.log("远程配置模式：" + m);
+        return "{\"ok\":true,\"mode\":\"" + m + "\"}";
     }
 
     public String applyConfig(String cam, String preset, String quality, String port,

@@ -38,6 +38,11 @@ public class Config {
     public int maxFps() { return sp.getInt("maxfps", 15); }
     public void setMaxFps(int f) { sp.edit().putInt("maxfps", f).apply(); }
 
+    /** 远程配置模式：off=只回环；https=私网浏览器可用；ssh=只认 SSH 隧道 */
+    public String remoteMode() { return sp.getString("remote", "off"); }
+
+    public void setRemoteMode(String m) { sp.edit().putString("remote", m).apply(); }
+
     /** ---------------- 配置口令 ---------------- */
     /** 存的是 sha256("camstream-pass:"+明文)，不落明文；空串=没设口令 */
     public String passHash() { return sp.getString("passhash", ""); }

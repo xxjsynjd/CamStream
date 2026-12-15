@@ -502,6 +502,72 @@ static int cmd_pair(int argc, char **argv)
 static int ensure_cam_pass(void);
 static void urlenc(const char *in, char *out, size_t cap);
 
+
+static int json_str(const char *json, const char *key, char *out, size_t n);
+
+/* ---- 远程配置模式：off / https（浏览器）/ ssh（专用客户端走隧道） ---- */
+
+static void remote_show(const char *mode)
+{
+	if (!strcmp(mode, "https")) {
+		of("%s\n", OKC("远程配置：HTTPS 模式（给浏览器用）"));
+		of("  私网内任意浏览器可访问 https://<本机IP>:%d/ ，先输 6 位配对码换 token，再按需输口令\n", g_app_port);
+	} else if (!strcmp(mode, "ssh")) {
+		of("%s\n", OKC("远程配置：SSH 模式（给专用客户端用）"));
+		of("  只认本机回环，远程请先建隧道：ssh -L %d:127.0.0.1:%d <user>@<ip> -p <端口>\n", g_app_port, g_app_port);
+		of("  隧道建成后，客户端连 127.0.0.1:%d 即等价本机\n", g_app_port);
+	} else {
+		of("%s\n", OKC("远程配置：关闭（off）"));
+		of("  只有本机 127.0.0.1 能读写 /api/*；局域网/远程一律拒绝\n");
+	}
+}
+
+static int remote_get(void)
+{
+	char *b = NULL; size_t n = 0;
+	int code = http_req("GET", "/api/remote", NULL, &b, &n, 6000);
+	if (code != 200 || !b) {
+		of("%s%s\n", ERC("读取失败："), b ? b : "服务未响应");
+		free(b);
+		return 1;
+	}
+	char mode[32] = "off";
+	json_str(b, "mode", mode, sizeof mode);
+	free(b);
+	remote_show(mode);
+	return 0;
+}
+
+static int cmd_remote(int argc, char **argv)
+{
+	if (argc <= 1 || !strcmp(argv[1], "status") || !strcmp(argv[1], "show"))
+		return remote_get();
+
+	const char *m = argv[1];
+	if (!strcmp(m, "browser") || !strcmp(m, "web") || !strcmp(m, "443")) m = "https";
+	if (!strcmp(m, "tunnel") || !strcmp(m, "client")) m = "ssh";
+	if (!strcmp(m, "close") || !strcmp(m, "disable") || !strcmp(m, "none")) m = "off";
+	if (strcmp(m, "https") && strcmp(m, "ssh") && strcmp(m, "off")) {
+		of("%s\n", "用法：camctl remote [https|ssh|off]   （不带参数=看当前）");
+		return 2;
+	}
+	if (ensure_cam_pass() < 1) { of("%s\n", ERC("未通过口令校验")); return 1; }
+	char path[128];
+	snprintf(path, sizeof path, "/api/remote?mode=%s", m);
+	char *b = NULL; size_t n = 0;
+	int code = http_req("GET", path, NULL, &b, &n, 8000);
+	if (code != 200 || !b) {
+		of("%s%s\n", ERC("设置失败："), b ? b : "服务未响应");
+		if (code == 401 && b && strstr(b, "signature"))
+			of("%s\n", DMC("提示：先 camctl pair <配对码>"));
+		free(b);
+		return 1;
+	}
+	free(b);
+	remote_show(m);
+	return 0;
+}
+
 /* ---- 网络设置：入站 / 出站规则（对应 APP 的规则表） ---- */
 
 static int net_call(const char *query, char **out, size_t *olen)
@@ -1250,6 +1316,7 @@ static void cfg_console_help(int mode)
 	of("  %-22s %s\n", "display current-configuration", "看全部配置（简写 dis cu）");
 	of("  %-22s %s\n", "system-view", "进入配置视图，提示符变 [camstream]（简写 sys）");
 	of("  %-22s %s\n", "network [子命令]", "网络设置（入站/出站规则），不带参进子菜单");
+	of("  %-22s %s\n", "remote [https|ssh|off]", "远程配置模式：https 给浏览器，ssh 给专用客户端");
 	of("  %-22s %s\n", "display network", "只看规则表");
 	if (mode) {
 		of("  %-22s %s\n", "camera 0|1", "后摄 / 前摄");
@@ -1301,6 +1368,23 @@ static int cfg_console(void)
 		if (!strcmp(cmd, "quit") || !strcmp(cmd, "exit")) break;
 
 		if (!strcmp(cmd, "return") || !strcmp(cmd, "ret")) { mode = 0; continue; }
+
+		if (!strcmp(cmd, "remote")) {
+			char *argv[4] = {0};
+			int argc = 0;
+			char *save = NULL;
+			for (char *t = strtok_r(rest, " \t", &save); t && argc < 4; t = strtok_r(NULL, " \t", &save))
+				argv[argc++] = t;
+			if (argc == 0) remote_get();
+			else {
+				char *a2[3];
+				a2[0] = (char *)"remote";
+				a2[1] = argv[0];
+				a2[2] = NULL;
+				cmd_remote(2, a2);
+			}
+			continue;
+		}
 
 		if (!strcmp(cmd, "network") || !strcmp(cmd, "net")) {
 			char *argv[8] = {0};
@@ -2224,6 +2308,7 @@ static const char *CMD_HELP =
 "  pair <配对码>               与 APP 配对，之后读状态 / 改配置都带签名\n"
 "  passwd                      设配置口令（改设置前要输它；--clear 清除）\n"
 "  network [子命令]              网络设置（入站/出站规则）：不带参进子菜单，带参直接设\n"
+"  remote [https|ssh|off]       远程配置模式：https 给浏览器，ssh 给专用客户端，off 只回环\n"
 "  log                         最近 200 行日志\n"
 "  log -f                      持续跟踪（Ctrl+C 退出）\n"
 "  snap -n 3                   抓 3 张 jpg 到 ~/snaps\n"
@@ -2277,7 +2362,7 @@ static int run_cmd(int argc, char **argv);
 
 /* 白名单子命令 */
 static const char *ALLOW[] = {
-	"status", "config", "pair", "passwd", "password", "network", "net", "log", "snap", "url", "update-app", "plugin", "obs", "fingerpoint",
+	"status", "config", "pair", "passwd", "password", "network", "net", "remote", "log", "snap", "url", "update-app", "plugin", "obs", "fingerpoint",
 	"startservice", "stopservice", "restartservice",
 	"doctor", "help", "?", "-h", "--help", NULL
 };
@@ -2633,6 +2718,7 @@ static int run_cmd(int argc, char **argv)
 	if (!strcmp(c, "pair")) return cmd_pair(argc, argv);
 	if (!strcmp(c, "passwd") || !strcmp(c, "password")) return cmd_passwd(argc, argv);
 	if (!strcmp(c, "network") || !strcmp(c, "net")) return cmd_network(argc, argv);
+	if (!strcmp(c, "remote")) return cmd_remote(argc, argv);
 	if (!strcmp(c, "log")) return cmd_log(argc, argv);
 	if (!strcmp(c, "snap")) return cmd_snap(argc, argv);
 	if (!strcmp(c, "url")) return cmd_url(argc, argv);

@@ -39,6 +39,8 @@ public class HttpServer {
         String statusJson();
         boolean checkCamPass(String given);
         String setCamPass(String pass, boolean clear);
+        String remoteMode();
+        String setRemoteMode(String mode);
         String applyConfig(String cam, String preset, String quality, String port,
                           String mode, String fps, String rot);
         String logTail(int maxChars);
@@ -188,6 +190,29 @@ public class HttpServer {
             String manif = manifHeader;
             if (manif == null) manif = queryValue(query, "m");
 
+            // 远程配置模式闸门：只拦 /api/*，不碰 /video /snapshot（OBS 本机拉流照旧）
+            if (route.startsWith("/api/")) {
+                boolean loop = "127.0.0.1".equals(ip) || "::1".equals(ip)
+                        || "0:0:0:0:0:0:0:1".equals(ip);
+                String rmode = host.remoteMode();
+                if (!loop) {
+                    if ("https".equals(rmode)) {
+                        if (!isPrivateIp(ip)) {
+                            DiagLog.log("远程配置拒绝（非私网）：" + ip);
+                            send(s, "text/plain; charset=utf-8",
+                                    "private network only".getBytes("UTF-8"), true);
+                            return;
+                        }
+                    } else if (!"ssh".equals(rmode) || true) {
+                        DiagLog.log("远程配置已关闭（" + rmode + "）：" + ip);
+                        send(s, "text/plain; charset=utf-8",
+                                ("remote config disabled (" + rmode
+                                        + "); use ssh -L or enable https mode").getBytes("UTF-8"), true);
+                        return;
+                    }
+                }
+            }
+
             if ("/".equals(route) || "/index.html".equals(route)) {
                 byte[] html = readAsset("index.html");
                 send(s, "text/html; charset=utf-8", html, false);
@@ -327,6 +352,34 @@ public class HttpServer {
                 boolean pok = host.checkCamPass(camPass);
                 send(s, "application/json; charset=utf-8",
                         ("{\"ok\":" + pok + "}").getBytes("UTF-8"), true);
+            } else if ("/api/remote".equals(route)) {
+                if (!CamManifest.declared(manif, null) && !WebAuth.check(webTok)) {
+                    send(s, "application/json; charset=utf-8",
+                            "{\"error\":\"manifest required\"}".getBytes("UTF-8"), true);
+                    return;
+                }
+                String mTag = AppId.tag(appId);
+                int mSc = SigCheck.verify(mTag, path, sigHeader);
+                if ((!PairStore.paired(mTag) || mSc != SigCheck.OK) && !WebAuth.check(webTok)) {
+                    send(s, "application/json; charset=utf-8",
+                            "{\"error\":\"signature required\"}".getBytes("UTF-8"), true);
+                    return;
+                }
+                String mode = param(query, "mode");
+                if (mode == null) {
+                    send(s, "application/json; charset=utf-8",
+                            ("{\"ok\":true,\"mode\":\"" + host.remoteMode() + "\"}").getBytes("UTF-8"), true);
+                    return;
+                }
+                if (!host.checkCamPass(camPass)) {
+                    DiagLog.log("改远程模式口令错误：" + ip);
+                    send(s, "application/json; charset=utf-8",
+                            "{\"error\":\"pass required\"}".getBytes("UTF-8"), true);
+                    return;
+                }
+                String res = host.setRemoteMode(mode);
+                DiagLog.log("远程配置模式设为 " + mode + "（来自 " + ip + "）");
+                send(s, "application/json; charset=utf-8", res.getBytes("UTF-8"), true);
             } else if ("/api/rules".equals(route)) {
                 // 网络设置（入站/出站规则）：读要清单，写还要签名 + 口令
                 if (!CamManifest.declared(manif, null) && !WebAuth.check(webTok)) {
