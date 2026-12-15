@@ -9,7 +9,7 @@ SetCompressor /SOLID lzma
 !include "FileFunc.nsh"
 
 !ifndef VER
-  !define VER "1.6.40"
+  !define VER "1.6.42"
 !endif
 !ifndef DLL
   !define DLL "..\dist\remote-camera-windows-x64.dll"
