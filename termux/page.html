@@ -321,26 +321,6 @@ function doPair(){
   }).catch(function(){ msg.style.color = "#ff8a8a"; msg.textContent = "服务无响应"; });
 }
 
-/* 口令进门：/api/pass/check 通过即可，服务端把「口令正确」当读授权（authOk） */
-function passLogin(){
-  askSecret("这台设备设了配置口令，进入控制台前先输入：").then(function(p){
-    if (!p) { setPreviewLock("未输入口令，画面已隐藏"); return; }
-    CAM_PASS = p;
-    api("/api/pass/check").then(function(r){ return r.json(); }).then(function(j){
-      if (j && j.ok) {
-        PASS_OK = true; PASS_INITED = true;
-        try { localStorage.removeItem("camstream.web"); } catch (e) {}
-        document.getElementById("pairBox").style.display = "none";
-        refresh(); startPreview();
-      } else {
-        CAM_PASS = ""; PASS_OK = false;
-        setPreviewLock("口令错误，画面已隐藏");
-        alert("口令不对，请重新打开页面再输");
-      }
-    }).catch(function(){ CAM_PASS = ""; PASS_OK = false; setPreviewLock("口令校验失败，画面已隐藏"); });
-  });
-}
-
 var I18N = {
   zh: {
     connecting:"连接中…", running:"运行中", notRunning:"未运行", dead:"服务无响应",
@@ -552,16 +532,7 @@ function fmtUp(s){
 
 function refresh(){
   api("/api/status").then(function(r){
-    if (r.status === 401) {
-      /* 口令已经输了还 401：说明服务重启过、旧 token 作废。
-       * 先问一句 /api/hello：设了口令就继续走口令这条路，别拿配对码逼人。 */
-      if (!CAM_PASS) {
-        fetch("/api/hello", {cache:"no-store"}).then(function(x){ return x.json(); })
-          .then(function(j){ if (j && j.pass) passLogin(); else { WEB_TOKEN = ""; try{ localStorage.removeItem("camstream.web"); }catch(e){} showPair(); } })
-          .catch(function(){ showPair(); });
-      }
-      throw new Error("pair");
-    }
+    if (r.status === 401) { WEB_TOKEN = ""; try{ localStorage.removeItem("camstream.web"); }catch(e){} showPair(); throw new Error("pair"); }
     return r.json();
   }).then(function(j){
     SERVER_PASS = !!j.pass;
