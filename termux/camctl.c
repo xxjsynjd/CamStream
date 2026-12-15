@@ -29,6 +29,7 @@
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <arpa/inet.h>
+#include <netdb.h>
 #include <dirent.h>
 
 #include "page_html.h"   /* unsigned char page_html[]; unsigned int page_html_len; */
@@ -36,6 +37,8 @@
 #define VERSION "1.0"
 
 static int g_app_port = 12569;
+/* 本机 camctl 要连的那台设备：默认本机回环，可用 config --local 指到另一台手机/平板 */
+static char g_host[128] = "127.0.0.1";
 /* 0 = HTTPS（默认，服务端现在主端口就是 TLS）；1 = 明文 http（兼容老服务端/12568） */
 static int g_plain = 0;
 static const int DEF_WEB_PORT = 12570;
@@ -258,7 +261,18 @@ static int tcp_connect(int port, int timeout_ms)
 	memset(&a, 0, sizeof a);
 	a.sin_family = AF_INET;
 	a.sin_port = htons((uint16_t)port);
-	a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	if (inet_pton(AF_INET, g_host, &a.sin_addr) != 1) {
+		struct addrinfo hints, *res = NULL;
+		memset(&hints, 0, sizeof hints);
+		hints.ai_family = AF_INET;
+		hints.ai_socktype = SOCK_STREAM;
+		if (getaddrinfo(g_host, NULL, &hints, &res) == 0 && res) {
+			a.sin_addr = ((struct sockaddr_in *)res->ai_addr)->sin_addr;
+			freeaddrinfo(res);
+		} else {
+			a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);   /* 解析不了就退回本机 */
+		}
+	}
 
 	struct timeval tv;
 	tv.tv_sec = timeout_ms / 1000;
@@ -316,6 +330,7 @@ static void dechunk(const char *in, size_t n, char **out, size_t *olen)
 
 static int http_req(const char *method, const char *path, const char *body,
 		    char **out, size_t *olen, int timeout_ms);
+static int cmd_local(int argc, char **argv);
 
 /* ---------------- 通道身份：清单声明 + HMAC 签名（camctl/termux） ---------------- */
 
@@ -1342,9 +1357,9 @@ static int http_req_https(const char *method, const char *path, const char *body
 	camctl_curl_hdr(path, hdr, sizeof hdr);
 	snprintf(cmd, sizeof cmd,
 		 "curl -sk -m %d -X %s%s -o '%s' -w '%%{http_code}'%s "
-		 "'https://127.0.0.1:%d%s' 2>/dev/null",
+		 "'https://%s:%d%s' 2>/dev/null",
 		 timeout_ms / 1000 > 0 ? timeout_ms / 1000 : 2,
-		 method ? method : "GET", bodypart, tf, hdr, g_app_port, path);
+		 method ? method : "GET", bodypart, tf, hdr, g_host, g_app_port, path);
 
 	char codebuf[64] = {0};
 	int rc = sh_capture(cmd, codebuf, sizeof codebuf);
@@ -1395,9 +1410,9 @@ static int http_req(const char *method, const char *path, const char *body,
 	char sig[8192];
 	camctl_sig_headers(path, sig, sizeof sig);
 	snprintf(head, sizeof head,
-		 "%s %s HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nUser-Agent: camctl/%s\r\n"
+		 "%s %s HTTP/1.1\r\nHost: %s:%d\r\nUser-Agent: camctl/%s\r\n"
 		 "Connection: close\r\nAccept: */*\r\n%s",
-		 method, path, g_app_port, VERSION, sig);
+		 method, path, g_host, g_app_port, VERSION, sig);
 	char extra[128] = "";
 	if (body)
 		snprintf(extra, sizeof extra,
@@ -1494,7 +1509,7 @@ static int http_alive(void)
 static int need_alive(void)
 {
 	if (http_alive()) return 1;
-	of("%s %s://127.0.0.1:%d\n", ERC("服务端没响应："), g_plain ? "http" : "https", g_app_port);
+	of("%s %s://%s:%d\n", ERC("服务端没响应："), g_plain ? "http" : "https", g_host, g_app_port);
 	of("%s\n", DMC("  先在 APP 里点「启动服务」，或端口被改过就用 camctl -P <端口>"));
 	return 0;
 }
@@ -1570,7 +1585,7 @@ static int cmd_status(int argc, char **argv)
 	int running = json_bool(b, "running", 0);
 	char up[32]; fmt_uptime(json_num(b, "uptime", 0), up, sizeof up);
 
-	of("%s %s\n", BDC("Camera Streaming Service"), DMC(" · 127.0.0.1"));
+	of("%s %s%s\n", BDC("Camera Streaming Service"), DMC(" · "), g_host);
 	of("  %-12s %s\n", "运行", running ? OKC("● 运行中") : WNC("○ 未启动"));
 	of("  %-12s %s\n", "地址", ip);
 	of("  %-12s %.0f\n", "端口", json_num(b, "port", g_app_port));
@@ -1787,6 +1802,8 @@ static void cfg_console_help(int mode)
 	of("  %-22s %s\n", "display status", "看当前采集/网络参数（简写 dis st）");
 	of("  %-22s %s\n", "display current-configuration", "看全部配置（简写 dis cu）");
 	of("  %-22s %s\n", "system-view", "进入配置视图，提示符变 [camstream]（简写 sys）");
+	of("  %-22s %s\n", "local address <IP> port <端口>", "指定连哪台设备（另一台手机部署时用）");
+	of("  %-22s %s\n", "local show | clear", "看当前远端目标 / 改回连本机");
 	of("  %-22s %s\n", "network [子命令]", "网络设置（入站/出站规则），不带参进子菜单");
 	of("  %-22s %s\n", "remote [https|ssh|off]", "远程配置模式：https 给浏览器，ssh 给专用客户端");
 	of("  %-22s %s\n", "save config", "保存当前配置到私有快照");
@@ -1893,6 +1910,17 @@ static int cfg_console(void)
 				argv[argc++] = t;
 			argv[argc] = NULL;
 			cmd_reset(argc, argv);
+			continue;
+		}
+
+		if (!strcmp(cmd, "local") || !strcmp(cmd, "target")) {
+			char *argv[8] = {0};
+			int ac = 1;
+			char *sv = NULL;
+			argv[0] = (char *)"local";
+			for (char *t = strtok_r(rest, " \t", &sv); t && ac < 7; t = strtok_r(NULL, " \t", &sv))
+				argv[ac++] = t;
+			cmd_local(ac, argv);
 			continue;
 		}
 
@@ -2019,8 +2047,109 @@ static int cfg_console(void)
 	return 0;
 }
 
+/* ---- 远端目标：本机 camctl 连哪台设备（另一台手机/平板部署时用） ---- */
+static void target_path(char *out, size_t n)
+{
+	const char *home = getenv("HOME");
+	if (!home || !*home) { out[0] = 0; return; }
+	snprintf(out, n, "%s/.config/camstream/target", home);
+}
+
+/* 返回 1 表示文件里带了端口 */
+static int target_load(void)
+{
+	char p[512];
+	target_path(p, sizeof p);
+	if (!*p) return 0;
+	FILE *f = fopen(p, "r");
+	if (!f) return 0;
+	char line[256], host[128] = "";
+	int port = 0;
+	while (fgets(line, sizeof line, f)) {
+		if (!strncmp(line, "host=", 5)) { sscanf(line + 5, " %127s", host); }
+		else if (!strncmp(line, "port=", 5)) { sscanf(line + 5, " %d", &port); }
+	}
+	fclose(f);
+	if (*host) snprintf(g_host, sizeof g_host, "%s", host);
+	if (port > 0 && port < 65536) { g_app_port = port; return 1; }
+	return 0;
+}
+
+static void target_save(void)
+{
+	char p[512];
+	target_path(p, sizeof p);
+	if (!*p) return;
+	const char *home = getenv("HOME");
+	char dir[512], mc[640];
+	snprintf(dir, sizeof dir, "%s/.config/camstream", home);
+	snprintf(mc, sizeof mc, "mkdir -p '%s'", dir);
+	(void)system(mc);
+	FILE *f = fopen(p, "w");
+	if (!f) return;
+	fprintf(f, "host=%s\nport=%d\n", g_host, g_app_port);
+	fclose(f);
+	/* 老版本的 port 文件同步一份，两个来源保持一致 */
+	char pp[600];
+	snprintf(pp, sizeof pp, "%s/.config/camstream/port", home);
+	FILE *pf = fopen(pp, "w");
+	if (pf) { fprintf(pf, "%d\n", g_app_port); fclose(pf); }
+}
+
+static void target_show(void)
+{
+	of("%s %s%s:%d\n", BDC("远端目标"), DMC(""), g_host, g_app_port);
+	if (!strcmp(g_host, "127.0.0.1"))
+		of("%s\n", DMC("  指向本机（这台设备自己跑服务时就是这个）"));
+	else
+		of("%s\n", DMC("  指向另一台设备：这个地址要能从本机访问到，且服务已启动"));
+}
+
+/* camctl config --local address <IP> [port <端口>] | show | clear */
+static int cmd_local(int argc, char **argv)
+{
+	if (argc <= 1) { target_show(); return 0; }
+	int changed = 0;
+	for (int i = 1; i < argc; i++) {
+		if (!strcmp(argv[i], "show") || !strcmp(argv[i], "?")) {
+			target_show();
+		} else if (!strcmp(argv[i], "clear") || !strcmp(argv[i], "reset")) {
+			snprintf(g_host, sizeof g_host, "127.0.0.1");
+			g_app_port = 12569;
+			changed = 1;
+		} else if (!strcmp(argv[i], "address") || !strcmp(argv[i], "-a")) {
+			if (i + 1 >= argc) { of("%s config --local address <IP>\n", ERC("用法：")); return 1; }
+			const char *h = argv[++i];
+			if (!strcmp(h, "0.0.0.0") || !strcmp(h, "::") || !strcmp(h, "*")) {
+				of("%s 0.0.0.0 是监听地址；连接要填对端 IP（本机就用 127.0.0.1）\n", ERC("填错了："));
+				return 1;
+			}
+			snprintf(g_host, sizeof g_host, "%s", h);
+			changed = 1;
+		} else if (!strcmp(argv[i], "port") || !strcmp(argv[i], "-P")) {
+			if (i + 1 >= argc) { of("%s config --local port <端口>\n", ERC("用法：")); return 1; }
+			int p = atoi(argv[++i]);
+			if (p <= 0 || p >= 65536) { of("%s 端口要 1-65535\n", ERC("参数不对：")); return 1; }
+			g_app_port = p;
+			changed = 1;
+		} else {
+			of("%s %s\n", ERC("不认识："), argv[i]);
+			of("%s\n", DMC("用法：config --local address <IP> port <端口> | show | clear"));
+			return 1;
+		}
+	}
+	if (changed) {
+		target_save();
+		of("%s %s:%d\n", OKC("已保存远端目标："), g_host, g_app_port);
+		target_show();
+	}
+	return 0;
+}
+
 static int cmd_config(int argc, char **argv)
 {
+	if (argc > 1 && (!strcmp(argv[1], "--local") || !strcmp(argv[1], "local") || !strcmp(argv[1], "-l")))
+		return cmd_local(argc - 1, argv + 1);
 	if (argc > 1 && !strcmp(argv[1], "network"))
 		return cmd_config_network(argc - 1, argv + 1);
 	if (argc > 1 && !strcmp(argv[1], "export")) {
@@ -2812,6 +2941,9 @@ static const char *CMD_HELP =
 "  restartservice              先停再起\n"
 "  config -q 85 -f 20          改参数（-c 摄像头 -p 档位 -q 质量 -m 模式 -f 帧率 -r 方向 -P 端口）\n"
 "  config network              看监听地址与 HTTPS / 明文两个端口\n"
+"  config --local address <IP> port <端口>   指定连哪台设备的哪个端口（另一台手机部署时用）\n"
+"  config --local show         看当前远端目标\n"
+"  config --local clear        改回连本机 127.0.0.1:12569\n"
 "  config network -P 12569     单独改端口（明文兼容口自动为 主口-1）\n"
 "  config                      进配置控制台（提示符仿华为 <camstream> / [camstream]）\n"
 "  config export <文件>         导出当前配置\n"
@@ -3278,10 +3410,12 @@ int main(int argc, char **argv)
 {
 	int start = 1;
 	int port_explicit = 0;
+	/* 先读 config --local 存的远端目标，命令行的 -P 再盖上去 */
+	int tgt = target_load();
 	if (argc > 1 && (!strcmp(argv[1], "-P") || !strcmp(argv[1], "--port"))) {
 		if (argc > 2) { g_app_port = atoi(argv[2]); start = 3; port_explicit = 1; }
 	}
-	if (!port_explicit) {
+	if (!port_explicit && !tgt) {
 		/* 1.6.40 起 APP 的设置文件全搬进 /data/data/<pkg>/files/cfg，
 		 * Termux 读不到那份 port.txt，所以端口提示改存 Termux 自己的
 		 * ~/.config/camstream/port；旧路径留着做一次兼容回退。 */
