@@ -111,6 +111,24 @@ public class CameraServerService extends Service implements HttpServer.Host {
 
     /** Android 12+ 从后台启动前台服务会被拒；捕获后给明确指引，别让服务直接崩 */
     private boolean startForegroundSafe(int id, android.app.Notification n) {
+        if (Build.VERSION.SDK_INT >= 29) {
+            try {
+                /* 首选 camera 类型（语义正确）；targetSDK 34 下后台启动要求相机权限为「始终」，
+                   拿不到就回退 dataSync，否则一条后台启动都起不来 */
+                startForeground(id, n, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA);
+                return true;
+            } catch (Throwable tc) {
+                DiagLog.log("camera 类型 FGS 被拒，回退 dataSync：" + tc);
+                try {
+                    startForeground(id, n,
+                            android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+                    DiagLog.log("已按 dataSync 类型建立前台服务");
+                    return true;
+                } catch (Throwable td) {
+                    DiagLog.log("dataSync 也失败：" + td);
+                }
+            }
+        }
         try {
             startForeground(id, n);
             return true;
@@ -120,7 +138,9 @@ public class CameraServerService extends Service implements HttpServer.Host {
             try {
                 android.app.NotificationManager nm =
                         (android.app.NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-                if (nm != null) nm.notify(1002, buildNotification("后台启动被系统拦截 → 点这条通知打开 APP（或在系统里给「显示在其他应用上层」权限）"));
+                if (nm != null) nm.notify(1002, buildNotification(t.getMessage() != null && t.getMessage().contains("permissions")
+                        ? "缺相机权限或前台服务类型受限 → 打开 APP 授予相机权限后再启动"
+                        : "后台启动被系统拦截 → 点这条通知打开 APP（或给「显示在其他应用上层」权限）"));
             } catch (Throwable ignored) {}
             return false;
         }
