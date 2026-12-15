@@ -105,30 +105,33 @@ static int rc_tls_rx(void *ctx, unsigned char *buf, size_t len)
 
 /* ---- 证书指纹校验（pinning） ---- */
 
-static int rc_tls_verify(void *param, mbedtls_x509_crt *crt, int depth, uint32_t *flags)
+/* mbedTLS 3.x 在 authmode=REQUIRED 且 ca_chain 为空时，报到的是
+ * BAD_HS_SERVER_HELLO(-0x7680)，看着像协议问题其实是「没设 CA 却要求验证」。
+ * 这里改成行业标准做法：握手阶段不校验证书链（VERIFY_NONE），握手成功后
+ * 取出对端叶子证书自己算 SHA-256，和配对时拿到的 cert= 逐字比对，
+ * 不一致就把这条连接判死 —— 中间人没有服务端私钥，伪造不出同一张证书。 */
+static int rc_tls_pin(mbedtls_ssl_context *ssl, const char *expect)
 {
-	const char *expect = (const char *)param;
+	const mbedtls_x509_crt *peer = mbedtls_ssl_get_peer_cert(ssl);
 	unsigned char d[32];
 	char hex[80];
 	int i;
 
-	if (depth != 0 || !expect || !*expect)
-		return 0; /* 链上其它证书不管，我们只认叶子 */
-
-	mbedtls_sha256(crt->raw.p, crt->raw.len, d, 0);
+	if (!peer || !peer->raw.p || peer->raw.len == 0) {
+		blog(LOG_ERROR, "[remote-camera][TLS] 对端没给证书，拒绝");
+		return -1;
+	}
+	mbedtls_sha256(peer->raw.p, peer->raw.len, d, 0);
 	for (i = 0; i < 32; i++)
 		snprintf(hex + i * 2, 3, "%02x", d[i]);
 	hex[64] = 0;
 
-	if (strcasecmp(hex, expect) != 0) {
+	if (!expect || !*expect || strcasecmp(hex, expect) != 0) {
 		blog(LOG_ERROR,
 		     "[remote-camera][TLS] 证书指纹不匹配！\n  期望 %s\n  实际 %s",
-		     expect, hex);
-		return MBEDTLS_ERR_X509_CERT_VERIFY_FAILED;
+		     expect ? expect : "(空)", hex);
+		return -1;
 	}
-
-	/* 自签的过期/不受信任告警全部清掉——指纹已经过了，这是我们要的那台 */
-	*flags = 0;
 	return 0;
 }
 
@@ -212,11 +215,18 @@ static bool rc_tls_attach(rc_sock_t fd, const char *host)
 					MBEDTLS_SSL_PRESET_DEFAULT) != 0) {
 		goto fail;
 	}
-	mbedtls_ssl_conf_authmode(&s->conf, MBEDTLS_SSL_VERIFY_REQUIRED);
+	mbedtls_ssl_conf_authmode(&s->conf, MBEDTLS_SSL_VERIFY_NONE);
 	mbedtls_ssl_conf_rng(&s->conf, mbedtls_ctr_drbg_random, &s->drbg);
-	mbedtls_ssl_conf_verify(&s->conf, rc_tls_verify, cert);
-	/* 不显式设最低版本：mbedTLS 2.28 与 3.x 的常量名不同，而两边默认最低
-	 * 都已经是 TLS 1.2，交给默认值即可，避免为了一个常量把跨版本编译拖死。 */
+	/* 服务端（Java SSLContext("TLSv1.2")）只开 TLS 1.2，而 mbedTLS 3.6 若编译时
+	 * 启用了 TLS 1.3，客户端会在 supported_versions 里声明 1.3，服务端回 1.2 的
+	 * ServerHello 后mbedTLS 直接 BAD_HS_SERVER_HELLO（-0x7680）。这里把上限锁到
+	 * 1.2：3.x 用 conf_max_tls_version，2.28 用 conf_max_version。 */
+#if defined(MBEDTLS_SSL_PROTO_TLS1_3)
+	mbedtls_ssl_conf_max_tls_version(&s->conf, MBEDTLS_SSL_VERSION_TLS1_2);
+#else
+	mbedtls_ssl_conf_max_version(&s->conf, MBEDTLS_SSL_MAJOR_VERSION_3,
+				     MBEDTLS_SSL_MINOR_VERSION_3);
+#endif
 
 	if (mbedtls_ssl_setup(&s->ssl, &s->conf) != 0)
 		goto fail;
@@ -230,8 +240,11 @@ static bool rc_tls_attach(rc_sock_t fd, const char *host)
 		goto fail;
 	}
 
-	blog(LOG_INFO, "[remote-camera][TLS] 已与 %s 建立 TLS 1.2（证书指纹校验通过）",
-	     host);
+	if (rc_tls_pin(&s->ssl, cert) != 0)
+		goto fail;
+
+	blog(LOG_INFO, "[remote-camera][TLS] 已与 %s 建立 %s（证书指纹 %s… pinning 通过）",
+	     host, mbedtls_ssl_get_version(&s->ssl), cert);
 	return true;
 
 fail:
