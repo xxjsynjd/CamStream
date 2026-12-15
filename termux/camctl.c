@@ -2183,6 +2183,36 @@ static void target_show(void)
 		of("%s\n", DMC("  指向另一台设备：这个地址要能从本机访问到，且服务已启动"));
 }
 
+/* 控制台登录密码：设置 / 清除 / 看状态（网页与命令行共用这一把） */
+static int cmd_webpass(int argc, char **argv)
+{
+	if (argc < 2 || !strcmp(argv[1], "show") || !strcmp(argv[1], "?")) {
+		int has = web_needs_console();
+		of("%s %s\n", BDC("控制台登录密码："), has ? OKC("已设置") : DMC("没设（进控制台不拦）"));
+		of("%s\n", DMC("  用法：camctl webpass <新密码> | webpass clear | webpass show"));
+		return 0;
+	}
+	if (!strcmp(argv[1], "clear") || !strcmp(argv[1], "reset")) {
+		char *b = NULL; size_t n = 0;
+		int code = http_req("GET", "/api/web/setpass?clear=1", NULL, &b, &n, 6000);
+		int ok = (code == 200 && b && strstr(b, "\"ok\":true"));
+		of("%s%s\n", ok ? OKC("已清除控制台登录密码：") : ERC("清除失败："), b ? b : "服务未响应");
+		free(b);
+		return ok ? 0 : 1;
+	}
+	char enc[600];
+	urlenc(argv[1], enc, sizeof enc);
+	char path[700];
+	snprintf(path, sizeof path, "/api/web/setpass?new=%s", enc);
+	char *b = NULL; size_t n = 0;
+	int code = http_req("GET", path, NULL, &b, &n, 6000);
+	int ok = (code == 200 && b && strstr(b, "\"ok\":true"));
+	of("%s%s\n", ok ? OKC("已设置控制台登录密码：") : ERC("设置失败："), b ? b : "服务未响应");
+	if (ok) of("%s\n", DMC("  网页进控制台、camctl 进控制台都用这把"));
+	free(b);
+	return ok ? 0 : 1;
+}
+
 /* camctl config --local address <IP> [port <端口>] | show | clear */
 static int cmd_local(int argc, char **argv)
 {
@@ -3021,6 +3051,7 @@ static const char *CMD_HELP =
 "  restartservice              先停再起\n"
 "  config -q 85 -f 20          改参数（-c 摄像头 -p 档位 -q 质量 -m 模式 -f 帧率 -r 方向 -P 端口）\n"
 "  config network              看监听地址与 HTTPS / 明文两个端口\n"
+"  webpass [新密码|clear]     设/清控制台登录密码（网页与命令行共用）\n"
 "  config --local address <IP> port <端口>   指定连哪台设备的哪个端口（另一台手机部署时用）\n"
 "  config --local show         看当前远端目标\n"
 "  config --local clear        改回连本机 127.0.0.1:12569\n"
@@ -3088,7 +3119,7 @@ static int run_cmd(int argc, char **argv);
 
 /* 白名单子命令 */
 static const char *ALLOW[] = {
-	"status", "config", "pair", "passwd", "password", "reset", "network", "net", "remote", "log", "snap", "url", "update-app", "plugin", "obs", "fingerpoint",
+	"status", "config", "pair", "passwd", "password", "reset", "network", "net", "remote", "log", "snap", "url", "update-app", "plugin", "obs", "fingerpoint", "webpass", "loginpass", "wpass",
 	"startservice", "stopservice", "restartservice",
 	"doctor", "help", "?", "-h", "--help", NULL
 };
@@ -3473,6 +3504,7 @@ static int run_cmd(int argc, char **argv)
 		of("%s\n", ERC("用法：camctl record start | stop"));
 		return 2;
 	}
+	if (!strcmp(c, "webpass") || !strcmp(c, "loginpass") || !strcmp(c, "wpass")) return cmd_webpass(argc - 1, argv + 1);
 	if (!strcmp(c, "startservice")) return cmd_service_start();
 	if (!strcmp(c, "stopservice")) return cmd_service_stop();
 	if (!strcmp(c, "restartservice")) {
