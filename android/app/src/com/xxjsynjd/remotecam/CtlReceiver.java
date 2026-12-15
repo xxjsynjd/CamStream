@@ -29,7 +29,16 @@ public class CtlReceiver extends BroadcastReceiver {
                 c.startService(si);
             }
         } catch (Exception e) {
-            DiagLog.log("广播启动前台服务被拒：" + e);
+            DiagLog.log("广播启动前台服务被拒（Android 12+ 后台启动限制）：" + e);
+            try {
+                /* 系统只认「用户可见」的启动：直接把界面拉起来，让 Activity 走正常 FGS 启动 */
+                Intent ui = new Intent(c, MainActivity.class);
+                ui.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                c.startActivity(ui);
+                DiagLog.log("已改为拉起 APP 前台完成启动");
+            } catch (Exception e3) {
+                DiagLog.log("拉起 APP 也失败：" + e3);
+            }
             try {
                 c.startService(new Intent(c, CameraServerService.class));
                 DiagLog.log("降级 startService 已下发");

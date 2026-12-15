@@ -120,7 +120,7 @@ public class CameraServerService extends Service implements HttpServer.Host {
             try {
                 android.app.NotificationManager nm =
                         (android.app.NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-                if (nm != null) nm.notify(1002, buildNotification("后台启动被系统拦截：请授予悬浮窗/电池豁免，或手动打开 APP"));
+                if (nm != null) nm.notify(1002, buildNotification("后台启动被系统拦截 → 点这条通知打开 APP（或在系统里给「显示在其他应用上层」权限）"));
             } catch (Throwable ignored) {}
             return false;
         }
@@ -184,8 +184,15 @@ public class CameraServerService extends Service implements HttpServer.Host {
 
         running = true;
         startWatchdog();
-        startForeground(NOTI_ID, buildNotification(
-                "已启动 · http://" + HttpServer.localIp() + ":" + cfg.port()));
+        boolean fgUp = startForegroundSafe(NOTI_ID, buildNotification(
+                "已启动 · https://" + HttpServer.localIp() + ":" + cfg.port()));
+        if (fgUp) {
+            try {
+                android.app.NotificationManager nm =
+                        (android.app.NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+                if (nm != null) nm.cancel(1002);
+            } catch (Throwable ignored) {}
+        }
     }
 
     private void startCamera() {
