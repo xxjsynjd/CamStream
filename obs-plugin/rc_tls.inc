@@ -13,6 +13,29 @@
  *   结束 → rc_tls_detach(fd)
  */
 
+#ifdef RC_NO_TLS
+/* 没有 mbedTLS 的构建（例如 macOS zig 交叉链）退化成纯明文，
+ * 只认 http://，https:// 会在 rc_tls_attach 里被拒绝并打日志。 */
+static bool rc_tls_attach(rc_sock_t fd, const char *host)
+{
+	(void)fd;
+	blog(LOG_WARNING,
+	     "[remote-camera][TLS] 本构建未内联 mbedTLS，%s 只能走 http://（端口 12568）",
+	     host);
+	return false;
+}
+static void rc_tls_detach(rc_sock_t fd) { (void)fd; }
+static rc_ssize_t rc_io_rd(rc_sock_t fd, void *buf, size_t len)
+{
+	return recv(fd, (char *)buf, (int)len, 0);
+}
+static rc_ssize_t rc_io_wr(rc_sock_t fd, const void *buf, size_t len)
+{
+	return send(fd, (const char *)buf, (int)len, RC_SEND_FLAGS);
+}
+
+#else /* 正常构建：mbedTLS */
+
 #include <mbedtls/ssl.h>
 #include <mbedtls/entropy.h>
 #include <mbedtls/ctr_drbg.h>
@@ -292,3 +315,5 @@ static rc_ssize_t rc_io_wr(rc_sock_t fd, const void *buf, size_t len)
 		return n;
 	}
 }
+
+#endif /* RC_NO_TLS */
