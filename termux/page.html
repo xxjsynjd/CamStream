@@ -2,146 +2,774 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Cache-Control" content="no-store">
-<title>camctl · Camera Stream Service</title>
+<title>Camera Stream Service Console</title>
 <style>
-:root{--bg:#070b10;--fg:#c9d1d9;--dim:#6b7684;--ok:#3fb950;--warn:#d29922;--err:#f85149;--acc:#58a6ff;--line:#1b2430}
-*{box-sizing:border-box}
-html,body{height:100%;margin:0}
-body{background:var(--bg);color:var(--fg);font:13px/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;display:flex;flex-direction:column}
-header{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--line);flex-wrap:wrap}
-.dot{width:8px;height:8px;border-radius:50%;background:var(--dim)}
-.dot.on{background:var(--ok);box-shadow:0 0 8px var(--ok)}
-h1{font-size:13px;margin:0;font-weight:600;letter-spacing:.4px}
-h1 span{color:var(--dim);font-weight:400}
-.st{margin-left:auto;color:var(--dim);font-size:12px}
-.lang{background:#111a24;color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:4px 8px;font-size:12px}
-main{flex:1;overflow:auto;padding:12px 14px;white-space:pre-wrap;word-break:break-word}
-.ln{margin:0}
-.echo{color:var(--acc)}
-.bar{display:flex;gap:8px;padding:8px 14px;border-top:1px solid var(--line);align-items:center;flex-wrap:wrap}
-.bar b{color:var(--ok);font-weight:600}
-input{flex:1;min-width:180px;background:#0d141c;color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:8px 10px;font:inherit;outline:none}
-input:focus{border-color:var(--acc)}
-button{background:#1b2531;color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:7px 10px;font:inherit;cursor:pointer}
-button:hover{border-color:var(--acc)}
-button.go{background:var(--acc);color:#04121f;border-color:var(--acc);font-weight:600}
-.tip{color:var(--dim);font-size:12px;padding:0 14px 10px}
+  :root{
+    --bg:#0d1117; --panel:#161b22; --line:#232a35; --txt:#e6edf3;
+    --dim:#8b949e; --ok:#3fb950; --accent:#2f81f7;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);
+       font:14px/1.6 -apple-system,"Noto Sans SC",system-ui,sans-serif}
+  header{padding:18px 22px;border-bottom:1px solid var(--line);
+         display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+  header h1{font-size:16px;margin:0;font-weight:600;letter-spacing:.5px}
+  .dot{width:8px;height:8px;border-radius:50%;background:var(--dim)}
+  .dot.on{background:var(--ok);box-shadow:0 0 8px var(--ok)}
+  .wrap{padding:20px 22px;display:grid;grid-template-columns:1.4fr 1fr;gap:18px}
+  @media(max-width:820px){.wrap{grid-template-columns:1fr}}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px}
+  .card h2{font-size:13px;color:var(--dim);margin:0 0 12px;font-weight:500;
+           text-transform:uppercase;letter-spacing:.8px}
+  .preview{width:100%;border-radius:8px;background:#000;display:block;min-height:180px}
+  .ctlbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px}
+  .cbtn{background:#21262d;color:#cbd5e1;border:1px solid #303a48;border-radius:6px;
+        padding:7px 12px;font-size:13px;cursor:pointer}
+  .cbtn:hover{background:#2b323c}
+  .cbtn.red{color:#f0a9a9;border-color:#5c3232}
+  .csep{width:1px;height:22px;background:#2c3541}
+  .cmax{font-size:12px;color:#7c8798}
+  .cmsg{font-size:12px;color:#8b93a1;margin-top:8px;min-height:16px;white-space:pre-wrap;word-break:break-all}
+  #zoomVal{width:78px;background:#161b22;color:#e6edf3;border:1px solid #303a48;
+           border-radius:6px;padding:6px 8px;font-size:13px}
+  .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+  .stat{background:#0f141b;border:1px solid var(--line);border-radius:10px;padding:12px}
+  .stat .k{color:var(--dim);font-size:12px}
+  .stat .v{font-size:20px;font-weight:600;margin-top:2px;font-variant-numeric:tabular-nums}
+  .row{display:flex;align-items:center;justify-content:space-between;
+       padding:10px 0;border-bottom:1px dashed var(--line)}
+  .row:last-child{border-bottom:none}
+  label{color:var(--dim)}
+  select,input{background:#0f141b;color:var(--txt);border:1px solid var(--line);
+               border-radius:8px;padding:7px 10px;font-size:13px;min-width:120px}
+  button{background:var(--accent);color:#fff;border:none;border-radius:8px;
+         padding:9px 16px;font-size:13px;cursor:pointer}
+  button:active{opacity:.85}
+  .lang{margin-left:auto;background:#21262d;color:var(--txt);border:1px solid var(--line);
+        border-radius:8px;padding:6px 10px;font-size:12px;min-width:0}
+  .url{font-family:ui-monospace,Menlo,monospace;font-size:12px;color:#79c0ff;
+       word-break:break-all;background:#0f141b;border:1px solid var(--line);
+       border-radius:8px;padding:8px 10px;margin-top:6px}
+  .muted{color:var(--dim);font-size:12px}
 </style>
 </head>
 <body>
+<div id="pairBox" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.72);z-index:99;align-items:center;justify-content:center">
+  <div style="background:#1b1e24;border:1px solid #3a3f47;border-radius:12px;padding:24px;width:330px;color:#e8eaed;font:14px/1.5 system-ui">
+    <h3 style="margin:0 0 6px;font-size:17px">需要配对</h3>
+    <p style="margin:0 0 12px;color:#9aa3ad">在 APP 主界面看 6 位配对码，输入后即进入控制台（8 小时内有效）</p>
+    <input id="pairCode" maxlength="6" inputmode="numeric" style="width:100%;padding:9px;background:#0f1115;border:1px solid #3a3f47;border-radius:8px;color:#fff;font-size:20px;letter-spacing:7px;text-align:center" placeholder="000000">
+    <div id="pairMsg" style="color:#ff8a8a;min-height:18px;margin:8px 0"></div>
+    <button id="pairBtn" style="width:100%;padding:10px;background:#3b82f6;border:0;border-radius:8px;color:#fff;font-size:15px">配对并进入</button>
+  </div>
+</div>
+<div id="askBox" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.75);z-index:100;align-items:center;justify-content:center">
+  <div style="background:#1b1e24;border:1px solid #3a3f47;border-radius:12px;padding:24px;width:330px;color:#e8eaed;font:14px/1.5 system-ui">
+    <h3 id="askTitle" style="margin:0 0 6px;font-size:17px">配置口令</h3>
+    <p id="askMsg" style="margin:0 0 12px;color:#9aa3ad"></p>
+    <input id="askInput" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false"
+           style="width:100%;padding:9px;background:#0f1115;border:1px solid #3a3f47;border-radius:8px;color:#fff;font-size:18px;letter-spacing:2px;text-align:center" placeholder="••••••••">
+    <div style="display:flex;gap:10px;margin-top:12px">
+      <button id="askCancel" style="flex:1;padding:10px;background:#2a2f38;border:0;border-radius:8px;color:#e8eaed;font-size:15px">取消</button>
+      <button id="askOk" style="flex:1;padding:10px;background:#3b82f6;border:0;border-radius:8px;color:#fff;font-size:15px">确定</button>
+    </div>
+  </div>
+</div>
+<div id="waitBox" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.82);z-index:101;align-items:center;justify-content:center">
+  <div style="background:#1b1e24;border:1px solid #3a3f47;border-radius:12px;padding:22px;width:320px;color:#e8eaed;font:14px/1.6 system-ui;text-align:center">
+    <div id="waitMsg" style="margin-bottom:8px"></div>
+    <div style="color:#7d8794;font-size:12px">在设备上完成系统验证后会自动继续…</div>
+  </div>
+</div>
 <header>
   <span class="dot" id="dot"></span>
-  <h1>camctl <span>· Camera Stream Service</span></h1>
-  <span class="st" id="st">--</span>
-  <select class="lang" id="lang">
-    <option value="zh">中文</option><option value="en">English</option>
-    <option value="ru">Русский</option><option value="fr">Français</option>
-    <option value="ja">日本語</option><option value="de">Deutsch</option>
-    <option value="es">Español</option><option value="pt">Português</option>
+  <h1>Camera Stream Service Console</h1>
+  <span class="muted" id="hdr" data-t="connecting">连接中…</span>
+  <select class="lang" id="langSel" title="Language">
+    <option value="zh">中文</option>
+    <option value="en">English</option>
+    <option value="ru">Русский</option>
+    <option value="fr">Français</option>
+    <option value="ja">日本語</option>
+    <option value="de">Deutsch</option>
+    <option value="es">Español</option>
+    <option value="pt">Português</option>
   </select>
 </header>
-<main id="out"></main>
-<div class="bar">
-  <b>$</b>
-  <input id="in" autocomplete="off" spellcheck="false" placeholder="输入命令，回车执行；help 看用法">
-  <button class="go" id="run">执行</button>
-  <button data-cmd="status">status</button>
-  <button data-cmd="log -n 80">log</button>
-  <button data-cmd="snap -n 1">snap</button>
-  <button data-cmd="update-app --check">update</button>
-  <button data-cmd="plugin check">plugin</button>
+
+<div class="wrap">
+  <div>
+    <div class="card" style="margin-bottom:18px">
+      <h2 data-t="preview">实时画面</h2>
+      <div style="position:relative">
+        <img class="preview" id="preview" alt="preview">
+        <div id="previewLock" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:#0b0d11;color:#9aa3ad;font-size:14px;text-align:center;padding:20px;border-radius:8px;line-height:1.7">输入配置口令后显示画面</div>
+      </div>
+      <div class="ctlbar">
+        <button id="bFreeze" class="cbtn">冻结</button>
+        <button id="bUnfreeze" class="cbtn">解冻</button>
+        <span class="csep"></span>
+        <button id="bZoomOut" class="cbtn">−</button>
+        <input id="zoomVal" type="number" step="0.1" min="1" value="1.0">
+        <button id="bZoomIn" class="cbtn">＋</button>
+        <button id="bZoomSet" class="cbtn">应用倍数</button>
+        <span class="cmax" id="zoomMax">max ?x</span>
+        <span class="csep"></span>
+        <button id="bShot" class="cbtn">拍照</button>
+        <button id="bRecStart" class="cbtn">开始录像</button>
+        <button id="bRecStop" class="cbtn red">停止录像</button>
+      </div>
+      <div id="ctlMsg" class="cmsg"></div>
+    </div>
+
+    <div class="card">
+      <h2 data-t="status">运行状态</h2>
+      <div class="stats">
+        <div class="stat"><div class="k" data-t="fps">帧率</div><div class="v" id="fps">–</div></div>
+        <div class="stat"><div class="k" data-t="res">分辨率</div><div class="v" id="res">–</div></div>
+        <div class="stat"><div class="k" data-t="clients">在线客户端</div><div class="v" id="clients">–</div></div>
+        <div class="stat"><div class="k" data-t="frames">已出帧</div><div class="v" id="frames">–</div></div>
+        <div class="stat"><div class="k" data-t="size">单帧大小</div><div class="v" id="size">–</div></div>
+        <div class="stat"><div class="k" data-t="uptime">运行时长</div><div class="v" id="uptime">–</div></div>
+      </div>
+    </div>
+  </div>
+
+  <div>
+    <div class="card" style="margin-bottom:18px">
+      <h2 data-t="params">画面参数</h2>
+      <div class="row">
+        <label data-t="cam">摄像头</label>
+        <select id="cam">
+          <option value="0" data-t="camBack">后摄（id 0）</option>
+          <option value="1" data-t="camFront">前摄（id 1）</option>
+        </select>
+      </div>
+      <div class="row">
+        <label data-t="res">分辨率</label>
+        <select id="preset">
+          <option value="480p">480p</option>
+          <option value="720p">720p</option>
+          <option value="1080p">1080p</option>
+          <option value="max" data-t="max">最高</option>
+        </select>
+      </div>
+      <div class="row">
+        <label>JPEG</label>
+        <input id="quality" type="number" min="30" max="100" step="5" style="width:90px">
+      </div>
+      <div class="row">
+        <label data-t="mode">采集模式</label>
+        <select id="mode">
+          <option value="yuv" data-t="modeYuv">YUV 转码（稳，推荐）</option>
+          <option value="jpeg" data-t="modeJpeg">HAL 直出 JPEG（快，部分机型会崩）</option>
+        </select>
+      </div>
+      <div class="row">
+        <label data-t="rot">画面方向</label>
+        <select id="rot">
+          <option value="auto" data-t="rotAuto">自动（按传感器）</option>
+          <option value="0">0°</option>
+          <option value="90" data-t="rot90">90° 顺时针</option>
+          <option value="180">180°</option>
+          <option value="270" data-t="rot270">270° 顺时针</option>
+        </select>
+      </div>
+      <div class="row">
+        <label data-t="maxfps">帧率上限</label>
+        <select id="maxfps">
+          <option value="5">5 fps</option>
+          <option value="10">10 fps</option>
+          <option value="15">15 fps</option>
+          <option value="20">20 fps</option>
+          <option value="30">30 fps</option>
+        </select>
+      </div>
+      <div class="row">
+        <label data-t="port">端口</label>
+        <input id="port" type="number" min="1024" max="65535" style="width:100px">
+      </div>
+      <div style="margin-top:14px;display:flex;gap:10px">
+        <button id="applyBtn" data-t="apply">应用</button>
+        <button id="reloadBtn" style="background:#21262d" data-t="reload">刷新</button>
+      </div>
+      <p class="muted" style="margin-bottom:0" data-t="tip">改摄像头 / 分辨率 / 质量 / 模式 / 帧率 / 方向会重启采集，画面会黑一下，属正常。</p>
+    </div>
+
+    <div class="card">
+      <h2 data-t="access">接入地址</h2>
+      <div class="muted" data-t="obsHint">OBS → 添加源 → Camera Streaming Service</div>
+      <div class="url" id="obsUrl">–</div>
+      <div class="muted" style="margin-top:10px" data-t="snap">单张快照（调试用）</div>
+      <div class="url" id="snapUrl">–</div>
+    </div>
+  </div>
 </div>
-<div class="tip" id="tip"></div>
+
 <script>
-var TXT = {
-  zh:{ph:"输入命令，回车执行；help 看用法",run:"执行",tip:"只在本机监听，局域网内其它设备打不开；命令与 Termux 里的 camctl 二进制完全一致。",up:"↑/↓ 翻历史"},
-  en:{ph:"Type a command, Enter to run; help for usage",run:"Run",tip:"Localhost only — not reachable from other devices on the LAN. Same commands as the camctl binary in Termux.",up:"↑/↓ history"},
-  ru:{ph:"Введите команду, Enter — выполнить; help — справка",run:"Выполнить",tip:"Слушает только localhost; с других устройств в сети недоступно. Команды те же, что у бинарника camctl в Termux.",up:"↑/↓ история"},
-  fr:{ph:"Tapez une commande, Entrée pour exécuter ; help pour l’aide",run:"Exécuter",tip:"Écoute uniquement en localhost, inaccessible depuis les autres appareils du réseau. Mêmes commandes que le binaire camctl dans Termux.",up:"↑/↓ historique"},
-  ja:{ph:"コマンドを入力して Enter。help で使い方",run:"実行",tip:"localhost のみ待ち受け。LAN 上の他端末からは開けません。コマンドは Termux の camctl バイナリと同じです。",up:"↑/↓ 履歴"},
-  de:{ph:"Befehl eingeben, Enter zum Ausführen; help für Hilfe",run:"Ausführen",tip:"Lauscht nur auf localhost, von anderen Geräten im LAN nicht erreichbar. Befehle wie das camctl-Binary in Termux.",up:"↑/↓ Verlauf"},
-  es:{ph:"Escribe un comando, Enter para ejecutar; help para ayuda",run:"Ejecutar",tip:"Escucha solo en localhost; no accesible desde otros equipos de la red. Los mismos comandos que el binario camctl en Termux.",up:"↑/↓ historial"},
-  pt:{ph:"Digite um comando, Enter para executar; help para ajuda",run:"Executar",tip:"Escuta apenas em localhost; inacessível de outros aparelhos da rede. Os mesmos comandos do binário camctl no Termux.",up:"↑/↓ histórico"}
-};
-var LANG = "zh";
-var hist = [], hi = -1;
+/* ---- 通道身份：网页用配对换来的 token，改配置再叠一层口令 ---- */
+var WEB_TOKEN = "", CAM_PASS = "", SERVER_PASS = false;
+try { WEB_TOKEN = localStorage.getItem("camstream.web") || ""; } catch (e) {}
 
-function pick(){
-  try {
-    var s = localStorage.getItem("camctl_lang");
-    if (s && TXT[s]) return s;
-    var n = (navigator.languages && navigator.languages[0]) || navigator.language || "en";
-    n = String(n).toLowerCase();
-    var all = ["zh","en","ru","fr","ja","de","es","pt"];
-    for (var i=0;i<all.length;i++) if (n.indexOf(all[i])===0) return all[i];
-  } catch(e){}
-  return "zh";
+function api(url, opt){
+  opt = opt || {};
+  opt.cache = "no-store";
+  var h = opt.headers || {};
+  if (WEB_TOKEN) h["X-Web-Token"] = WEB_TOKEN;
+  if (CAM_PASS) h["X-Cam-Pass"] = CAM_PASS;
+  var mb = manifestB64();
+  if (mb) h["X-Cam-Manifest"] = mb;      /* 清单一起带上，状态/配置才有资格读 */
+  opt.headers = h;
+  return fetch(url, opt);
 }
 
-function apply(){
-  var t = TXT[LANG] || TXT.zh;
-  document.getElementById("in").placeholder = t.ph;
-  document.getElementById("run").textContent = t.run;
-  document.getElementById("tip").textContent = t.tip + "  " + t.up;
-  document.getElementById("lang").value = LANG;
-  try { localStorage.setItem("camctl_lang", LANG); } catch(e){}
+var PASS_INITED = false;
+/* 口令不落浏览器沙箱：每次打开/刷新页面都要重新输一次 */
+try { sessionStorage.removeItem("camstream.pass"); } catch (e) {}
+
+/* 进控制台（登录视角）就要口令，不是等到点「应用」 */
+function ensurePass(){
+  if (PASS_INITED) return;
+  PASS_INITED = true;
+  if (!SERVER_PASS) { PASS_OK = true; startPreview(); return; }
+  if (CAM_PASS) return;
+  setPreviewLock("需要口令，画面已隐藏");
+  askSecret("这台设备设了配置口令，进入控制台前先输入：").then(function(p){
+    if (!p) { setPreviewLock("未输入口令，画面已隐藏"); return; }
+    CAM_PASS = p;
+    api("/api/pass/check").then(function(r){ return r.json(); }).then(function(j){
+      if (j && j.ok) {
+        PASS_OK = true;
+        startPreview();
+      } else {
+        CAM_PASS = ""; PASS_OK = false;
+        try { sessionStorage.removeItem("camstream.pass"); } catch (e) {}
+        setPreviewLock("口令错误，画面已隐藏");
+        alert("口令不对，请重新打开页面再输");
+      }
+    }).catch(function(){ CAM_PASS = ""; PASS_OK = false; setPreviewLock("口令校验失败，画面已隐藏"); });
+  });
 }
 
-function out(text, cls){
-  var m = document.getElementById("out");
-  var d = document.createElement("div");
-  d.className = "ln" + (cls ? " " + cls : "");
-  d.textContent = text;
-  m.appendChild(d);
-  m.scrollTop = m.scrollHeight;
+/* 画面门禁：没口令或口令错，预览区不拉流、只显示锁定文案 */
+var PASS_OK = false;
+function setPreviewLock(msg){
+  var img = document.getElementById("preview");
+  var lk = document.getElementById("previewLock");
+  try { img.removeAttribute("src"); } catch (e) {}
+  if (lk) { lk.textContent = msg || "输入配置口令后显示画面"; lk.style.display = "flex"; }
+}
+function startPreview(){
+  if (!PASS_OK) { return; }
+  var img = document.getElementById("preview");
+  var lk = document.getElementById("previewLock");
+  if (lk) lk.style.display = "none";
+  img.src = "/video?t=" + Date.now() + manifestParam() + (WEB_TOKEN ? ("&wt=" + WEB_TOKEN) : "");
 }
 
-function exec(cmd){
-  cmd = (cmd || "").trim();
-  if (!cmd) return;
-  out("$ " + cmd, "echo");
-  hist.push(cmd); hi = -1;
-  var req = new XMLHttpRequest();
-  req.open("POST", "/exec", true);
-  req.onload = function(){ out(req.responseText || "(无输出)"); };
-  req.onerror = function(){ out("请求失败：控制端还在跑吗？"); };
-  req.send(cmd);
-}
-
-function poll(){
-  try {
-    var r = new XMLHttpRequest();
-    r.open("GET", "/api/status", true);
-    r.timeout = 4000;
-    r.onload = function(){
-      try {
-        var j = JSON.parse(r.responseText);
-        document.getElementById("dot").className = "dot" + (j.running ? " on" : "");
-        document.getElementById("st").textContent = j.running
-          ? (j.ip + ":" + j.port + "  " + j.width + "x" + j.height + "  " + j.fps + "fps  " + j.clients + "c")
-          : "offline";
-      } catch(e){}
+/* 口令输入走自定义遮罩：输入框 type=password，界面上不再出现明文 */
+function askSecret(msg, title){
+  return new Promise(function(resolve){
+    var box = document.getElementById("askBox");
+    var inp = document.getElementById("askInput");
+    var ok = document.getElementById("askOk");
+    var cc = document.getElementById("askCancel");
+    document.getElementById("askMsg").textContent = msg || "";
+    var tt = document.getElementById("askTitle");
+    if (tt) tt.textContent = title || "配置口令";
+    inp.value = "";
+    box.style.display = "flex";
+    setTimeout(function(){ try{ inp.focus(); }catch(e){} }, 50);
+    function done(v){
+      box.style.display = "none";
+      inp.value = "";
+      ok.onclick = null; cc.onclick = null;
+      inp.onkeydown = null;
+      resolve(v || "");
+    }
+    ok.onclick = function(){ done(inp.value); };
+    cc.onclick = function(){ done(""); };
+    inp.onkeydown = function(e){
+      if (e.key === "Enter") { e.preventDefault(); done(inp.value); }
+      else if (e.key === "Escape") { e.preventDefault(); done(""); }
     };
-    r.send();
-  } catch(e){}
+  });
 }
 
-LANG = pick(); apply();
-document.getElementById("lang").onchange = function(){ LANG = this.value; apply(); };
-document.getElementById("run").onclick = function(){ exec(document.getElementById("in").value); document.getElementById("in").value = ""; };
-document.getElementById("in").onkeydown = function(e){
-  if (e.key === "Enter") { exec(this.value); this.value = ""; }
-  else if (e.key === "ArrowUp") { if (hist.length) { hi = hi < 0 ? hist.length-1 : Math.max(0, hi-1); this.value = hist[hi]; e.preventDefault(); } }
-  else if (e.key === "ArrowDown") { if (hi >= 0) { hi = Math.min(hist.length-1, hi+1); this.value = hist[hi]; if (hi === hist.length-1) hi = -1; e.preventDefault(); } }
-};
-var btns = document.querySelectorAll("[data-cmd]");
-for (var i=0;i<btns.length;i++){
-  btns[i].onclick = function(){ exec(this.getAttribute("data-cmd")); };
+function showPair(){
+  document.getElementById("pairBox").style.display = "flex";
+  setTimeout(function(){ try{ document.getElementById("pairCode").focus(); }catch(e){} }, 50);
 }
-out("camctl 网页控制端就绪。输入 help 查看用法。");
-poll(); setInterval(poll, 2000);
+
+function doPair(){
+  var code = (document.getElementById("pairCode").value || "").trim();
+  var msg = document.getElementById("pairMsg");
+  if (!/^[0-9A-Za-z]{6}$/.test(code)) { msg.textContent = "请输入 6 位配对码"; return; }
+  msg.style.color = "#9aa3ad"; msg.textContent = "配对中…";
+  fetch("/api/web/pair?pair=" + encodeURIComponent(code), {cache:"no-store"}).then(function(r){
+    return r.text();
+  }).then(function(t){
+    var line = (t.split("\n") || []).filter(function(x){ return x.indexOf("token=") === 0; })[0];
+    if (!line) { msg.style.color = "#ff8a8a"; msg.textContent = t.trim() || "配对失败"; return; }
+    WEB_TOKEN = line.slice(6).trim();
+    try { localStorage.setItem("camstream.web", WEB_TOKEN); } catch (e) {}
+    document.getElementById("pairBox").style.display = "none";
+    msg.textContent = "";
+    cfgLoaded = false; PASS_INITED = false; refresh();
+  }).catch(function(){ msg.style.color = "#ff8a8a"; msg.textContent = "服务无响应"; });
+}
+
+var I18N = {
+  zh: {
+    connecting:"连接中…", running:"运行中", notRunning:"未运行", dead:"服务无响应",
+    preview:"实时画面", status:"运行状态", fps:"帧率", res:"分辨率",
+    clients:"在线客户端", frames:"已出帧", size:"单帧大小", uptime:"运行时长",
+    params:"画面参数", cam:"摄像头", camBack:"后摄（id 0）", camFront:"前摄（id 1）",
+    max:"最高", mode:"采集模式", modeYuv:"YUV 转码（稳，推荐）",
+    modeJpeg:"HAL 直出 JPEG（快，部分机型会崩）", rot:"画面方向",
+    rotAuto:"自动（按传感器）", rot90:"90° 顺时针", rot270:"270° 顺时针",
+    maxfps:"帧率上限", port:"端口", apply:"应用", reload:"刷新",
+    tip:"换摄像头 / 分辨率 / 模式会重建采集（画面黑一下）；改质量 / 帧率 / 方向是热更新，不黑屏。USB 相机在设备下拉里。",
+    access:"接入地址", obsHint:"OBS → 添加源 → Camera Streaming Service",
+    snap:"单张快照（调试用）"
+  },
+  en: {
+    connecting:"Connecting…", running:"Running", notRunning:"Not running", dead:"No response",
+    preview:"Live view", status:"Status", fps:"FPS", res:"Resolution",
+    clients:"Clients", frames:"Frames", size:"Frame size", uptime:"Uptime",
+    params:"Capture settings", cam:"Camera", camBack:"Back (id 0)", camFront:"Front (id 1)",
+    max:"Max", mode:"Capture mode", modeYuv:"YUV transcode (stable, recommended)",
+    modeJpeg:"Direct HAL JPEG (fast, may crash on some phones)", rot:"Rotation",
+    rotAuto:"Auto (sensor)", rot90:"90° clockwise", rot270:"270° clockwise",
+    maxfps:"FPS limit", port:"Port", apply:"Apply", reload:"Refresh",
+    tip:"Switching camera / resolution / mode rebuilds capture (brief blink); quality / FPS / rotation are hot-applied without a blink. USB cameras appear in the dropdown.",
+    access:"Endpoints", obsHint:"OBS → add source → Camera Streaming Service",
+    snap:"Single snapshot (debug)"
+  },
+  ru: {
+    connecting:"Подключение…", running:"Работает", notRunning:"Остановлено", dead:"Нет отклика",
+    preview:"Изображение", status:"Состояние", fps:"Кадр/с", res:"Разрешение",
+    clients:"Клиенты", frames:"Кадров выдано", size:"Размер кадра", uptime:"Время работы",
+    params:"Параметры съёмки", cam:"Камера", camBack:"Задняя (id 0)", camFront:"Передняя (id 1)",
+    max:"Максимум", mode:"Режим захвата", modeYuv:"YUV-перекодирование (стабильно, рекомендуется)",
+    modeJpeg:"JPEG напрямую из HAL (быстро, на части телефонов падает)", rot:"Ориентация",
+    rotAuto:"Авто (по датчику)", rot90:"90° по часовой", rot270:"270° по часовой",
+    maxfps:"Предел кадр/с", port:"Порт", apply:"Применить", reload:"Обновить",
+    tip:"Смена камеры / разрешения / качества / режима / кадров / ориентации перезапускает захват, изображение мигнёт — это нормально.",
+    access:"Адреса доступа", obsHint:"OBS → добавить источник → Camera Streaming Service",
+    snap:"Одиночный снимок (для отладки)"
+  },
+  fr: {
+    connecting:"Connexion…", running:"En cours", notRunning:"Arrêté", dead:"Aucune réponse",
+    preview:"Aperçu", status:"État", fps:"i/s", res:"Résolution",
+    clients:"Clients", frames:"Images", size:"Taille d’image", uptime:"Durée",
+    params:"Paramètres de capture", cam:"Caméra", camBack:"Arrière (id 0)", camFront:"Avant (id 1)",
+    max:"Max", mode:"Mode de capture", modeYuv:"Transcodage YUV (stable, recommandé)",
+    modeJpeg:"JPEG direct du HAL (rapide, peut planter sur certains téléphones)", rot:"Orientation",
+    rotAuto:"Auto (capteur)", rot90:"90° horaire", rot270:"270° horaire",
+    maxfps:"Limite i/s", port:"Port", apply:"Appliquer", reload:"Rafraîchir",
+    tip:"Changer la caméra / la résolution / la qualité / le mode / les i/s / l’orientation relance la capture ; l’aperçu clignote un instant, c’est normal.",
+    access:"Adresses d’accès", obsHint:"OBS → ajouter une source → Camera Streaming Service",
+    snap:"Instantané unique (débogage)"
+  },
+  ja: {
+    connecting:"接続中…", running:"実行中", notRunning:"停止中", dead:"応答なし",
+    preview:"プレビュー", status:"状態", fps:"fps", res:"解像度",
+    clients:"接続クライアント", frames:"出力フレーム", size:"フレームサイズ", uptime:"稼働時間",
+    params:"撮影設定", cam:"カメラ", camBack:"背面（id 0）", camFront:"前面（id 1）",
+    max:"最大", mode:"撮影モード", modeYuv:"YUV 変換（安定・推奨）",
+    modeJpeg:"HAL 直接 JPEG（高速・一部機種で落ちる）", rot:"向き",
+    rotAuto:"自動（センサー）", rot90:"90° 時計回り", rot270:"270° 時計回り",
+    maxfps:"fps 上限", port:"ポート", apply:"適用", reload:"更新",
+    tip:"カメラ / 解像度 / 品質 / モード / fps / 向きを変えると撮影が再起動し、プレビューが一瞬暗くなります（正常）。",
+    access:"接続先", obsHint:"OBS → ソースを追加 → Camera Streaming Service",
+    snap:"単発スナップショット（デバッグ用）"
+  },
+  de: {
+    connecting:"Verbinden…", running:"Läuft", notRunning:"Nicht gestartet", dead:"Keine Antwort",
+    preview:"Vorschau", status:"Status", fps:"FPS", res:"Auflösung",
+    clients:"Clients", frames:"Bilder", size:"Bildgröße", uptime:"Laufzeit",
+    params:"Aufnahmeeinstellungen", cam:"Kamera", camBack:"Hinten (id 0)", camFront:"Vorne (id 1)",
+    max:"Maximum", mode:"Aufnahmemodus", modeYuv:"YUV-Transkodierung (stabil, empfohlen)",
+    modeJpeg:"JPEG direkt aus dem HAL (schnell, stürzt auf manchen Geräten ab)", rot:"Ausrichtung",
+    rotAuto:"Auto (Sensor)", rot90:"90° im Uhrzeigersinn", rot270:"270° im Uhrzeigersinn",
+    maxfps:"FPS-Limit", port:"Port", apply:"Anwenden", reload:"Aktualisieren",
+    tip:"Ein Wechsel von Kamera / Auflösung / Qualität / Modus / FPS / Ausrichtung startet die Aufnahme neu, die Vorschau blinkt kurz – das ist normal.",
+    access:"Zugriffsadressen", obsHint:"OBS → Quelle hinzufügen → Camera Streaming Service",
+    snap:"Einzelaufnahme (Debug)"
+  },
+  es: {
+    connecting:"Conectando…", running:"En ejecución", notRunning:"Detenido", dead:"Sin respuesta",
+    preview:"Vista previa", status:"Estado", fps:"FPS", res:"Resolución",
+    clients:"Clientes", frames:"Fotogramas", size:"Tamaño de fotograma", uptime:"Tiempo activo",
+    params:"Ajustes de captura", cam:"Cámara", camBack:"Trasera (id 0)", camFront:"Delantera (id 1)",
+    max:"Máx.", mode:"Modo de captura", modeYuv:"Transcodificación YUV (estable, recomendado)",
+    modeJpeg:"JPEG directo del HAL (rápido, puede fallar en algunos móviles)", rot:"Orientación",
+    rotAuto:"Auto (sensor)", rot90:"90° horario", rot270:"270° horario",
+    maxfps:"Límite de FPS", port:"Puerto", apply:"Aplicar", reload:"Actualizar",
+    tip:"Cambiar cámara / resolución / calidad / modo / FPS / orientación reinicia la captura; la vista previa parpadea un instante, es normal.",
+    access:"Direcciones de acceso", obsHint:"OBS → añadir fuente → Camera Streaming Service",
+    snap:"Instantánea única (depuración)"
+  },
+  pt: {
+    connecting:"Conectando…", running:"Em execução", notRunning:"Parado", dead:"Sem resposta",
+    preview:"Pré-visualização", status:"Estado", fps:"FPS", res:"Resolução",
+    clients:"Clientes", frames:"Quadros", size:"Tamanho do quadro", uptime:"Tempo ativo",
+    params:"Parâmetros de captura", cam:"Câmera", camBack:"Traseira (id 0)", camFront:"Frontal (id 1)",
+    max:"Máx.", mode:"Modo de captura", modeYuv:"Transcodificação YUV (estável, recomendado)",
+    modeJpeg:"JPEG direto do HAL (rápido, pode travar em alguns aparelhos)", rot:"Orientação",
+    rotAuto:"Auto (sensor)", rot90:"90° horário", rot270:"270° horário",
+    maxfps:"Limite de FPS", port:"Porta", apply:"Aplicar", reload:"Atualizar",
+    tip:"Trocar câmera / resolução / qualidade / modo / FPS / orientação reinicia a captura; a prévia pisca por um instante, é normal.",
+    access:"Endereços de acesso", obsHint:"OBS → adicionar fonte → Camera Streaming Service",
+    snap:"Instantâneo único (depuração)"
+  }
+};
+
+var LANGS = ["zh","en","ru","fr","ja","de","es","pt"];
+var LANG = "en";
+
+function pickLang(list){
+  try {
+    for (var i = 0; i < list.length; i++) {
+      var c = String(list[i] || "").toLowerCase();
+      for (var j = 0; j < LANGS.length; j++) {
+        if (c.indexOf(LANGS[j]) === 0) return LANGS[j];
+      }
+      if (c.indexOf("zh") === 0) return "zh";
+    }
+  } catch (e) {}
+  return "en";
+}
+
+(function initLang(){
+  try {
+    var saved = localStorage.getItem("css_lang");
+    if (saved && I18N[saved]) { LANG = saved; return; }
+  } catch (e) {}
+  var list = [];
+  try {
+    if (navigator.languages && navigator.languages.length) list = navigator.languages;
+    else list = [navigator.language || navigator.userLanguage || "en"];
+  } catch (e) { list = ["en"]; }
+  LANG = pickLang(list);
+  if (!I18N[LANG]) LANG = "en";
+})();
+
+function T(k){
+  var d = I18N[LANG] || I18N.en;
+  var v = d ? d[k] : undefined;
+  if (v === undefined) {
+    var e = I18N.en[k];
+    return e !== undefined ? e : k;
+  }
+  return v;
+}
+
+function applyLang(){
+  try {
+    var tag = {zh:"zh-CN",en:"en",ru:"ru",fr:"fr",ja:"ja",de:"de",es:"es",pt:"pt"};
+    document.documentElement.lang = tag[LANG] || "en";
+    var els = document.querySelectorAll("[data-t]");
+    for (var i = 0; i < els.length; i++) {
+      var k = els[i].getAttribute("data-t");
+      els[i].textContent = T(k);
+    }
+    var s = document.getElementById("langSel");
+    if (s) s.value = LANG;
+    try { localStorage.setItem("css_lang", LANG); } catch (e) {}
+  } catch (e) {}
+}
+
+function switchLang(code){
+  if (code && I18N[code]) LANG = code;
+  applyLang();
+  try { refresh(); } catch (e) {}
+}
+
+var cfgLoaded = false;
+var camListLoaded = false;
+
+function ensureCamOption(id){
+  var sel = document.getElementById("cam");
+  for(var i=0;i<sel.options.length;i++)
+    if(sel.options[i].value === String(id)) return;
+  var o = document.createElement("option");
+  o.value = String(id);
+  o.textContent = "摄像头（id " + id + "）";
+  sel.appendChild(o);
+}
+
+/* 拉服务端设备列表：内置前后摄 + USB 外接相机（LENS_FACING_EXTERNAL） */
+function loadCameras(){
+  api("/cameras").then(function(r){ return r.json(); }).then(function(list){
+    if(!list || !list.length) return;
+    var sel = document.getElementById("cam");
+    var cur = sel.value;
+    sel.innerHTML = "";
+    list.forEach(function(c){
+      var o = document.createElement("option");
+      o.value = String(c.id);
+      var lab = c.label || ("摄像头 " + c.id);
+      o.textContent = lab + "（id " + c.id + "）";
+      sel.appendChild(o);
+    });
+    if(cur) ensureCamOption(cur);
+    sel.value = cur;
+    camListLoaded = true;
+    cfgLoaded = false;
+  }).catch(function(){});
+}
+
+
+function fmtUp(s){
+  s = s|0;
+  var h = (s/3600)|0, m = ((s%3600)/60)|0, ss = s%60;
+  return (h? h+":" : "") + String(m).padStart(2,"0") + ":" + String(ss).padStart(2,"0");
+}
+
+function refresh(){
+  api("/api/status").then(function(r){
+    if (r.status === 401) { WEB_TOKEN = ""; try{ localStorage.removeItem("camstream.web"); }catch(e){} showPair(); throw new Error("pair"); }
+    return r.json();
+  }).then(function(j){
+    SERVER_PASS = !!j.pass;
+    ensurePass();
+    document.getElementById("dot").className = "dot" + (j.running? " on":"");
+    document.getElementById("hdr").textContent = j.running
+      ? (T("running") + " · " + j.ip + ":" + j.port)
+      : T("notRunning");
+    document.getElementById("fps").textContent = j.fps + " fps";
+    document.getElementById("res").textContent = j.width + "×" + j.height;
+    document.getElementById("clients").textContent = j.clients;
+    document.getElementById("frames").textContent = j.frames;
+    document.getElementById("size").textContent = (j.jpegBytes/1024).toFixed(0) + " KB";
+    document.getElementById("uptime").textContent = fmtUp(j.uptime);
+    document.getElementById("obsUrl").textContent = "http://" + j.ip + ":" + j.port + "/video";
+    document.getElementById("snapUrl").textContent = "http://" + j.ip + ":" + j.port + "/snapshot";
+
+    if(!cfgLoaded){
+      ensureCamOption(j.camera);
+      document.getElementById("cam").value = String(j.camera);
+      document.getElementById("preset").value = j.preset;
+      document.getElementById("quality").value = j.quality;
+      document.getElementById("port").value = j.port;
+      document.getElementById("mode").value = j.mode || "yuv";
+      document.getElementById("maxfps").value = String(j.maxfps || 15);
+      document.getElementById("rot").value = j.rotation || "auto";
+      cfgLoaded = true;
+    }
+  }).catch(function(e){
+    document.getElementById("hdr").textContent = T("dead");
+  });
+}
+
+function manifestB64(){
+  try{
+    var e = localStorage.getItem("camstream.manifest.enc");   /* 密文形态：base64 凭据，界面不出现明文 */
+    if(e) return e;
+    var t = localStorage.getItem("camstream.manifest");       /* 旧版明文，读到就转密文并抹掉 */
+    if(t && t.indexOf("camstream-manifest")>=0){
+      var b = btoa(unescape(encodeURIComponent(t)));
+      localStorage.setItem("camstream.manifest.enc", b);
+      localStorage.removeItem("camstream.manifest");
+      return b;
+    }
+  }catch(e){}
+  return "";
+}
+
+function manifestParam(){
+  var b = manifestB64();
+  return b ? ("&m=" + encodeURIComponent(b)) : "";
+}
+
+function importManifest(file){
+  var fr = new FileReader();
+  fr.onload = function(){
+    var t = String(fr.result || "");
+    if(t.indexOf("camstream-manifest") < 0){ alert("凭据无效：内容不符合格式"); return; }
+    var b = "";
+    try{ b = btoa(unescape(encodeURIComponent(t))); }catch(e){ alert("凭据无法编码"); return; }
+    try{ localStorage.setItem("camstream.manifest.enc", b); localStorage.removeItem("camstream.manifest"); }catch(e){}
+    alert("凭据已写入沙箱（密文）\n" + b.slice(0,16) + "…" + b.slice(-8));
+    startPreview();
+  };
+  fr.readAsText(file);
+}
+
+/* 写操作每次都验本人：不因为本次会话已登录就免验 */
+function applyCfg(){
+  if (SERVER_PASS) {
+    askSecret("改配置要验证本人，请输入配置口令：", "改配置验证").then(function(p){
+      if (!p) return;
+      CAM_PASS = p;
+      applyCfgSend();
+    });
+    return;
+  }
+  applyCfgSend();
+}
+
+function applyCfgSend(){
+  var q = new URLSearchParams({
+    cam: document.getElementById("cam").value,
+    preset: document.getElementById("preset").value,
+    quality: document.getElementById("quality").value,
+    mode: document.getElementById("mode").value,
+    fps: document.getElementById("maxfps").value,
+    rot: document.getElementById("rot").value,
+    port: document.getElementById("port").value
+  });
+  api("/api/config?" + q.toString()).then(function(r){
+    if (r.status === 401 || r.status === 403) {
+      var txt = "";
+      return r.text().then(function(t){
+        txt = t || "";
+        if (txt.indexOf("pass") >= 0) {
+          CAM_PASS = ""; PASS_INITED = false;
+          try { sessionStorage.removeItem("camstream.pass"); } catch (e) {}
+          alert("口令不对，请重输");
+        }
+        else { WEB_TOKEN = ""; try{ localStorage.removeItem("camstream.web"); }catch(e){} showPair(); }
+      });
+    }
+    cfgLoaded = false;
+    setTimeout(function(){ startPreview(); }, 800);
+    setTimeout(refresh, 1000);
+  }).catch(function(){});
+}
+
+function ctl(op, v){
+  var u = "/api/ctl?op=" + op + (v!==undefined && v!==null ? "&v=" + encodeURIComponent(v) : "");
+  api(u).then(function(r){ return r.text(); }).then(function(t){
+    document.getElementById("ctlMsg").textContent = t;
+    try{
+      var o = JSON.parse(t);
+      if(o.max !== undefined) document.getElementById("zoomMax").textContent = "max " + Number(o.max).toFixed(1) + "x";
+      if(o.zoom !== undefined) document.getElementById("zoomVal").value = Number(o.zoom).toFixed(2);
+      if(o.path) document.getElementById("ctlMsg").textContent = "文件 " + o.path;
+    }catch(e){}
+  }).catch(function(e){ document.getElementById("ctlMsg").textContent = "命令失败 " + e; });
+}
+
+document.getElementById("langSel").onchange = function(){ switchLang(this.value); };
+/* 重置口令：先让设备弹系统原生锁屏验证，通过后拿一次性令牌再设新口令 */
+function showWait(msg){
+  document.getElementById("waitMsg").textContent = msg || "";
+  document.getElementById("waitBox").style.display = "flex";
+}
+function hideWait(){
+  document.getElementById("waitBox").style.display = "none";
+}
+
+function submitReset(token, np){
+  var q = "reset=1&rtoken=" + encodeURIComponent(token) + "&new=" + encodeURIComponent(np);
+  api("/api/passwd?" + q).then(function(r){ return r.json(); }).then(function(j){
+    if (j && j.ok) {
+      CAM_PASS = ""; PASS_OK = true;
+      alert(j.pass === false ? "口令已清除" : "口令已重置，请用新口令重新登录");
+      location.reload();
+    } else {
+      alert("重置失败：" + ((j && j.error) || "未知原因"));
+    }
+  }).catch(function(e){ alert("重置失败：" + e); });
+}
+
+function askNewPassword(token, title){
+  askSecret("设置新口令", title).then(function(n1){
+    if (!n1) { return; }
+    askSecret("再输一次新口令", title).then(function(n2){
+      if (n1 !== n2) { alert("两次输入不一致，已取消"); return; }
+      submitReset(token, n1);
+    });
+  });
+}
+
+/* 设备没有锁屏凭据时的退路：仍然只能用当前口令验证 */
+function askVerifyFallback(){
+  askSecret("设备未设置锁屏，改用当前口令验证", "锁屏验证").then(function(cur){
+    if (!cur) { return; }
+    askSecret("设置新口令", "锁屏验证").then(function(n1){
+      if (!n1) { return; }
+      askSecret("再输一次新口令", "锁屏验证").then(function(n2){
+        if (n1 !== n2) { alert("两次输入不一致，已取消"); return; }
+        var q = "reset=1&verify=" + encodeURIComponent(cur) + "&new=" + encodeURIComponent(n1);
+        api("/api/passwd?" + q).then(function(r){ return r.json(); }).then(function(j){
+          if (j && j.ok) { CAM_PASS = ""; PASS_OK = true; alert("口令已重置，请重新登录"); location.reload(); }
+          else if (j && j.error === "verify failed") alert("当前口令不对，口令未改动");
+          else alert("重置失败：" + ((j && j.error) || "未知原因"));
+        }).catch(function(e){ alert("重置失败：" + e); });
+      });
+    });
+  });
+}
+
+function resetPassword(){
+  api("/api/guard/request").then(function(r){ return r.json(); }).then(function(j){
+    if (j && j.error) {
+      alert(j.error === "signature required" ? "重置口令需要已配对的签名或网页 token"
+                                            : "无法发起锁屏验证：" + j.error);
+      return;
+    }
+    showWait("请在设备上完成系统锁屏验证（PIN / 图案 / 指纹）");
+    pollGuard(0);
+  }).catch(function(e){ alert("无法发起锁屏验证：" + e); });
+}
+
+function pollGuard(n){
+  if (n > 90) { hideWait(); alert("等待系统锁屏验证超时"); return; }
+  api("/api/guard/state").then(function(r){ return r.json(); }).then(function(j){
+    if (j && j.state === "ok") {
+      hideWait();
+      askNewPassword(j.token, "锁屏已验证");
+    } else if (j && j.state === "deny") {
+      hideWait();
+      if (j.reason === "no_device_credential") askVerifyFallback();
+      else alert("系统锁屏验证未通过：" + (j.reason || "已取消"));
+    } else {
+      setTimeout(function(){ pollGuard(n + 1); }, 1000);
+    }
+  }).catch(function(){ setTimeout(function(){ pollGuard(n + 1); }, 1000); });
+}
+
+document.getElementById("pairBtn").onclick = doPair;
+document.getElementById("applyBtn").onclick = applyCfg;
+document.getElementById("bFreeze").onclick   = function(){ ctl("freeze"); };
+document.getElementById("bUnfreeze").onclick = function(){ ctl("unfreeze"); };
+document.getElementById("bZoomOut").onclick  = function(){ ctl("zoomout", "0.5"); };
+document.getElementById("bZoomIn").onclick   = function(){ ctl("zoomin", "0.5"); };
+document.getElementById("bZoomSet").onclick  = function(){ ctl("zoom", document.getElementById("zoomVal").value); };
+document.getElementById("bShot").onclick     = function(){
+  ctl("shot");
+  window.open("/snapshot?t=" + Date.now(), "_blank");
+};
+document.getElementById("bRecStart").onclick = function(){ ctl("record_start"); };
+document.getElementById("bRecStop").onclick  = function(){ ctl("record_stop"); };
+document.getElementById("reloadBtn").onclick = refresh;
+
+applyLang();
+startPreview();
+loadCameras();
+refresh();
+setInterval(refresh, 1000);
 </script>
+<div style="text-align:center;color:#5c6577;font-size:12px;margin:18px 0 6px">
+  沈诗淳 (xxjsynjd) · github.com/xxjsynjd/CamStream · <span id="build">web</span>
+  <div style="margin-top:10px">
+    <input type="file" id="manifFile" accept=".xml,text/xml" style="display:none"
+           onchange="if(this.files[0]) importManifest(this.files[0])">
+    <button onclick="document.getElementById('manifFile').click()"
+            style="background:#222a35;color:#98a2b3;border:1px solid #303a48;border-radius:6px;padding:6px 12px;font-size:12px">
+      导入凭据文件
+    </button>
+    <button onclick="resetPassword()"
+            style="background:#222a35;color:#98a2b3;border:1px solid #303a48;border-radius:6px;padding:6px 12px;font-size:12px;margin-left:8px">
+      重置口令
+    </button>
+  </div>
+</div>
 </body>
 </html>

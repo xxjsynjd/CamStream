@@ -784,7 +784,223 @@ static void net_help(void)
 	of("  %-34s %s\n", "enable|disable <序号>", "启用 / 停用");
 	of("  %-34s %s\n", "clear <in|out|all>", "清空某方向或全部");
 	of("  %-34s %s\n", "back | exit", "退出子菜单");
+	of("  %-34s %s\n", "history [clear]", "本会话历史命令");
 	of("%s\n", DMC("直接在外面写：camctl network add in deny 192.168.1.9 12569 屏蔽那台"));
+}
+
+/* ---- 行编辑：Ctrl+C 只清行不退出，↑/↓ 翻历史（仿交换机 CLI） ---- */
+#define HIST_MAX 200
+
+static char *g_hist[HIST_MAX];
+static int   g_hist_n = 0;
+static struct termios g_con_old;
+static int   g_con_raw = 0;
+
+static void con_raw_off(void)
+{
+	if (!g_con_raw) return;
+	tcsetattr(0, TCSAFLUSH, &g_con_old);
+	g_con_raw = 0;
+}
+
+static void con_raw_on(void)
+{
+	if (g_con_raw || !isatty(0)) return;
+	struct termios t;
+	if (tcgetattr(0, &t) != 0) return;
+	g_con_old = t;
+	/* ISIG 关掉：Ctrl+C 不再产生 SIGINT，改为一个普通字节交给行编辑器 */
+	t.c_lflag &= (unsigned)~(ICANON | ECHO | ISIG | IEXTEN);
+	t.c_iflag &= (unsigned)~(IXON | ICRNL);
+	t.c_oflag |= OPOST;
+	t.c_cc[VMIN] = 1;
+	t.c_cc[VTIME] = 0;
+	if (tcsetattr(0, TCSAFLUSH, &t) == 0) { g_con_raw = 1; atexit(con_raw_off); }
+}
+
+/* 历史落盘：跨会话保留，跟交换机 display history-command 一个意思 */
+static char *hist_path(void)
+{
+	static char p[512];
+	const char *home = getenv("HOME");
+	if (!home || !*home) { p[0] = 0; return p; }
+	snprintf(p, sizeof p, "%s/.config/camstream/history", home);
+	return p;
+}
+
+static int g_hist_loaded = 0;
+
+static void hist_load(void)
+{
+	if (g_hist_loaded) return;
+	g_hist_loaded = 1;
+	char *p = hist_path();
+	if (!*p) return;
+	FILE *f = fopen(p, "r");
+	if (!f) return;
+	char line[512];
+	while (fgets(line, sizeof line, f) && g_hist_n < HIST_MAX) {
+		char *nl = strchr(line, '\n'); if (nl) *nl = 0;
+		if (!*line) continue;
+		g_hist[g_hist_n++] = strdup(line);
+	}
+	fclose(f);
+}
+
+static void hist_append_file(const char *s)
+{
+	char *p = hist_path();
+	if (!*p) return;
+	char dir[512], mc[640];
+	snprintf(dir, sizeof dir, "%s/.config/camstream", getenv("HOME"));
+	snprintf(mc, sizeof mc, "mkdir -p '%s'", dir);
+	if (system(mc) != 0) return;
+	FILE *f = fopen(p, "a");
+	if (!f) return;
+	fprintf(f, "%s\n", s);
+	fclose(f);
+}
+
+static void hist_file_truncate(void)
+{
+	char *p = hist_path();
+	if (!*p) return;
+	FILE *f = fopen(p, "w");
+	if (f) fclose(f);
+}
+
+/* 环形写满时把落盘文件重写成内存里的最后 HIST_MAX 条，避免无限增长 */
+static void hist_rewrite_file(void)
+{
+	char *p = hist_path();
+	if (!*p) return;
+	FILE *f = fopen(p, "w");
+	if (!f) return;
+	for (int i = 0; i < g_hist_n; i++) fprintf(f, "%s\n", g_hist[i]);
+	fclose(f);
+}
+
+static void hist_add(const char *s)
+{
+	if (!s || !*s) return;
+	if (!strcmp(s, "quit") || !strcmp(s, "exit") || !strcmp(s, "back")) return;  /* 退出类不记 */
+	if (g_hist_n > 0 && !strcmp(g_hist[g_hist_n - 1], s)) return;   /* 连续重复不记 */
+	if (g_hist_n == HIST_MAX) {
+		free(g_hist[0]);
+		memmove(&g_hist[0], &g_hist[1], sizeof(char *) * (HIST_MAX - 1));
+		g_hist_n--;
+		g_hist[g_hist_n++] = strdup(s);
+		hist_append_file(s);
+		hist_rewrite_file();
+		return;
+	}
+	g_hist[g_hist_n++] = strdup(s);
+	hist_append_file(s);
+}
+
+static void hist_print(void)
+{
+	if (!g_hist_n) { of("%s\n", DMC("（本次会话还没有历史命令）")); return; }
+	for (int i = 0; i < g_hist_n; i++) of("  %3d  %s\n", i + 1, g_hist[i]);
+}
+
+static void hist_clear(void)
+{
+	for (int i = 0; i < g_hist_n; i++) free(g_hist[i]);
+	g_hist_n = 0;
+	of("%s\n", OKC("历史记录已清空"));
+	hist_file_truncate();
+}
+
+/* 控制台里 Ctrl+C 一律不退出：raw 模式把它当普通字节，非 tty 时挡掉 SIGINT */
+static int g_intr_depth = 0;
+
+static void con_intr_on(void)
+{
+	if (g_intr_depth++ == 0) signal(SIGINT, SIG_IGN);
+}
+
+static void con_intr_off(void)
+{
+	if (g_intr_depth > 0 && --g_intr_depth == 0) signal(SIGINT, SIG_DFL);
+}
+
+static int con_getc(void)
+{
+	unsigned char c;
+	if (read(0, &c, 1) == 1) return (int)c;
+	return EOF;
+}
+
+static void con_paint(const char *prompt, const char *buf)
+{
+	fputc('\r', stdout);
+	fputs("\033[K", stdout);
+	oputs(prompt);
+	fputs(buf, stdout);
+	fflush(stdout);
+}
+
+/* 返回行长；-1 = EOF / 主动退出；按下 Ctrl+C 只丢这一行，继续等下一条 */
+static int con_readline(const char *prompt, char *buf, size_t cap)
+{
+	con_raw_on();
+	char editing[512] = "";
+	size_t len = 0;
+	int hv = -1;                     /* -1 表示没在翻历史，正在编辑自己这一行 */
+	buf[0] = 0;
+	con_paint(prompt, buf);
+	while (1) {
+		int c = con_getc();
+		if (c == EOF) { con_raw_off(); buf[0] = 0; return -1; }
+		if (c == 3) {                                          /* Ctrl+C */
+			fputs("^C\n", stdout);
+			len = 0; buf[0] = 0; hv = -1;
+			con_paint(prompt, buf);
+			continue;
+		}
+		if (c == 4) {                                          /* Ctrl+D */
+			if (len == 0) { fputc('\n', stdout); con_raw_off(); return -1; }
+			continue;
+		}
+		if (c == '\r' || c == '\n') {
+			fputc('\n', stdout); fflush(stdout);
+			buf[len] = 0;
+			con_raw_off();
+			hist_add(buf);
+			return (int)len;
+		}
+		if (c == 127 || c == 8) {                              /* 退格 */
+			if (len) { len--; buf[len] = 0; con_paint(prompt, buf); }
+			continue;
+		}
+		if (c == 0x1b) {                                       /* 方向键 ESC [ A/B */
+			int a = con_getc();
+			if (a == '[' || a == 'O') {
+				int b = con_getc();
+				if (b == 'A') {
+					if (!g_hist_n) continue;
+					if (hv < 0) { snprintf(editing, sizeof editing, "%s", buf); hv = g_hist_n; }
+					if (hv > 0) hv--;
+					snprintf(buf, cap, "%s", g_hist[hv]);
+					len = strlen(buf);
+					con_paint(prompt, buf);
+				} else if (b == 'B') {
+					if (hv < 0) continue;
+					hv++;
+					if (hv >= g_hist_n) { hv = -1; snprintf(buf, cap, "%s", editing); }
+					else snprintf(buf, cap, "%s", g_hist[hv]);
+					len = strlen(buf);
+					con_paint(prompt, buf);
+				}
+			}
+			continue;
+		}
+		if (c >= 32 && c != 127) {
+			if (len + 1 < cap) { buf[len++] = (char)c; buf[len] = 0; }
+			con_paint(prompt, buf);
+		}
+	}
 }
 
 static int net_console(void)
@@ -792,11 +1008,11 @@ static int net_console(void)
 	of("%s\n", BDC("进入网络设置（入站 / 出站规则）"));
 	net_list(NULL);
 	of("%s\n", DMC("输入 help 看用法，back 退出"));
+	con_intr_on();
+	hist_load();
 	while (1) {
-		fputs("net> ", stdout); fflush(stdout);
 		char line[512];
-		if (!fgets(line, sizeof line, stdin)) break;
-		char *nl = strchr(line, '\n'); if (nl) *nl = 0;
+		if (con_readline("net> ", line, sizeof line) < 0) { oputs("\n"); break; }
 		char *argv[8] = {0};
 		int argc = 0;
 		char *save = NULL;
@@ -806,9 +1022,15 @@ static int net_console(void)
 		if (!strcmp(argv[0], "back") || !strcmp(argv[0], "exit") ||
 		    !strcmp(argv[0], "quit")) break;
 		if (!strcmp(argv[0], "help") || !strcmp(argv[0], "?")) { net_help(); continue; }
+		if (!strcmp(argv[0], "history")) {
+			if (argc > 1 && !strcmp(argv[1], "clear")) hist_clear();
+			else hist_print();
+			continue;
+		}
 		net_do(argc, argv);
 	}
 	of("%s\n", DMC("已退出网络设置"));
+	con_intr_off();
 	return 0;
 }
 
@@ -1584,13 +1806,16 @@ static void cfg_console_help(int mode)
 	of("  %-22s %s\n", "export <文件>", "导出配置到文件");
 	of("  %-22s %s\n", "import <文件>", "从文件导入并下发");
 	of("  %-22s %s\n", "save", "导出到 ~/.config/camstream/cfg.ini");
-	of("  %-22s %s\n", "quit", "退出控制台（Ctrl+D 同效）");
+	of("  %-22s %s\n", "history [clear]", "本会话历史命令（↑/↓ 翻，clear 清空）");
+	of("  %-22s %s\n", "quit", "退出控制台（Ctrl+D 同效；Ctrl+C 只清行不退出）");
 }
 
 static int cfg_console(void)
 {
 	if (!need_alive()) return 1;
-	oputs(DMC("CamStream 配置控制台 —— ? 看帮助，quit 退出\n"));
+	oputs(DMC("CamStream 配置控制台 —— ? 看帮助，quit 退出，Ctrl+C 只清行\n"));
+	con_intr_on();
+	hist_load();
 	of("%s\n", BDC("当前配置"));
 	cfg_show_cur();
 
@@ -1598,9 +1823,10 @@ static int cfg_console(void)
 	char line[512];
 
 	while (1) {
-		oputs(mode ? "[camstream] " : "<camstream> ");
-		fflush(stdout);
-		if (!fgets(line, sizeof line, stdin)) { oputs("\n"); break; }
+		if (con_readline(mode ? "[camstream] " : "<camstream> ", line, sizeof line) < 0) {
+			oputs("\n");
+			break;
+		}
 		char *p = line;
 		while (*p == ' ' || *p == '\t') p++;
 		char *nl = p + strlen(p);
@@ -1617,6 +1843,12 @@ static int cfg_console(void)
 		snprintf(rest, sizeof rest, "%s", p);
 
 		if (!strcmp(cmd, "?") || !strcmp(cmd, "help")) { cfg_console_help(mode); continue; }
+
+		if (!strcmp(cmd, "history")) {
+			if (!strcmp(rest, "clear")) hist_clear();
+			else hist_print();
+			continue;
+		}
 
 		if (!strcmp(cmd, "quit") || !strcmp(cmd, "exit")) break;
 
@@ -1783,6 +2015,7 @@ static int cfg_console(void)
 		}
 		if (!handled) of("%s %s（? 看命令）\n", ERC("不认识："), cmd);
 	}
+	con_intr_off();
 	return 0;
 }
 
