@@ -384,17 +384,23 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** 走明文兼容口（主口-1）下发，带内存里的清单头，不依赖签名 */
+    /** 走明文兼容口（主口-1）下发：清单头 + 自身签名，两级都要带 */
     private String applyViaLocal(String query) {
         java.net.HttpURLConnection c = null;
         try {
             int port = cfg.port() - 1;
             String manif = android.util.Base64.encodeToString(
                     CamManifest.plain().getBytes("UTF-8"), android.util.Base64.NO_WRAP);
-            java.net.URL u = new java.net.URL(
-                    "http://127.0.0.1:" + port + "/api/config?" + query);
+            String path = "/api/config?" + query;
+            java.net.URL u = new java.net.URL("http://127.0.0.1:" + port + path);
             c = (java.net.HttpURLConnection) u.openConnection();
             c.setRequestProperty("X-Cam-Manifest", manif);
+            // 配置端点要签名：APP 用自己固定身份，没有 key 时本地自建一份
+            String selfApp = AppId.tag("android-ui");
+            byte[] k = PairStore.find(selfApp);
+            if (k == null) k = PairStore.issue(selfApp);
+            c.setRequestProperty(AppId.HEADER, selfApp);
+            c.setRequestProperty(SigCheck.HEADER, SigCheck.sign(k, selfApp, path));
             c.setConnectTimeout(4000);
             c.setReadTimeout(8000);
             int code = c.getResponseCode();

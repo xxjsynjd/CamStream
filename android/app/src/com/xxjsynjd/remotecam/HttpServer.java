@@ -333,6 +333,13 @@ public class HttpServer {
                 send(s, "text/plain; charset=utf-8",
                         (fpTxt == null ? "unavailable\n" : fpTxt + "\n").getBytes("UTF-8"), true);
             } else if ("/api/status".equals(route)) {
+                // 通道关：状态也是信息，没清单不告诉你是谁、跑了多久
+                if (!CamManifest.declared(manif, null)) {
+                    DiagLog.log("未带 manifest 读状态：" + ip);
+                    send(s, "application/json; charset=utf-8",
+                            "{\"error\":\"manifest required\"}".getBytes("UTF-8"), true);
+                    return;
+                }
                 send(s, "application/json; charset=utf-8",
                         host.statusJson().getBytes("UTF-8"), true);
             } else if ("/cameras".equals(route) || "/api/cameras".equals(route)) {
@@ -352,6 +359,21 @@ public class HttpServer {
             } else if ("/api/log/sse".equals(route)) {
                 streamLog(s, true);
             } else if ("/api/config".equals(route)) {
+                // 通道关：改配置必须「清单声明 + 已配对签名」，两者缺一不可
+                if (!CamManifest.declared(manif, null)) {
+                    DiagLog.log("未带 manifest 改配置：" + ip);
+                    send(s, "application/json; charset=utf-8",
+                            "{\"error\":\"manifest required\"}".getBytes("UTF-8"), true);
+                    return;
+                }
+                String cTag = AppId.tag(appId);
+                int cSc = SigCheck.verify(cTag, path, sigHeader);
+                if (!PairStore.paired(cTag) || cSc != SigCheck.OK) {
+                    DiagLog.log("改配置被拒（" + SigCheck.reason(cSc) + "）：" + ip + " app=" + cTag);
+                    send(s, "application/json; charset=utf-8",
+                            "{\"error\":\"signature required\"}".getBytes("UTF-8"), true);
+                    return;
+                }
                 String cam = param(query, "cam");
                 String preset = param(query, "preset");
                 String quality = param(query, "quality");

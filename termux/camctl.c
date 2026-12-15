@@ -312,6 +312,182 @@ static void dechunk(const char *in, size_t n, char **out, size_t *olen)
 
 /* 走 curl 做 HTTPS：服务端主端口是自签 TLS，-k 跳过证书校验，
  * 指纹用 camctl fingerpoint 单独核对（这里只取数据）。 */
+
+static int http_req(const char *method, const char *path, const char *body,
+		    char **out, size_t *olen, int timeout_ms);
+
+/* ---------------- 通道身份：清单声明 + HMAC 签名（camctl/termux） ---------------- */
+
+static const char CAMCTL_MANIFEST[] =
+"<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
+"<camstream-manifest version=\"2\">\n"
+"  <client id=\"camctl-termux\" />\n"
+"  <permissions>\n"
+"    <permission name=\"stream\" />\n"
+"    <permission name=\"snapshot\" />\n"
+"    <permission name=\"log\" />\n"
+"    <permission name=\"config\" />\n"
+"  </permissions>\n"
+"</camstream-manifest>\n";
+
+static const char SIGN_PY[] =
+"import base64,hmac,hashlib,time,secrets,sys\n"
+"f=open(sys.argv[1]).read()\n"
+"d=dict(l.split('=',1) for l in f.splitlines() if '=' in l)\n"
+"app=d.get('app','camctl/termux')\n"
+"key=base64.b64decode(d.get('key',''))\n"
+"ts=str(int(time.time()))\n"
+"n=secrets.token_hex(8)\n"
+"m=app+'\\n'+sys.argv[2]+'\\n'+ts+'\\n'+n\n"
+"print(app+'|'+ts+'|'+n+'|'+hmac.new(key,m.encode(),hashlib.sha256).hexdigest())\n";
+
+static void camctl_cfgdir(char *out, size_t sz)
+{
+	const char *home = getenv("HOME");
+	snprintf(out, sz, "%s/.config/camstream", home ? home : ".");
+}
+
+static void camctl_ensure_files(void)
+{
+	static int done = 0;
+	if (done) return;
+	done = 1;
+	char dir[512], pth[600], cmd[900];
+	FILE *f;
+	camctl_cfgdir(dir, sizeof dir);
+	snprintf(cmd, sizeof cmd, "mkdir -p '%s' && chmod 700 '%s' 2>/dev/null", dir, dir);
+	sh_system(cmd);
+
+	snprintf(pth, sizeof pth, "%s/manifest.xml", dir);
+	f = fopen(pth, "w");
+	if (f) { fwrite(CAMCTL_MANIFEST, 1, strlen(CAMCTL_MANIFEST), f); fclose(f); }
+
+	snprintf(pth, sizeof pth, "%s/sign.py", dir);
+	f = fopen(pth, "w");
+	if (f) { fwrite(SIGN_PY, 1, strlen(SIGN_PY), f); fclose(f); }
+	snprintf(cmd, sizeof cmd, "chmod 600 '%s/manifest.xml' '%s/sign.py' 2>/dev/null", dir, dir);
+	sh_system(cmd);
+}
+
+static const char *camctl_manifest_b64(void)
+{
+	static char b64[8192];
+	if (b64[0]) return b64;
+	char dir[512], pth[600], cmd[1000], out[8192];
+	camctl_ensure_files();
+	camctl_cfgdir(dir, sizeof dir);
+	snprintf(pth, sizeof pth, "%s/manifest.xml", dir);
+	snprintf(cmd, sizeof cmd, "base64 -w0 '%s' 2>/dev/null", pth);
+	out[0] = 0;
+	if (sh_capture(cmd, out, sizeof out) != 0) return b64;
+	size_t o = 0;
+	for (char *q = out; *q && o + 1 < sizeof b64; q++)
+		if (*q != '\n' && *q != '\r' && *q != ' ') b64[o++] = *q;
+	b64[o] = 0;
+	return b64;
+}
+
+/* 生成签名行：app|ts|nonce|sig；无 apppair 时返回空串（只带清单，不带签名） */
+static void camctl_sign_line(const char *path, char *out, size_t cap)
+{
+	out[0] = 0;
+	char dir[512], pth[600], cmd[2400], res[512];
+	camctl_ensure_files();
+	camctl_cfgdir(dir, sizeof dir);
+	snprintf(pth, sizeof pth, "%s/apppair.txt", dir);
+	if (access(pth, R_OK) != 0) return;
+	snprintf(cmd, sizeof cmd, "python3 '%s/sign.py' '%s' '%s' 2>/dev/null",
+		 dir, pth, path);
+	res[0] = 0;
+	if (sh_capture(cmd, res, sizeof res) != 0) return;
+	char *nl = strchr(res, '\n');
+	if (nl) *nl = 0;
+	snprintf(out, cap, "%s", res);
+}
+
+/* 裸 socket 用：三行头，带 CRLF */
+static void camctl_sig_headers(const char *path, char *out, size_t cap)
+{
+	out[0] = 0;
+	const char *mb = camctl_manifest_b64();
+	char line[512];
+	camctl_sign_line(path, line, sizeof line);
+	snprintf(out, cap, "X-Cam-Manifest: %s\r\n", mb);
+	if (!line[0]) return;
+	char *app = strtok(line, "|");
+	char *ts = strtok(NULL, "|");
+	char *n = strtok(NULL, "|");
+	char *sg = strtok(NULL, "|");
+	if (!app || !ts || !n || !sg) return;
+	size_t l = strlen(out);
+	snprintf(out + l, cap - l, "X-App-Id: %s\r\nX-App-Sig: ts=%s;nonce=%s;sig=%s\r\n",
+		 app, ts, n, sg);
+}
+
+/* curl 用：-H 参数串（值里不能有 CRLF） */
+static void camctl_curl_hdr(const char *path, char *out, size_t cap)
+{
+	out[0] = 0;
+	const char *mb = camctl_manifest_b64();
+	char line[512];
+	camctl_sign_line(path, line, sizeof line);
+	snprintf(out, cap, " -H 'X-Cam-Manifest: %s'", mb);
+	if (!line[0]) return;
+	char *app = strtok(line, "|");
+	char *ts = strtok(NULL, "|");
+	char *n = strtok(NULL, "|");
+	char *sg = strtok(NULL, "|");
+	if (!app || !ts || !n || !sg) return;
+	size_t l = strlen(out);
+	snprintf(out + l, cap - l, " -H 'X-App-Id: %s' -H 'X-App-Sig: ts=%s;nonce=%s;sig=%s'",
+		 app, ts, n, sg);
+}
+
+static int cmd_pair(int argc, char **argv)
+{
+	if (argc < 2 || !argv[1][0]) {
+		of("%s\n", "用法：camctl pair <配对码>   （配对码在 APP 主界面显示，10 分钟有效）");
+		return 2;
+	}
+	char path[256];
+	snprintf(path, sizeof path, "/api/pair?app=camctl/termux&pair=%s", argv[1]);
+	char *b = NULL; size_t n = 0;
+	int code = http_req("GET", path, NULL, &b, &n, 10000);
+	if (code != 200 || !b) {
+		of("%s%s\n", ERC("配对失败："), b ? b : "服务未响应");
+		free(b);
+		return 1;
+	}
+	/* 服务端回：app=… / key=… / cert=… */
+	if (!strstr(b, "key=")) {
+		of("%s%s\n", ERC("配对失败："), b);
+		free(b);
+		return 1;
+	}
+	char dir[512], pth[600], cmd[900];
+	camctl_ensure_files();
+	camctl_cfgdir(dir, sizeof dir);
+	snprintf(pth, sizeof pth, "%s/apppair.txt", dir);
+	FILE *f = fopen(pth, "w");
+	if (!f) { of("%s%s\n", ERC("写入失败："), pth); free(b); return 1; }
+	fwrite(b, 1, strlen(b), f);
+	fclose(f);
+	snprintf(cmd, sizeof cmd, "chmod 600 '%s' 2>/dev/null", pth);
+	sh_system(cmd);
+
+	char app[80] = "camctl/termux", cert[128] = "";
+	for (char *l = strtok(b, "\n"); l; l = strtok(NULL, "\n")) {
+		if (!strncmp(l, "app=", 4)) snprintf(app, sizeof app, "%s", l + 4);
+		else if (!strncmp(l, "cert=", 5)) snprintf(cert, sizeof cert, "%s", l + 5);
+	}
+	of("%s%s\n", OKC("已配对："), app);
+	if (cert[0]) of("证书指纹：%s\n", cert);
+	of("密钥已存到私有目录：%s（权限 600）\n", pth);
+	free(b);
+	return 0;
+}
+
+
 static int http_req_https(const char *method, const char *path, const char *body,
 			  char **out, size_t *olen, int timeout_ms)
 {
@@ -341,12 +517,14 @@ static int http_req_https(const char *method, const char *path, const char *body
 		}
 	}
 
-	char cmd[1400];
+	char cmd[5000];
+	char hdr[3000];
+	camctl_curl_hdr(path, hdr, sizeof hdr);
 	snprintf(cmd, sizeof cmd,
-		 "curl -sk -m %d -X %s%s -o '%s' -w '%%{http_code}' "
+		 "curl -sk -m %d -X %s%s -o '%s' -w '%%{http_code}'%s "
 		 "'https://127.0.0.1:%d%s' 2>/dev/null",
 		 timeout_ms / 1000 > 0 ? timeout_ms / 1000 : 2,
-		 method ? method : "GET", bodypart, tf, g_app_port, path);
+		 method ? method : "GET", bodypart, tf, hdr, g_app_port, path);
 
 	char codebuf[64] = {0};
 	int rc = sh_capture(cmd, codebuf, sizeof codebuf);
@@ -392,12 +570,14 @@ static int http_req(const char *method, const char *path, const char *body,
 	int fd = tcp_connect(g_app_port, timeout_ms);
 	if (fd < 0) return -2;
 
-	char head[1024];
+	char head[8192];
 	size_t blen = body ? strlen(body) : 0;
+	char sig[8192];
+	camctl_sig_headers(path, sig, sizeof sig);
 	snprintf(head, sizeof head,
 		 "%s %s HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nUser-Agent: camctl/%s\r\n"
-		 "Connection: close\r\nAccept: */*\r\n",
-		 method, path, g_app_port, VERSION);
+		 "Connection: close\r\nAccept: */*\r\n%s",
+		 method, path, g_app_port, VERSION, sig);
 	char extra[128] = "";
 	if (body)
 		snprintf(extra, sizeof extra,
@@ -1743,6 +1923,7 @@ static const char *CMD_HELP =
 "  config                      进配置控制台（提示符仿华为 <camstream> / [camstream]）\n"
 "  config export <文件>         导出当前配置\n"
 "  config import <文件>         从文件导入并下发\n"
+"  pair <配对码>               与 APP 配对，之后读状态 / 改配置都带签名\n"
 "  log                         最近 200 行日志\n"
 "  log -f                      持续跟踪（Ctrl+C 退出）\n"
 "  snap -n 3                   抓 3 张 jpg 到 ~/snaps\n"
@@ -1796,7 +1977,7 @@ static int run_cmd(int argc, char **argv);
 
 /* 白名单子命令 */
 static const char *ALLOW[] = {
-	"status", "config", "log", "snap", "url", "update-app", "plugin", "obs", "fingerpoint",
+	"status", "config", "pair", "log", "snap", "url", "update-app", "plugin", "obs", "fingerpoint",
 	"startservice", "stopservice", "restartservice",
 	"doctor", "help", "?", "-h", "--help", NULL
 };
@@ -2149,6 +2330,7 @@ static int run_cmd(int argc, char **argv)
 	const char *c = argv[0];
 	if (!strcmp(c, "status")) return cmd_status(argc, argv);
 	if (!strcmp(c, "config")) return cmd_config(argc, argv);
+	if (!strcmp(c, "pair")) return cmd_pair(argc, argv);
 	if (!strcmp(c, "log")) return cmd_log(argc, argv);
 	if (!strcmp(c, "snap")) return cmd_snap(argc, argv);
 	if (!strcmp(c, "url")) return cmd_url(argc, argv);
