@@ -97,7 +97,10 @@
   <div>
     <div class="card" style="margin-bottom:18px">
       <h2 data-t="preview">实时画面</h2>
-      <img class="preview" id="preview" alt="preview">
+      <div style="position:relative">
+        <img class="preview" id="preview" alt="preview">
+        <div id="previewLock" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:#0b0d11;color:#9aa3ad;font-size:14px;text-align:center;padding:20px;border-radius:8px;line-height:1.7">输入配置口令后显示画面</div>
+      </div>
       <div class="ctlbar">
         <button id="bFreeze" class="cbtn">冻结</button>
         <button id="bUnfreeze" class="cbtn">解冻</button>
@@ -225,17 +228,39 @@ function ensurePass(){
   if (PASS_INITED) return;
   PASS_INITED = true;
   if (!SERVER_PASS || CAM_PASS) return;
+  if (!SERVER_PASS) { PASS_OK = true; startPreview(); return; }
+  setPreviewLock("需要口令，画面已隐藏");
   askSecret("这台设备设了配置口令，进入控制台前先输入：").then(function(p){
-    if (!p) return;
+    if (!p) { setPreviewLock("未输入口令，画面已隐藏"); return; }
     CAM_PASS = p;
     api("/api/pass/check").then(function(r){ return r.json(); }).then(function(j){
-      if (!(j && j.ok)) {
-        CAM_PASS = "";
+      if (j && j.ok) {
+        PASS_OK = true;
+        startPreview();
+      } else {
+        CAM_PASS = ""; PASS_OK = false;
         try { sessionStorage.removeItem("camstream.pass"); } catch (e) {}
+        setPreviewLock("口令错误，画面已隐藏");
         alert("口令不对，请重新打开页面再输");
       }
-    }).catch(function(){ CAM_PASS = ""; });
+    }).catch(function(){ CAM_PASS = ""; PASS_OK = false; setPreviewLock("口令校验失败，画面已隐藏"); });
   });
+}
+
+/* 画面门禁：没口令或口令错，预览区不拉流、只显示锁定文案 */
+var PASS_OK = false;
+function setPreviewLock(msg){
+  var img = document.getElementById("preview");
+  var lk = document.getElementById("previewLock");
+  try { img.removeAttribute("src"); } catch (e) {}
+  if (lk) { lk.textContent = msg || "输入配置口令后显示画面"; lk.style.display = "flex"; }
+}
+function startPreview(){
+  if (!PASS_OK) { return; }
+  var img = document.getElementById("preview");
+  var lk = document.getElementById("previewLock");
+  if (lk) lk.style.display = "none";
+  img.src = "/video?t=" + Date.now() + manifestParam() + (WEB_TOKEN ? ("&wt=" + WEB_TOKEN) : "");
 }
 
 /* 口令输入走自定义遮罩：输入框 type=password，界面上不再出现明文 */
@@ -562,7 +587,7 @@ function importManifest(file){
     try{ b = btoa(unescape(encodeURIComponent(t))); }catch(e){ alert("凭据无法编码"); return; }
     try{ localStorage.setItem("camstream.manifest.enc", b); localStorage.removeItem("camstream.manifest"); }catch(e){}
     alert("凭据已写入沙箱（密文）\n" + b.slice(0,16) + "…" + b.slice(-8));
-    document.getElementById("preview").src = "/video?t=" + Date.now() + manifestParam() + (WEB_TOKEN ? ("&wt=" + WEB_TOKEN) : "");
+    startPreview();
   };
   fr.readAsText(file);
 }
@@ -599,7 +624,7 @@ function applyCfg(){
       });
     }
     cfgLoaded = false;
-    setTimeout(function(){ document.getElementById("preview").src = "/video?t=" + Date.now() + manifestParam() + (WEB_TOKEN ? ("&wt=" + WEB_TOKEN) : ""); }, 800);
+    setTimeout(function(){ startPreview(); }, 800);
     setTimeout(refresh, 1000);
   }).catch(function(){});
 }
@@ -634,7 +659,7 @@ document.getElementById("bRecStop").onclick  = function(){ ctl("record_stop"); }
 document.getElementById("reloadBtn").onclick = refresh;
 
 applyLang();
-document.getElementById("preview").src = "/video?t=" + Date.now() + manifestParam() + (WEB_TOKEN ? ("&wt=" + WEB_TOKEN) : "");
+startPreview();
 loadCameras();
 refresh();
 setInterval(refresh, 1000);
