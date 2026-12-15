@@ -41,6 +41,8 @@ public class HttpServer {
         String setCamPass(String pass, boolean clear);
         String remoteMode();
         String setRemoteMode(String mode);
+        String saveConfig();
+        String reloadService();
         String applyConfig(String cam, String preset, String quality, String port,
                           String mode, String fps, String rot);
         String logTail(int maxChars);
@@ -352,6 +354,33 @@ public class HttpServer {
                 boolean pok = host.checkCamPass(camPass);
                 send(s, "application/json; charset=utf-8",
                         ("{\"ok\":" + pok + "}").getBytes("UTF-8"), true);
+            } else if ("/api/save".equals(route) || "/api/reload".equals(route)) {
+                // 保存配置 / 重启服务：与改配置同一套关卡
+                if (!CamManifest.declared(manif, null) && !WebAuth.check(webTok)) {
+                    send(s, "application/json; charset=utf-8",
+                            "{\"error\":\"manifest required\"}".getBytes("UTF-8"), true);
+                    return;
+                }
+                String sTag = AppId.tag(appId);
+                int sSc = SigCheck.verify(sTag, path, sigHeader);
+                if ((!PairStore.paired(sTag) || sSc != SigCheck.OK) && !WebAuth.check(webTok)) {
+                    send(s, "application/json; charset=utf-8",
+                            "{\"error\":\"signature required\"}".getBytes("UTF-8"), true);
+                    return;
+                }
+                if (!host.checkCamPass(camPass)) {
+                    DiagLog.log("save/reload 口令错误：" + ip);
+                    send(s, "application/json; charset=utf-8",
+                            "{\"error\":\"pass required\"}".getBytes("UTF-8"), true);
+                    return;
+                }
+                if ("/api/save".equals(route)) {
+                    String res = host.saveConfig();
+                    send(s, "application/json; charset=utf-8", res.getBytes("UTF-8"), true);
+                } else {
+                    String res = host.reloadService();
+                    send(s, "application/json; charset=utf-8", res.getBytes("UTF-8"), true);
+                }
             } else if ("/api/remote".equals(route)) {
                 if (!CamManifest.declared(manif, null) && !WebAuth.check(webTok)) {
                     send(s, "application/json; charset=utf-8",

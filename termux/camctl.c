@@ -505,6 +505,57 @@ static void urlenc(const char *in, char *out, size_t cap);
 
 static int json_str(const char *json, const char *key, char *out, size_t n);
 
+
+/* ---- 交换机式：save config（保存）/ reload（重启） ---- */
+
+static int cmd_save(int argc, char **argv)
+{
+	if (argc >= 2 && strcmp(argv[1], "config") && strcmp(argv[1], "cfg")) {
+		of("%s\n", "用法：camctl save config");
+		return 2;
+	}
+	if (ensure_cam_pass() < 1) { of("%s\n", ERC("未通过口令校验")); return 1; }
+	char *b = NULL; size_t n = 0;
+	int code = http_req("GET", "/api/save", NULL, &b, &n, 8000);
+	if (code != 200 || !b) {
+		of("%s%s\n", ERC("保存失败："), b ? b : "服务未响应");
+		free(b);
+		return 1;
+	}
+	if (strstr(b, "\"ok\":true")) {
+		char f[256] = "";
+		json_str(b, "file", f, sizeof f);
+		of("%s\n", OKC("配置已保存"));
+		if (f[0]) of("  快照：%s\n", f);
+		of("%s\n", DMC("之后 reload 会先按这份快照恢复，再重启采集"));
+	} else {
+		of("%s%s\n", ERC("保存失败："), b);
+	}
+	free(b);
+	return 0;
+}
+
+static int cmd_reload(int argc, char **argv)
+{
+	(void)argc; (void)argv;
+	if (ensure_cam_pass() < 1) { of("%s\n", ERC("未通过口令校验")); return 1; }
+	char *b = NULL; size_t n = 0;
+	int code = http_req("GET", "/api/reload", NULL, &b, &n, 10000);
+	if (code != 200 || !b) {
+		of("%s%s\n", ERC("重启失败："), b ? b : "服务未响应");
+		free(b);
+		return 1;
+	}
+	if (strstr(b, "\"ok\":true")) {
+		of("%s\n", OKC("已下发重启"));
+		of("%s\n", DMC("先按 saved.conf 恢复（没有就用当前配置），再重建采集与服务；约 1~2 秒后回来"));
+	} else {
+		of("%s%s\n", ERC("重启失败："), b);
+	}
+	free(b);
+	return 0;
+}
+
 /* ---- 远程配置模式：off / https（浏览器）/ ssh（专用客户端走隧道） ---- */
 
 static void remote_show(const char *mode)
@@ -1317,6 +1368,8 @@ static void cfg_console_help(int mode)
 	of("  %-22s %s\n", "system-view", "进入配置视图，提示符变 [camstream]（简写 sys）");
 	of("  %-22s %s\n", "network [子命令]", "网络设置（入站/出站规则），不带参进子菜单");
 	of("  %-22s %s\n", "remote [https|ssh|off]", "远程配置模式：https 给浏览器，ssh 给专用客户端");
+	of("  %-22s %s\n", "save config", "保存当前配置到私有快照");
+	of("  %-22s %s\n", "reload", "重启服务（先恢复快照再重建采集）");
 	of("  %-22s %s\n", "display network", "只看规则表");
 	if (mode) {
 		of("  %-22s %s\n", "camera 0|1", "后摄 / 前摄");
@@ -1368,6 +1421,19 @@ static int cfg_console(void)
 		if (!strcmp(cmd, "quit") || !strcmp(cmd, "exit")) break;
 
 		if (!strcmp(cmd, "return") || !strcmp(cmd, "ret")) { mode = 0; continue; }
+
+		if (!strcmp(cmd, "save")) {
+			char *a2[2];
+			a2[0] = (char *)"save";
+			a2[1] = rest[0] ? rest : (char *)"config";
+			cmd_save(2, a2);
+			continue;
+		}
+
+		if (!strcmp(cmd, "reload") || !strcmp(cmd, "restart")) {
+			cmd_reload(1, NULL);
+			continue;
+		}
 
 		if (!strcmp(cmd, "remote")) {
 			char *argv[4] = {0};
@@ -2309,6 +2375,8 @@ static const char *CMD_HELP =
 "  passwd                      设配置口令（改设置前要输它；--clear 清除）\n"
 "  network [子命令]              网络设置（入站/出站规则）：不带参进子菜单，带参直接设\n"
 "  remote [https|ssh|off]       远程配置模式：https 给浏览器，ssh 给专用客户端，off 只回环\n"
+"  save config                  保存当前配置到私有快照\n"
+"  reload                       重启服务（先按快照恢复，再重建采集）\n"
 "  log                         最近 200 行日志\n"
 "  log -f                      持续跟踪（Ctrl+C 退出）\n"
 "  snap -n 3                   抓 3 张 jpg 到 ~/snaps\n"
@@ -2719,6 +2787,8 @@ static int run_cmd(int argc, char **argv)
 	if (!strcmp(c, "passwd") || !strcmp(c, "password")) return cmd_passwd(argc, argv);
 	if (!strcmp(c, "network") || !strcmp(c, "net")) return cmd_network(argc, argv);
 	if (!strcmp(c, "remote")) return cmd_remote(argc, argv);
+	if (!strcmp(c, "save")) return cmd_save(argc, argv);
+	if (!strcmp(c, "reload") || !strcmp(c, "restart")) return cmd_reload(argc, argv);
 	if (!strcmp(c, "log")) return cmd_log(argc, argv);
 	if (!strcmp(c, "snap")) return cmd_snap(argc, argv);
 	if (!strcmp(c, "url")) return cmd_url(argc, argv);

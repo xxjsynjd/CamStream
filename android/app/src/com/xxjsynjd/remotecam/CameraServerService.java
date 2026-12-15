@@ -518,6 +518,36 @@ public class CameraServerService extends Service implements HttpServer.Host {
         return "{\"ok\":true,\"pass\":true}";
     }
 
+    /** 保存当前配置到私有目录快照 */
+    public String saveConfig() {
+        String f = Saved.save(cfg);
+        if (f == null) return "{\"ok\":false,\"error\":\"save failed\"}";
+        DiagLog.log("配置已保存：" + f);
+        return "{\"ok\":true,\"file\":\"" + f + "\"}";
+    }
+
+    /** 重启：先按保存的快照恢复，再重建采集与服务 */
+    public String reloadService() {
+        boolean applied = Saved.load(cfg);
+        DiagLog.log("reload：快照" + (applied ? "已应用" : "不存在，按当前配置重启"));
+        final CameraServerService self = this;
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    Thread.sleep(600);
+                    self.stopEverything();
+                    Thread.sleep(400);
+                    self.startEverything();
+                    DiagLog.log("reload 完成");
+                } catch (Throwable t) {
+                    DiagLog.log("reload 失败: " + t);
+                }
+            }
+        }, "camstream-reload").start();
+        return "{\"ok\":true,\"reloading\":true}";
+    }
+
     public String remoteMode() { return cfg.remoteMode(); }
 
     public String setRemoteMode(String m) {
