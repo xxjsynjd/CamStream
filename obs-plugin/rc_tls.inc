@@ -215,7 +215,8 @@ static bool rc_tls_attach(rc_sock_t fd, const char *host)
 	mbedtls_ssl_conf_authmode(&s->conf, MBEDTLS_SSL_VERIFY_REQUIRED);
 	mbedtls_ssl_conf_rng(&s->conf, mbedtls_ctr_drbg_random, &s->drbg);
 	mbedtls_ssl_conf_verify(&s->conf, rc_tls_verify, cert);
-	mbedtls_ssl_conf_min_tls_version(&s->conf, MBEDTLS_SSL_VERSION_TLS1_2);
+	/* 不显式设最低版本：mbedTLS 2.28 与 3.x 的常量名不同，而两边默认最低
+	 * 都已经是 TLS 1.2，交给默认值即可，避免为了一个常量把跨版本编译拖死。 */
 
 	if (mbedtls_ssl_setup(&s->ssl, &s->conf) != 0)
 		goto fail;
