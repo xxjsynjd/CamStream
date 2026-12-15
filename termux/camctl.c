@@ -3504,7 +3504,8 @@ static int run_cmd(int argc, char **argv)
 		of("%s\n", ERC("用法：camctl record start | stop"));
 		return 2;
 	}
-	if (!strcmp(c, "webpass") || !strcmp(c, "loginpass") || !strcmp(c, "wpass")) return cmd_webpass(argc - 1, argv + 1);
+	/* 注意：run_cmd 的 argv[0] 就是子命令本身，别再 -1/+1 挪一次，否则密码会被当成没有 */
+	if (!strcmp(c, "webpass") || !strcmp(c, "loginpass") || !strcmp(c, "wpass")) return cmd_webpass(argc, argv);
 	if (!strcmp(c, "startservice")) return cmd_service_start();
 	if (!strcmp(c, "stopservice")) return cmd_service_stop();
 	if (!strcmp(c, "restartservice")) {
