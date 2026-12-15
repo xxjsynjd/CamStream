@@ -74,6 +74,9 @@ public class HttpServer {
 
     private ServerSocket plainSocket;
 
+    /** 主端口最终是不是 HTTPS（老 ROM 上 PKCS12 可能让 TLS 起不来，回落明文） */
+    public static volatile boolean tlsOn = false;
+
     public void start(int port) {
         stop();
         running = true;
@@ -85,8 +88,10 @@ public class HttpServer {
             serverSocket = (ServerSocket) sc.getServerSocketFactory().createServerSocket(port);
             serverSocket.setReuseAddress(true);
             tls = true;
+            tlsOn = true;
             DiagLog.log("HTTPS 已监听 :" + port + "（证书指纹 " + Tls.fingerprint(host.context()) + "）");
         } catch (Exception e) {
+            tlsOn = false;
             Log.e(TAG, "HTTPS 起不来，回落明文: " + e);
             DiagLog.log("HTTPS 起不来，回落明文: " + e);
             try {

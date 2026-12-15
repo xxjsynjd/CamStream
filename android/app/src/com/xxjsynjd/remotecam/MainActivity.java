@@ -83,7 +83,10 @@ public class MainActivity extends Activity {
         open.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                String url = "http://127.0.0.1:" + cfg.port() + "/";
+                /* 跟着实际通道走：HTTPS 起得来就用 https，回落明文就用 http；
+                 * 主机名用 127.0.0.1（本机浏览器访问自己），端口取当前真实端口 */
+                String url = (HttpServer.tlsOn ? "https" : "http")
+                        + "://127.0.0.1:" + cfg.port() + "/";
                 startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
             }
         });
