@@ -92,6 +92,15 @@ public final class Rules {
         return (i >= 0 && i < LIST.size()) ? LIST.get(i) : null;
     }
 
+    /** 按方向清空（0=入站 1=出站） */
+    public static synchronized int clearDir(int dir) {
+        int n = 0;
+        for (int i = LIST.size() - 1; i >= 0; i--)
+            if (LIST.get(i).dir == dir) { LIST.remove(i); n++; }
+        save();
+        return n;
+    }
+
     public static synchronized int add(Rule r) {
         LIST.add(r);
         save();

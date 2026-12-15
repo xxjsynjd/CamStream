@@ -498,6 +498,154 @@ static int cmd_pair(int argc, char **argv)
 	return 0;
 }
 
+
+static int ensure_cam_pass(void);
+static void urlenc(const char *in, char *out, size_t cap);
+
+/* ---- 网络设置：入站 / 出站规则（对应 APP 的规则表） ---- */
+
+static int net_call(const char *query, char **out, size_t *olen)
+{
+	char path[1024];
+	snprintf(path, sizeof path, "/api/rules?%s", query);
+	return http_req("GET", path, NULL, out, olen, 8000);
+}
+
+static int net_list(const char *dir)
+{
+	char q[128];
+	if (dir && dir[0]) snprintf(q, sizeof q, "op=list&fmt=text&dir=%s", dir);
+	else snprintf(q, sizeof q, "op=list&fmt=text");
+	char *b = NULL; size_t n = 0;
+	int code = net_call(q, &b, &n);
+	if (code != 200 || !b) {
+		of("%s%s\n", ERC("读取失败："), b ? b : "服务未响应");
+		free(b);
+		return 1;
+	}
+	if (!b[0]) { of("%s\n", DMC("（空，没有规则）")); free(b); return 0; }
+	of("%s\n", BDC("序号  方向  动作   状态  地址            端口     名字"));
+	/* 服务端一行一条：i \t in/out \t action \t on/off \t addr \t ports \t name */
+	for (char *line = strtok(b, "\n"); line; line = strtok(NULL, "\n")) {
+		char buf[512];
+		snprintf(buf, sizeof buf, "%s", line);
+		char *f[7] = {0};
+		int k = 0;
+		for (char *t = strtok(buf, "\t"); t && k < 7; t = strtok(NULL, "\t")) f[k++] = t;
+		if (k >= 4) {
+			of("%-5s %-5s %-6s %-5s %-16s %-8s %s\n", f[0], f[1], f[2], f[3],
+			   k > 4 ? f[4] : "*", k > 5 ? f[5] : "*", k > 6 ? f[6] : "");
+		}
+	}
+	free(b);
+	return 0;
+}
+
+static int net_do(int argc, char **argv)
+{
+	if (argc <= 0) return net_list(NULL);
+	const char *c = argv[0];
+	if (!strcmp(c, "list") || !strcmp(c, "ls") || !strcmp(c, "display"))
+		return net_list(argc > 1 ? argv[1] : NULL);
+
+	int write = strcmp(c, "list") && strcmp(c, "ls") && strcmp(c, "display");
+	if (write && ensure_cam_pass() < 1) { of("%s\n", ERC("未通过口令校验")); return 1; }
+
+	char q[1024], enc[256];
+	if (!strcmp(c, "add")) {
+		if (argc < 4) {
+			of("%s\n", "用法：add <in|out> <allow|deny|ask> <地址> [端口] [名字]");
+			return 1;
+		}
+		const char *dir = (!strcmp(argv[1], "out") || !strcmp(argv[1], "1")) ? "out" : "in";
+		urlenc(argv[3], enc, sizeof enc);
+		snprintf(q, sizeof q, "op=add&dir=%s&action=%s&addr=%s", dir, argv[2], enc);
+		if (argc > 4 && argv[4][0]) {
+			urlenc(argv[4], enc, sizeof enc);
+			size_t l = strlen(q);
+			snprintf(q + l, sizeof q - l, "&ports=%s", enc);
+		}
+		if (argc > 5 && argv[5][0]) {
+			urlenc(argv[5], enc, sizeof enc);
+			size_t l = strlen(q);
+			snprintf(q + l, sizeof q - l, "&name=%s", enc);
+		}
+	} else if (!strcmp(c, "del") || !strcmp(c, "delete") || !strcmp(c, "rm")) {
+		if (argc < 2) { of("%s\n", "用法：del <序号>"); return 1; }
+		snprintf(q, sizeof q, "op=del&i=%s", argv[1]);
+	} else if (!strcmp(c, "enable") || !strcmp(c, "disable")) {
+		if (argc < 2) { of("%s\n", "用法：enable|disable <序号>"); return 1; }
+		snprintf(q, sizeof q, "op=%s&i=%s", c, argv[1]);
+	} else if (!strcmp(c, "clear")) {
+		const char *dir = argc > 1 ? argv[1] : "all";
+		snprintf(q, sizeof q, "op=clear&dir=%s", dir);
+	} else {
+		of("%s\n", ERC("未知子命令，输入 help 看用法"));
+		return 1;
+	}
+
+	char *b = NULL; size_t n = 0;
+	int code = net_call(q, &b, &n);
+	if (code != 200 || !b) {
+		of("%s%s\n", ERC("设置失败："), b ? b : "服务未响应");
+		free(b);
+		return 1;
+	}
+	if (strstr(b, "\"ok\":true")) {
+		of("%s\n", OKC("已生效"));
+		if (strstr(c, "add") || strstr(c, "del") || strstr(c, "clear"))
+			net_list(NULL);
+	} else {
+		of("%s%s\n", ERC("失败："), b);
+	}
+	free(b);
+	return 0;
+}
+
+static void net_help(void)
+{
+	of("%s\n", BDC("网络设置命令"));
+	of("  %-34s %s\n", "list [in|out]", "列出规则（不带参数=全部）");
+	of("  %-34s %s\n", "add <in|out> <allow|deny|ask> <地址> [端口] [名字]", "加一条规则");
+	of("  %-34s %s\n", "del <序号>", "删一条");
+	of("  %-34s %s\n", "enable|disable <序号>", "启用 / 停用");
+	of("  %-34s %s\n", "clear <in|out|all>", "清空某方向或全部");
+	of("  %-34s %s\n", "back | exit", "退出子菜单");
+	of("%s\n", DMC("直接在外面写：camctl network add in deny 192.168.1.9 12569 屏蔽那台"));
+}
+
+static int net_console(void)
+{
+	of("%s\n", BDC("进入网络设置（入站 / 出站规则）"));
+	net_list(NULL);
+	of("%s\n", DMC("输入 help 看用法，back 退出"));
+	while (1) {
+		fputs("net> ", stdout); fflush(stdout);
+		char line[512];
+		if (!fgets(line, sizeof line, stdin)) break;
+		char *nl = strchr(line, '\n'); if (nl) *nl = 0;
+		char *argv[8] = {0};
+		int argc = 0;
+		char *save = NULL;
+		for (char *t = strtok_r(line, " \t", &save); t && argc < 8; t = strtok_r(NULL, " \t", &save))
+			argv[argc++] = t;
+		if (!argc) continue;
+		if (!strcmp(argv[0], "back") || !strcmp(argv[0], "exit") ||
+		    !strcmp(argv[0], "quit")) break;
+		if (!strcmp(argv[0], "help") || !strcmp(argv[0], "?")) { net_help(); continue; }
+		net_do(argc, argv);
+	}
+	of("%s\n", DMC("已退出网络设置"));
+	return 0;
+}
+
+static int cmd_network(int argc, char **argv)
+{
+	if (argc <= 1) return net_console();
+	if (!strcmp(argv[1], "help") || !strcmp(argv[1], "?")) { net_help(); return 0; }
+	return net_do(argc - 1, argv + 1);
+}
+
 /* ---- 配置口令：隐藏输入、算 hash、进门校验 ---- */
 
 static void read_hidden(const char *prompt, char *out, size_t cap)
@@ -2061,6 +2209,7 @@ static const char *CMD_HELP =
 "  config import <文件>         从文件导入并下发\n"
 "  pair <配对码>               与 APP 配对，之后读状态 / 改配置都带签名\n"
 "  passwd                      设配置口令（改设置前要输它；--clear 清除）\n"
+"  network [子命令]              网络设置（入站/出站规则）：不带参进子菜单，带参直接设\n"
 "  log                         最近 200 行日志\n"
 "  log -f                      持续跟踪（Ctrl+C 退出）\n"
 "  snap -n 3                   抓 3 张 jpg 到 ~/snaps\n"
@@ -2114,7 +2263,7 @@ static int run_cmd(int argc, char **argv);
 
 /* 白名单子命令 */
 static const char *ALLOW[] = {
-	"status", "config", "pair", "passwd", "password", "log", "snap", "url", "update-app", "plugin", "obs", "fingerpoint",
+	"status", "config", "pair", "passwd", "password", "network", "net", "log", "snap", "url", "update-app", "plugin", "obs", "fingerpoint",
 	"startservice", "stopservice", "restartservice",
 	"doctor", "help", "?", "-h", "--help", NULL
 };
@@ -2469,6 +2618,7 @@ static int run_cmd(int argc, char **argv)
 	if (!strcmp(c, "config")) return cmd_config(argc, argv);
 	if (!strcmp(c, "pair")) return cmd_pair(argc, argv);
 	if (!strcmp(c, "passwd") || !strcmp(c, "password")) return cmd_passwd(argc, argv);
+	if (!strcmp(c, "network") || !strcmp(c, "net")) return cmd_network(argc, argv);
 	if (!strcmp(c, "log")) return cmd_log(argc, argv);
 	if (!strcmp(c, "snap")) return cmd_snap(argc, argv);
 	if (!strcmp(c, "url")) return cmd_url(argc, argv);

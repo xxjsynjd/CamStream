@@ -15,6 +15,8 @@ import java.net.Socket;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 import javax.net.ssl.SSLContext;
 
@@ -325,6 +327,107 @@ public class HttpServer {
                 boolean pok = host.checkCamPass(camPass);
                 send(s, "application/json; charset=utf-8",
                         ("{\"ok\":" + pok + "}").getBytes("UTF-8"), true);
+            } else if ("/api/rules".equals(route)) {
+                // 网络设置（入站/出站规则）：读要清单，写还要签名 + 口令
+                if (!CamManifest.declared(manif, null) && !WebAuth.check(webTok)) {
+                    send(s, "application/json; charset=utf-8",
+                            "{\"error\":\"manifest required\"}".getBytes("UTF-8"), true);
+                    return;
+                }
+                String rTag = AppId.tag(appId);
+                int rSc = SigCheck.verify(rTag, path, sigHeader);
+                if ((!PairStore.paired(rTag) || rSc != SigCheck.OK) && !WebAuth.check(webTok)) {
+                    send(s, "application/json; charset=utf-8",
+                            "{\"error\":\"signature required\"}".getBytes("UTF-8"), true);
+                    return;
+                }
+                Rules.init(host.context());
+                String op = param(query, "op");
+                if (op == null) op = "list";
+                String dirS = param(query, "dir");
+                int dir = ("out".equals(dirS) || "1".equals(dirS)) ? Rules.OUT : Rules.IN;
+
+                if ("list".equals(op)) {
+                    String fmt = param(query, "fmt");
+                    JSONArray arr = new JSONArray(Rules.export());
+                    if ("text".equals(fmt)) {
+                        StringBuilder sb = new StringBuilder();
+                        for (int i = 0; i < arr.length(); i++) {
+                            JSONObject o = arr.getJSONObject(i);
+                            sb.append(i).append('\t')
+                              .append(o.optInt("dir", 0) == Rules.OUT ? "out" : "in").append('\t')
+                              .append(actionName(o.optInt("action", Rules.ASK))).append('\t')
+                              .append(o.optBoolean("enabled", true) ? "on" : "off").append('\t')
+                              .append(o.optString("addr", "*")).append('\t')
+                              .append(o.optString("ports", "*")).append('\t')
+                              .append(o.optString("name", "")).append('\n');
+                        }
+                        send(s, "text/plain; charset=utf-8", sb.toString().getBytes("UTF-8"), true);
+                        return;
+                    }
+                    send(s, "application/json; charset=utf-8",
+                            ("{\"ok\":true,\"rules\":" + arr.toString() + "}").getBytes("UTF-8"), true);
+                    return;
+                }
+                if (!host.checkCamPass(camPass)) {
+                    DiagLog.log("改网络设置口令错误：" + ip);
+                    send(s, "application/json; charset=utf-8",
+                            "{\"error\":\"pass required\"}".getBytes("UTF-8"), true);
+                    return;
+                }
+                if ("add".equals(op)) {
+                    Rules.Rule nr = new Rules.Rule();
+                    nr.dir = dir;
+                    nr.action = actionOf(param(query, "action"));
+                    nr.enabled = !"0".equals(param(query, "enabled"));
+                    nr.name = nvl(param(query, "name"));
+                    nr.addr = nvl(param(query, "addr")).isEmpty() ? "*" : param(query, "addr");
+                    nr.ports = nvl(param(query, "ports")).isEmpty() ? "*" : param(query, "ports");
+                    nr.kind = "1".equals(param(query, "kind")) ? Rules.KIND_PROGRAM : Rules.KIND_WEB;
+                    int idx = Rules.add(nr);
+                    DiagLog.log("新增" + (dir == Rules.OUT ? "出站" : "入站") + "规则 #" + idx
+                            + " " + actionName(nr.action) + " " + nr.addr + ":" + nr.ports);
+                    send(s, "application/json; charset=utf-8",
+                            ("{\"ok\":true,\"index\":" + idx + "}").getBytes("UTF-8"), true);
+                    return;
+                }
+                if ("del".equals(op)) {
+                    Integer i = intOrNull(param(query, "i"));
+                    if (i == null) {
+                        send(s, "application/json; charset=utf-8",
+                                "{\"error\":\"bad index\"}".getBytes("UTF-8"), true);
+                        return;
+                    }
+                    int n = Rules.remove(java.util.Collections.singletonList(i));
+                    DiagLog.log("删除规则 #" + i + "（" + n + " 条）");
+                    send(s, "application/json; charset=utf-8",
+                            ("{\"ok\":true,\"removed\":" + n + "}").getBytes("UTF-8"), true);
+                    return;
+                }
+                if ("enable".equals(op) || "disable".equals(op)) {
+                    Integer i = intOrNull(param(query, "i"));
+                    Rules.Rule rr = i == null ? null : Rules.get(i);
+                    if (rr == null) {
+                        send(s, "application/json; charset=utf-8",
+                                "{\"error\":\"bad index\"}".getBytes("UTF-8"), true);
+                        return;
+                    }
+                    rr.enabled = "enable".equals(op);
+                    Rules.set(i, rr);
+                    send(s, "application/json; charset=utf-8",
+                            ("{\"ok\":true,\"enabled\":" + rr.enabled + "}").getBytes("UTF-8"), true);
+                    return;
+                }
+                if ("clear".equals(op)) {
+                    int n = "all".equals(dirS) ? Rules.remove(java.util.Collections.singletonList(-1)) : Rules.clearDir(dir);
+                    DiagLog.log("清空" + ("all".equals(dirS) ? "全部" : dir == Rules.OUT ? "出站" : "入站")
+                            + "规则：" + n + " 条");
+                    send(s, "application/json; charset=utf-8",
+                            ("{\"ok\":true,\"removed\":" + n + "}").getBytes("UTF-8"), true);
+                    return;
+                }
+                send(s, "application/json; charset=utf-8",
+                        "{\"error\":\"unknown op\"}".getBytes("UTF-8"), true);
             } else if ("/api/frame".equals(route)) {
                 // 单帧：内存解码 → 落临时文件 → 回给请求方，不起长连接，拿去也留不下流
                 if (!CamManifest.declared(manif, "stream")) {
@@ -648,6 +751,26 @@ public class HttpServer {
         while ((n = is.read(buf)) > 0) bos.write(buf, 0, n);
         is.close();
         return bos.toByteArray();
+    }
+
+    private static String nvl(String v) { return v == null ? "" : v; }
+
+    private static Integer intOrNull(String v) {
+        try { return v == null ? null : Integer.valueOf(v.trim()); }
+        catch (Exception e) { return null; }
+    }
+
+    private static int actionOf(String v) {
+        if (v == null) return Rules.ASK;
+        if ("allow".equalsIgnoreCase(v) || "1".equals(v)) return Rules.ALLOW;
+        if ("deny".equalsIgnoreCase(v) || "2".equals(v)) return Rules.DENY;
+        return Rules.ASK;
+    }
+
+    private static String actionName(int a) {
+        if (a == Rules.ALLOW) return "allow";
+        if (a == Rules.DENY) return "deny";
+        return "ask";
     }
 
     private static String param(String query, String key) {
