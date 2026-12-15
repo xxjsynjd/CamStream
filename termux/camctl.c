@@ -1890,36 +1890,61 @@ static int cfg_import(const char *file)
 
 /* ---- 交互控制台：提示符仿华为交换机 <camstream> / [camstream] ---- */
 
+/* 提示符：用户视图 <设备名> 青色，配置视图 [设备名] 红色；每行重拼，改名立刻生效 */
+static const char *prompt_for(int mode, char *buf, size_t n)
+{
+	char tag[128];
+	snprintf(tag, sizeof tag, mode ? "[%s]" : "<%s>", g_dev_name[0] ? g_dev_name : "camstream");
+	if (!tty_color()) { snprintf(buf, n, "%s ", tag); return buf; }
+	snprintf(buf, n, "\033[%sm%s\033[0m ", mode ? "1;31" : "1;36", tag);
+	return buf;
+}
+
+/* 用户视图只读：写命令一律挡在这里，提示先 system-view */
+static int cfg_need(int mode, const char *what)
+{
+	if (mode) return 1;
+	of("%s %s 是写操作，用户视图只读 —— 先 system-view 再改\n", ERC("不能执行："), what);
+	return 0;
+}
+
 static void cfg_console_help(int mode)
 {
-	of("%s\n", BDC("可用命令"));
-	of("  %-22s %s\n", "display status", "看当前采集/网络参数（简写 dis st）");
-	of("  %-22s %s\n", "display current-configuration", "看全部配置（简写 dis cu）");
-	of("  %-22s %s\n", "system-view", "进入配置视图，提示符变 [camstream]（简写 sys）");
-		of("  %-22s %s\n", "ident [name <新名称>|reset]", "设备标识：改设备名称");
-	of("  %-22s %s\n", "local address <IP> port <端口>", "指定连哪台设备（另一台手机部署时用）");
-	of("  %-22s %s\n", "local show | clear", "看当前远端目标 / 改回连本机");
-	of("  %-22s %s\n", "network [子命令]", "网络设置（入站/出站规则），不带参进子菜单");
-	of("  %-22s %s\n", "remote [https|ssh|off]", "远程配置模式：https 给浏览器，ssh 给专用客户端");
-	of("  %-22s %s\n", "save config", "保存当前配置到私有快照");
-	of("  %-22s %s\n", "reload", "重启服务（先恢复快照再重建采集）");
-	of("  %-22s %s\n", "display network", "只看规则表");
-	of("  %-22s %s\n", "reset password", "重置配置口令（先过系统原生锁屏验证）");
-	if (mode) {
-		of("  %-22s %s\n", "camera 0|1", "后摄 / 前摄");
-		of("  %-22s %s\n", "preset 480p|720p|1080p", "分辨率档");
-		of("  %-22s %s\n", "quality 30-100", "JPEG 质量");
-		of("  %-22s %s\n", "mode jpeg|raw", "取流模式");
-		of("  %-22s %s\n", "fps 1-60", "帧率上限");
-		of("  %-22s %s\n", "rot 0|90|180|270", "旋转");
-		of("  %-22s %s\n", "port <端口>", "改端口（1024-65535）");
-		of("  %-22s %s\n", "return", "回到 <camstream> 用户视图");
+	char pb[160];
+	of("%s %s\n", BDC("当前视图"), prompt_for(mode, pb, sizeof pb));
+	if (!mode) {
+		of("%s\n", BDC("用户视图（只读）：只能看，不能改"));
+		of("  %-26s %s\n", "display status", "看采集/网络参数（dis st）");
+		of("  %-26s %s\n", "display current-configuration", "看全部配置（dis cu）");
+		of("  %-26s %s\n", "display network", "看规则表");
+		of("  %-26s %s\n", "ident show", "看设备名称");
+		of("  %-26s %s\n", "local show", "看远端目标");
+		of("  %-26s %s\n", "history [clear]", "本会话历史（↑/↓ 翻，clear 清空）");
+		of("  %-26s %s\n", "system-view", "输配置口令进配置视图（简写 sys）");
+		of("  %-26s %s\n", "quit", "退出控制台（Ctrl+D 同效；Ctrl+C 只清行）");
+		of("%s\n", DMC("改任何配置都要先 system-view"));
+		return;
 	}
-	of("  %-22s %s\n", "export <文件>", "导出配置到文件");
-	of("  %-22s %s\n", "import <文件>", "从文件导入并下发");
-	of("  %-22s %s\n", "save", "导出到 ~/.config/camstream/cfg.ini");
-	of("  %-22s %s\n", "history [clear]", "本会话历史命令（↑/↓ 翻，clear 清空）");
-	of("  %-22s %s\n", "quit", "退出控制台（Ctrl+D 同效；Ctrl+C 只清行不退出）");
+	of("%s\n", BDC("配置视图（可写）"));
+	of("  %-26s %s\n", "camera 0|1", "后摄 / 前摄");
+	of("  %-26s %s\n", "preset 480p|720p|1080p", "分辨率档");
+	of("  %-26s %s\n", "quality 30-100", "JPEG 质量");
+	of("  %-26s %s\n", "mode jpeg|raw", "取流模式");
+	of("  %-26s %s\n", "fps 1-60", "帧率上限");
+	of("  %-26s %s\n", "rot 0|90|180|270", "旋转");
+	of("  %-26s %s\n", "port <端口>", "改端口（1024-65535）");
+	of("  %-26s %s\n", "ident [name <新名称>|reset]", "设备标识（不带参进子菜单）");
+	of("  %-26s %s\n", "local address <IP> port <端口>", "指定连哪台设备（另一台手机部署时用）");
+	of("  %-26s %s\n", "local clear", "改回连本机");
+	of("  %-26s %s\n", "network <子命令>", "网络设置（入站/出站规则）");
+	of("  %-26s %s\n", "remote [https|ssh|off]", "远程配置模式");
+	of("  %-26s %s\n", "save config", "保存当前配置到私有快照");
+	of("  %-26s %s\n", "reload", "重启服务（先恢复快照再重建采集）");
+	of("  %-26s %s\n", "reset password", "重置配置口令（先过系统原生锁屏验证）");
+	of("  %-26s %s\n", "export / import <文件>", "导出 / 导入配置");
+	of("  %-26s %s\n", "history [clear]", "本会话历史（↑/↓ 翻，clear 清空）");
+	of("  %-26s %s\n", "return", "回到用户视图（简写 ret）");
+	of("  %-26s %s\n", "quit", "退出控制台（Ctrl+D 同效；Ctrl+C 只清行）");
 }
 
 static int cfg_console(void)
@@ -1933,9 +1958,6 @@ static int cfg_console(void)
 	con_intr_on();
 	hist_load();
 	dev_fetch_name();
-	char pr_usr[128], pr_priv[128];
-	snprintf(pr_usr, sizeof pr_usr, "<%s> ", g_dev_name[0] ? g_dev_name : "camstream");
-	snprintf(pr_priv, sizeof pr_priv, "[%s] ", g_dev_name[0] ? g_dev_name : "camstream");
 	of("%s\n", BDC("当前配置"));
 	cfg_show_cur();
 
@@ -1943,7 +1965,8 @@ static int cfg_console(void)
 	char line[512];
 
 	while (1) {
-		if (con_readline(mode ? pr_priv : pr_usr, line, sizeof line) < 0) {
+		char pr[160];
+		if (con_readline(prompt_for(mode, pr, sizeof pr), line, sizeof line) < 0) {
 			oputs("\n");
 			break;
 		}
@@ -1972,9 +1995,18 @@ static int cfg_console(void)
 
 		if (!strcmp(cmd, "quit") || !strcmp(cmd, "exit")) break;
 
-		if (!strcmp(cmd, "return") || !strcmp(cmd, "ret")) { mode = 0; continue; }
+		if (!strcmp(cmd, "return") || !strcmp(cmd, "ret")) {
+			if (mode) {
+				mode = 0;
+				char pb[160];
+				prompt_for(0, pb, sizeof pb);
+				of("%s 提示符 %s\n", DMC("回到用户视图"), pb);
+			}
+			continue;
+		}
 
 		if (!strcmp(cmd, "save")) {
+			if (!cfg_need(mode, "save")) continue;
 			char *a2[2];
 			a2[0] = (char *)"save";
 			a2[1] = rest[0] ? rest : (char *)"config";
@@ -1983,6 +2015,7 @@ static int cfg_console(void)
 		}
 
 		if (!strcmp(cmd, "reload") || !strcmp(cmd, "restart")) {
+			if (!cfg_need(mode, "reload")) continue;
 			cmd_reload(1, NULL);
 			continue;
 		}
@@ -1993,8 +2026,8 @@ static int cfg_console(void)
 			char *save = NULL;
 			for (char *t = strtok_r(rest, " \t", &save); t && argc < 4; t = strtok_r(NULL, " \t", &save))
 				argv[argc++] = t;
-			if (argc == 0) remote_get();
-			else {
+			if (argc == 0) remote_get();          /* 不带参＝看，用户视图允许 */
+			else if (cfg_need(mode, "remote")) {
 				char *a2[3];
 				a2[0] = (char *)"remote";
 				a2[1] = argv[0];
@@ -2012,6 +2045,7 @@ static int cfg_console(void)
 			for (char *t = strtok_r(rest, " \t", &save); t && argc < 2; t = strtok_r(NULL, " \t", &save))
 				argv[argc++] = t;
 			argv[argc] = NULL;
+			if (!cfg_need(mode, "reset password")) continue;
 			cmd_reset(argc, argv);
 			continue;
 		}
@@ -2023,8 +2057,13 @@ static int cfg_console(void)
 			argv[0] = (char *)"ident";
 			for (char *t = strtok_r(rest, " \t", &sv); t && ac < 7; t = strtok_r(NULL, " \t", &sv))
 				argv[ac++] = t;
-			if (ac <= 1) ident_console();      /* 只敲 ident → 进子菜单 */
-			else cmd_ident(ac, argv);          /* ident name xxx → 直通 */
+			int is_show = (ac <= 1) || !strcmp(argv[1], "show");
+			if (is_show && !mode) {            /* 用户视图：只看名字 */
+				cmd_ident(2, (char *[]){ (char *)"ident", (char *)"show", NULL });
+			} else if (!cfg_need(mode, "ident")) {
+				continue;
+			} else if (ac <= 1) ident_console();     /* 配置视图只敲 ident → 子菜单 */
+			else cmd_ident(ac, argv);                /* ident name xxx → 直通 */
 			continue;
 		}
 
@@ -2035,7 +2074,10 @@ static int cfg_console(void)
 			argv[0] = (char *)"local";
 			for (char *t = strtok_r(rest, " \t", &sv); t && ac < 7; t = strtok_r(NULL, " \t", &sv))
 				argv[ac++] = t;
-			cmd_local(ac, argv);
+			int is_show = (ac <= 1) || !strcmp(argv[1], "show");
+			if (is_show && !mode) cmd_local(2, (char *[]){ (char *)"local", (char *)"show", NULL });
+			else if (!cfg_need(mode, "local")) continue;
+			else cmd_local(ac, argv);
 			continue;
 		}
 
@@ -2045,6 +2087,7 @@ static int cfg_console(void)
 			char *save = NULL;
 			for (char *t = strtok_r(rest, " \t", &save); t && argc < 8; t = strtok_r(NULL, " \t", &save))
 				argv[argc++] = t;
+			if (!cfg_need(mode, "network")) continue;
 			if (argc == 0) net_console();
 			else net_do(argc, argv);
 			of("%s", "");
@@ -2054,7 +2097,9 @@ static int cfg_console(void)
 		if (!strcmp(cmd, "system-view") || !strcmp(cmd, "sys") || !strcmp(cmd, "system")) {
 			if (ensure_cam_pass() < 1) { of("%s\n", ERC("未通过口令校验，留在用户视图")); continue; }
 			mode = 1;
-			oputs(DMC("进入配置视图\n"));
+			char pb[160];
+			prompt_for(1, pb, sizeof pb);
+			of("%s（可写） 提示符 %s\n", DMC("进入配置视图"), pb);
 			continue;
 		}
 
@@ -2062,6 +2107,9 @@ static int cfg_console(void)
 			if (!strncmp(rest, "cu", 2) || !strcmp(rest, "current-configuration")) {
 				of("%s\n", BDC("当前配置"));
 				cfg_show_cur();
+			} else if (!strncmp(rest, "net", 3)) {
+				of("%s\n", BDC("网络规则"));
+				net_list(NULL);
 			} else {
 				of("%s\n", BDC("运行状态"));
 				char *b; size_t n;
@@ -2095,16 +2143,19 @@ static int cfg_console(void)
 		}
 
 		if (!strcmp(cmd, "export")) {
+			if (!cfg_need(mode, "export")) continue;
 			if (!rest[0]) { of("%s export <文件>\n", ERC("用法：")); continue; }
 			cfg_export(rest);
 			continue;
 		}
 		if (!strcmp(cmd, "import")) {
+			if (!cfg_need(mode, "import")) continue;
 			if (!rest[0]) { of("%s import <文件>\n", ERC("用法：")); continue; }
 			cfg_import(rest);
 			continue;
 		}
 		if (!strcmp(cmd, "save")) {
+			if (!cfg_need(mode, "save")) continue;
 			const char *home = getenv("HOME");
 			char pth[512];
 			if (home && *home) {
@@ -2132,7 +2183,7 @@ static int cfg_console(void)
 		for (size_t k = 0; k < sizeof setmap / sizeof setmap[0]; k++) {
 			if (strcmp(cmd, setmap[k].name)) continue;
 			if (!rest[0]) { of("%s %s <值>\n", ERC("缺参数："), setmap[k].name); handled = 1; break; }
-			if (!mode) { of("%s 先 system-view 再改\n", ERC("在用户视图不能改配置：")); handled = 1; break; }
+			if (!mode) { of("%s %s 是写操作，用户视图只读 —— 先 system-view 再改\n", ERC("不能执行："), setmap[k].name); handled = 1; break; }
 			if (!strcmp(setmap[k].key, "port")) {
 				int np = atoi(rest);
 				if (np < 1024 || np > 65535) { of("%s 端口要 1024-65535\n", ERC("参数不对：")); handled = 1; break; }
