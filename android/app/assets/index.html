@@ -205,7 +205,8 @@ function api(url, opt){
 }
 
 var PASS_INITED = false;
-try { if (sessionStorage.getItem("camstream.pass")) CAM_PASS = sessionStorage.getItem("camstream.pass"); } catch (e) {}
+/* 口令不落浏览器沙箱：每次打开/刷新页面都要重新输一次 */
+try { sessionStorage.removeItem("camstream.pass"); } catch (e) {}
 
 /* 进控制台（登录视角）就要口令，不是等到点「应用」 */
 function ensurePass(){
@@ -217,7 +218,7 @@ function ensurePass(){
   CAM_PASS = p;
   api("/api/pass/check").then(function(r){ return r.json(); }).then(function(j){
     if (j && j.ok) {
-      try { sessionStorage.setItem("camstream.pass", CAM_PASS); } catch (e) {}
+      /* 不持久化：过期的页面不能复用别人输过的口令 */
     } else {
       CAM_PASS = "";
       try { sessionStorage.removeItem("camstream.pass"); } catch (e) {}
