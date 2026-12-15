@@ -43,6 +43,12 @@ public class HttpServer {
         String setRemoteMode(String mode);
         String saveConfig();
         String reloadService();
+        /** 拉起系统原生锁屏验证，返回 {"state":"pending"} */
+        String guardRequest();
+        /** 当前验证状态：pending / ok / deny + 一次性令牌 */
+        String guardState();
+        /** 核销一次性令牌（重置口令用） */
+        boolean guardConsume(String token);
         String applyConfig(String cam, String preset, String quality, String port,
                           String mode, String fps, String rot);
         String logTail(int maxChars);
@@ -577,6 +583,31 @@ public class HttpServer {
                 streamLog(s, false);
             } else if ("/api/log/sse".equals(route)) {
                 streamLog(s, true);
+            } else if ("/api/guard/request".equals(route)) {
+                /* 重置前的系统锁屏验证：要清单 + 已配对签名 / 网页 token */
+                if (!CamManifest.declared(manif, null) && !WebAuth.check(webTok)) {
+                    send(s, "application/json; charset=utf-8",
+                            "{\"error\":\"manifest required\"}".getBytes("UTF-8"), true);
+                    return;
+                }
+                String gTag = AppId.tag(appId);
+                int gSc = SigCheck.verify(gTag, path, sigHeader);
+                if ((!PairStore.paired(gTag) || gSc != SigCheck.OK) && !WebAuth.check(webTok)) {
+                    DiagLog.log("锁屏验证被拒（" + SigCheck.reason(gSc) + "）：" + ip + " app=" + gTag);
+                    send(s, "application/json; charset=utf-8",
+                            "{\"error\":\"signature required\"}".getBytes("UTF-8"), true);
+                    return;
+                }
+                send(s, "application/json; charset=utf-8",
+                        host.guardRequest().getBytes("UTF-8"), true);
+            } else if ("/api/guard/state".equals(route)) {
+                if (!CamManifest.declared(manif, null) && !WebAuth.check(webTok)) {
+                    send(s, "application/json; charset=utf-8",
+                            "{\"error\":\"manifest required\"}".getBytes("UTF-8"), true);
+                    return;
+                }
+                send(s, "application/json; charset=utf-8",
+                        host.guardState().getBytes("UTF-8"), true);
             } else if ("/api/passwd".equals(route)) {
                 // 设/清配置口令：必须清单 + 已配对签名，防止有人直接把口令改掉
                 if (!CamManifest.declared(manif, null) && !WebAuth.check(webTok)) {
@@ -595,10 +626,12 @@ public class HttpServer {
                 /* reset password：必须先过锁屏验证（当前口令），再写新口令 */
                 String rst = param(query, "reset");
                 if ("1".equals(rst) || "true".equals(rst)) {
+                    String rt = param(query, "rtoken");
                     String cur = param(query, "verify");
                     if (cur == null || cur.length() == 0) cur = param(query, "current");
-                    if (!host.checkCamPass(cur)) {
-                        DiagLog.log("重置口令被拒（锁屏验证未通过）：" + ip);
+                    boolean ok = host.guardConsume(rt) || host.checkCamPass(cur);
+                    if (!ok) {
+                        DiagLog.log("重置口令被拒（系统锁屏验证未通过）：" + ip);
                         send(s, "application/json; charset=utf-8",
                                 "{\"error\":\"verify failed\"}".getBytes("UTF-8"), true);
                         return;

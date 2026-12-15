@@ -647,6 +647,54 @@ public class CameraServerService extends Service implements HttpServer.Host {
                 + ",\"port\":" + cfg.port() + "}";
     }
 
+    // ---------------- 系统锁屏验证（重置口令） ----------------
+
+    public String guardRequest() {
+        GuardState.request();
+        try {
+            Intent it = new Intent(this, GuardActivity.class);
+            it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            startActivity(it);
+            DiagLog.log("已拉起系统锁屏验证界面");
+            return "{\"state\":\"pending\",\"launch\":\"activity\"}";
+        } catch (Exception e) {
+            DiagLog.log("拉起系统锁屏失败（" + e + "），改发通知");
+            notifyGuard();
+            return "{\"state\":\"pending\",\"launch\":\"notification\"}";
+        }
+    }
+
+    public String guardState() {
+        return GuardState.stateJson();
+    }
+
+    public boolean guardConsume(String token) {
+        return GuardState.consume(token);
+    }
+
+    private void notifyGuard() {
+        try {
+            createChannel();
+            Intent it = new Intent(this, GuardActivity.class);
+            it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            int flags = (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0)
+                    | PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_ONE_SHOT;
+            PendingIntent pi = PendingIntent.getActivity(this, 9001, it, flags);
+            Notification.Builder b;
+            if (Build.VERSION.SDK_INT >= 26) b = new Notification.Builder(this, CHANNEL);
+            else b = new Notification.Builder(this);
+            b.setContentTitle("需要系统锁屏验证")
+                    .setContentText("点这条通知完成验证，随后即可重置配置口令")
+                    .setSmallIcon(android.R.drawable.ic_lock_lock)
+                    .setAutoCancel(true)
+                    .setContentIntent(pi);
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) nm.notify(1003, b.build());
+        } catch (Exception e) {
+            DiagLog.log("锁屏验证通知发送失败：" + e);
+        }
+    }
+
     // ---------------- 通知 ----------------
 
     private void createChannel() {

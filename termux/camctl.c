@@ -953,34 +953,113 @@ static void print_lockbox(void)
 	of("%s\n", DMC("+--------------------------------------+"));
 }
 
+static int rotate_guard(char *tok, size_t cap)
+{
+	char *b = NULL; size_t n = 0;
+	int code = http_req("GET", "/api/guard/request", NULL, &b, &n, 8000);
+	free(b);
+	if (code != 200) return -1;
+	of("%s\n", DMC("请在设备上完成系统锁屏验证（PIN / 图案 / 密码 / 指纹，本机系统界面）"));
+	for (int i = 0; i < 90; i++) {
+		b = NULL; n = 0;
+		code = http_req("GET", "/api/guard/state", NULL, &b, &n, 6000);
+		if (code == 200 && b) {
+			if (strstr(b, "\"state\":\"ok\"")) {
+				char *p = strstr(b, "\"token\":\"");
+				if (p) {
+					p += 9; size_t j = 0;
+					while (*p && *p != '"' && j + 1 < cap) tok[j++] = *p++;
+					tok[j] = 0;
+				}
+				free(b);
+				return tok[0] ? 1 : 0;
+			}
+			if (strstr(b, "\"state\":\"deny\"")) {
+				char *r = strstr(b, "\"reason\":\"");
+				if (r) {
+					r += 10;
+					char why[64]; size_t j = 0;
+					while (*r && *r != '"' && j + 1 < sizeof why) why[j++] = *r++;
+					why[j] = 0;
+					if (!strcmp(why, "no_device_credential"))
+						of("%s\n", DMC("设备没有设置锁屏（PIN/图案），无法走系统验证"));
+					else
+						of("%s%s\n", ERC("系统锁屏验证未通过："), why);
+				} else {
+					of("%s\n", ERC("系统锁屏验证未通过"));
+				}
+				free(b);
+				return 0;
+			}
+		}
+		free(b);
+		of(".");
+		fflush(stdout);
+		sleep(1);
+	}
+	of("\n%s\n", ERC("等待系统锁屏验证超时"));
+	return 0;
+}
+
+/* camctl reset password —— 先过系统原生锁屏验证，再写新口令 */
 static int cmd_reset(int argc, char **argv)
 {
 	if (argc < 2 || strcmp(argv[1], "password") && strcmp(argv[1], "pass") && strcmp(argv[1], "pwd")) {
-		of("用法：reset password（重置配置口令，先过锁屏验证）\n");
+		of("用法：reset password（重置配置口令，先过系统锁屏验证）\n");
 		return 1;
 	}
-	int hp = server_has_pass();
-	if (hp < 0) { of("%s\n", ERC("服务不可达，重置中止")); return 1; }
-
 	print_lockbox();
-	char cur[128] = "", hx[160] = "", n1[128] = "", n2[128] = "";
-	if (hp == 1) {
-		read_hidden("当前口令（锁屏验证）：", cur, sizeof cur);
-		if (!cur[0]) { of("%s\n", ERC("验证未完成，已取消")); return 1; }
-		pass_hex(cur, hx, sizeof hx);
-		if (!hx[0]) { of("%s\n", ERC("口令哈希失败")); return 1; }
-	} else {
-		of("%s\n", DMC("服务端尚未设口令：本次重置等同于首次设置"));
+	char tok[128] = "", n1[128] = "", n2[128] = "";
+	int g = rotate_guard(tok, sizeof tok);
+	if (g < 0) {
+		of("%s\n", ERC("服务未响应，重置中止（若口令端点要签名，先 camctl pair <配对码>）"));
+		return 1;
 	}
+
+	if (g == 0) {
+		/* 设备没有锁屏凭据时退回当前口令验证，避免在这儿彻底死锁 */
+		int hp = server_has_pass();
+		if (hp == 1) {
+			of("%s\n", DMC("改用当前口令验证（设备未设锁屏）"));
+			char cur[128] = "", hx[160] = "";
+			read_hidden("当前口令：", cur, sizeof cur);
+			if (!cur[0]) { of("%s\n", ERC("验证未完成，已取消")); return 1; }
+			pass_hex(cur, hx, sizeof hx);
+			char e1[512], e2[512], path[1200];
+			read_hidden("新口令：", n1, sizeof n1);
+			if (!n1[0]) { of("%s\n", ERC("新口令为空，已取消")); return 1; }
+			read_hidden("再输一次新口令：", n2, sizeof n2);
+			if (strcmp(n1, n2)) { of("%s\n", ERC("两次不一致，已取消")); return 1; }
+			urlenc(hx, e1, sizeof e1);
+			urlenc(n1, e2, sizeof e2);
+			snprintf(path, sizeof path, "/api/passwd?reset=1&verify=%s&new=%s", e1, e2);
+			char *b = NULL; size_t n = 0;
+			int code = http_req("GET", path, NULL, &b, &n, 8000);
+			if (code != 200 || !b || strstr(b, "\"error\"")) {
+				of("%s%s\n", ERC("重置失败："), b ? b : "服务未响应");
+				free(b);
+				return 1;
+			}
+			char hx2[160];
+			pass_hex(n1, hx2, sizeof hx2);
+			snprintf(g_cam_pass, sizeof g_cam_pass, "%s", strstr(b, "\"pass\":false") ? "" : hx2);
+			of("%s\n", OKC("口令已重置，本会话改用新口令"));
+			free(b);
+			return 0;
+		}
+		of("%s\n", ERC("系统锁屏验证未完成，不可重置"));
+		return 1;
+	}
+
 	read_hidden("新口令：", n1, sizeof n1);
 	if (!n1[0]) { of("%s\n", ERC("新口令为空，已取消")); return 1; }
 	read_hidden("再输一次新口令：", n2, sizeof n2);
 	if (strcmp(n1, n2)) { of("%s\n", ERC("两次不一致，已取消")); return 1; }
 
 	char e1[512], e2[512], path[1200];
-	urlenc(hx, e1, sizeof e1);
+	urlenc(tok, e1, sizeof e1);
 	urlenc(n1, e2, sizeof e2);
-	snprintf(path, sizeof path, "/api/passwd?reset=1&verify=%s&new=%s", e1, e2);
+	snprintf(path, sizeof path, "/api/passwd?reset=1&rtoken=%s&new=%s", e1, e2);
 
 	char *b = NULL; size_t n = 0;
 	int code = http_req("GET", path, NULL, &b, &n, 8000);
@@ -989,12 +1068,7 @@ static int cmd_reset(int argc, char **argv)
 		free(b);
 		return 1;
 	}
-	if (strstr(b, "verify failed")) {
-		of("%s\n", ERC("锁屏验证失败：当前口令不正确，原口令未改动"));
-		free(b);
-		return 1;
-	}
-	if (strstr(b, "\"error\"")) {
+	if (strstr(b, "verify failed") || strstr(b, "\"error\"")) {
 		of("%s%s\n", ERC("重置失败："), b);
 		free(b);
 		return 1;
@@ -1496,7 +1570,7 @@ static void cfg_console_help(int mode)
 	of("  %-22s %s\n", "save config", "保存当前配置到私有快照");
 	of("  %-22s %s\n", "reload", "重启服务（先恢复快照再重建采集）");
 	of("  %-22s %s\n", "display network", "只看规则表");
-	of("  %-22s %s\n", "reset password", "重置配置口令（先锁屏验证当前口令）");
+	of("  %-22s %s\n", "reset password", "重置配置口令（先过系统原生锁屏验证）");
 	if (mode) {
 		of("  %-22s %s\n", "camera 0|1", "后摄 / 前摄");
 		of("  %-22s %s\n", "preset 480p|720p|1080p", "分辨率档");
@@ -2511,7 +2585,7 @@ static const char *CMD_HELP =
 "  config import <文件>         从文件导入并下发\n"
 "  pair <配对码>               与 APP 配对，之后读状态 / 改配置都带签名\n"
 "  passwd                      设配置口令（改设置前要输它；--clear 清除）\n"
-"  reset password              重置配置口令（先弹锁屏验证，验证当前口令）\n"
+"  reset password              重置配置口令（先过系统原生锁屏验证）\n"
 "  network [子命令]              网络设置（入站/出站规则）：不带参进子菜单，带参直接设\n"
 "  remote [https|ssh|off]       远程配置模式：https 给浏览器，ssh 给专用客户端，off 只回环\n"
 "  save config                  保存当前配置到私有快照\n"

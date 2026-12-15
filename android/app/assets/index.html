@@ -77,6 +77,12 @@
     </div>
   </div>
 </div>
+<div id="waitBox" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.82);z-index:101;align-items:center;justify-content:center">
+  <div style="background:#1b1e24;border:1px solid #3a3f47;border-radius:12px;padding:22px;width:320px;color:#e8eaed;font:14px/1.6 system-ui;text-align:center">
+    <div id="waitMsg" style="margin-bottom:8px"></div>
+    <div style="color:#7d8794;font-size:12px">在设备上完成系统验证后会自动继续…</div>
+  </div>
+</div>
 <header>
   <span class="dot" id="dot"></span>
   <h1>Camera Stream Service Console</h1>
@@ -645,9 +651,41 @@ function ctl(op, v){
 }
 
 document.getElementById("langSel").onchange = function(){ switchLang(this.value); };
-/* 重置口令：先过锁屏验证（当前口令），再设新口令 */
-function resetPassword(){
-  askSecret("锁屏验证：请输入当前配置口令", "锁屏验证").then(function(cur){
+/* 重置口令：先让设备弹系统原生锁屏验证，通过后拿一次性令牌再设新口令 */
+function showWait(msg){
+  document.getElementById("waitMsg").textContent = msg || "";
+  document.getElementById("waitBox").style.display = "flex";
+}
+function hideWait(){
+  document.getElementById("waitBox").style.display = "none";
+}
+
+function submitReset(token, np){
+  var q = "reset=1&rtoken=" + encodeURIComponent(token) + "&new=" + encodeURIComponent(np);
+  api("/api/passwd?" + q).then(function(r){ return r.json(); }).then(function(j){
+    if (j && j.ok) {
+      CAM_PASS = ""; PASS_OK = true;
+      alert(j.pass === false ? "口令已清除" : "口令已重置，请用新口令重新登录");
+      location.reload();
+    } else {
+      alert("重置失败：" + ((j && j.error) || "未知原因"));
+    }
+  }).catch(function(e){ alert("重置失败：" + e); });
+}
+
+function askNewPassword(token, title){
+  askSecret("设置新口令", title).then(function(n1){
+    if (!n1) { return; }
+    askSecret("再输一次新口令", title).then(function(n2){
+      if (n1 !== n2) { alert("两次输入不一致，已取消"); return; }
+      submitReset(token, n1);
+    });
+  });
+}
+
+/* 设备没有锁屏凭据时的退路：仍然只能用当前口令验证 */
+function askVerifyFallback(){
+  askSecret("设备未设置锁屏，改用当前口令验证", "锁屏验证").then(function(cur){
     if (!cur) { return; }
     askSecret("设置新口令", "锁屏验证").then(function(n1){
       if (!n1) { return; }
@@ -655,18 +693,41 @@ function resetPassword(){
         if (n1 !== n2) { alert("两次输入不一致，已取消"); return; }
         var q = "reset=1&verify=" + encodeURIComponent(cur) + "&new=" + encodeURIComponent(n1);
         api("/api/passwd?" + q).then(function(r){ return r.json(); }).then(function(j){
-          if (j && j.ok) {
-            CAM_PASS = n1; PASS_OK = true;
-            alert(j.pass === false ? "口令已清除" : "口令已重置");
-          } else if (j && j.error === "verify failed") {
-            alert("锁屏验证失败：当前口令不对");
-          } else {
-            alert("重置失败：" + ((j && j.error) || "未知原因"));
-          }
+          if (j && j.ok) { CAM_PASS = ""; PASS_OK = true; alert("口令已重置，请重新登录"); location.reload(); }
+          else if (j && j.error === "verify failed") alert("当前口令不对，口令未改动");
+          else alert("重置失败：" + ((j && j.error) || "未知原因"));
         }).catch(function(e){ alert("重置失败：" + e); });
       });
     });
   });
+}
+
+function resetPassword(){
+  api("/api/guard/request").then(function(r){ return r.json(); }).then(function(j){
+    if (j && j.error) {
+      alert(j.error === "signature required" ? "重置口令需要已配对的签名或网页 token"
+                                            : "无法发起锁屏验证：" + j.error);
+      return;
+    }
+    showWait("请在设备上完成系统锁屏验证（PIN / 图案 / 指纹）");
+    pollGuard(0);
+  }).catch(function(e){ alert("无法发起锁屏验证：" + e); });
+}
+
+function pollGuard(n){
+  if (n > 90) { hideWait(); alert("等待系统锁屏验证超时"); return; }
+  api("/api/guard/state").then(function(r){ return r.json(); }).then(function(j){
+    if (j && j.state === "ok") {
+      hideWait();
+      askNewPassword(j.token, "锁屏已验证");
+    } else if (j && j.state === "deny") {
+      hideWait();
+      if (j.reason === "no_device_credential") askVerifyFallback();
+      else alert("系统锁屏验证未通过：" + (j.reason || "已取消"));
+    } else {
+      setTimeout(function(){ pollGuard(n + 1); }, 1000);
+    }
+  }).catch(function(){ setTimeout(function(){ pollGuard(n + 1); }, 1000); });
 }
 
 document.getElementById("pairBtn").onclick = doPair;
