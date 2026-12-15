@@ -5,9 +5,11 @@ import android.util.Base64;
 import android.util.Log;
 
 import java.io.BufferedReader;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.io.PushbackInputStream;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
 import java.net.ServerSocket;
@@ -19,6 +21,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLSocket;
 
 /**
  * 管理面 + 数据面合一的 HTTP 服务。
@@ -71,43 +74,52 @@ public class HttpServer {
     public void start(int port) {
         stop();
         running = true;
-        boolean tls = false;
-
-        /* 主端口：优先 HTTPS（自签证书 + 客户端 pinning） */
+        SSLContext sc = null;
         try {
-            SSLContext sc = Tls.context(host.context());
-            serverSocket = (ServerSocket) sc.getServerSocketFactory().createServerSocket(port);
-            serverSocket.setReuseAddress(true);
-            tls = true;
-            DiagLog.log("HTTPS 已监听 :" + port + "（证书指纹 " + Tls.fingerprint(host.context()) + "）");
+            sc = Tls.context(host.context());
+            DiagLog.log("端口 " + port + " 单口双协议（首字节 0x16 走 TLS，其余按明文 HTTP），证书指纹 "
+                    + Tls.fingerprint(host.context()));
         } catch (Exception e) {
-            Log.e(TAG, "HTTPS 起不来，回落明文: " + e);
-            DiagLog.log("HTTPS 起不来，回落明文: " + e);
-            try {
-                serverSocket = new ServerSocket(port);
-                serverSocket.setReuseAddress(true);
-            } catch (Exception e2) {
-                Log.e(TAG, "监听 " + port + " 失败: " + e2);
-                running = false;
-                return;
-            }
+            Log.e(TAG, "TLS 初始化失败，该端口只跑明文: " + e);
+            DiagLog.log("TLS 初始化失败，只跑明文: " + e);
         }
-        acceptThread = spawnAccept(serverSocket, "https-accept");
+        final SSLContext fsc = sc;
 
-        /* 兼容明文端口 port-1：还没升级 TLS 的老客户端不至于断掉 */
-        if (tls && port > 1024) {
-            try {
-                plainSocket = new ServerSocket(port - 1);
-                plainSocket.setReuseAddress(true);
-                spawnAccept(plainSocket, "http-accept");
-                DiagLog.log("兼容明文端口已监听 :" + (port - 1));
-            } catch (Exception e) {
-                Log.w(TAG, "明文兼容端口没起来: " + e);
-            }
+        try {
+            serverSocket = new ServerSocket(port);
+            serverSocket.setReuseAddress(true);
+        } catch (Exception e2) {
+            Log.e(TAG, "监听 " + port + " 失败: " + e2);
+            DiagLog.log("监听 " + port + " 失败: " + e2);
+            running = false;
+            return;
         }
+        acceptThread = spawnAccept(serverSocket, "main-accept", fsc);
     }
 
-    private Thread spawnAccept(final ServerSocket ss, String name) {
+
+    /** 已经 peek 过首字节的连接：把带缓冲的输入流重新塞回去，供 SSLSocketFactory 包装 */
+    private static final class PeekedSocket extends Socket {
+        private final Socket base;
+        private final InputStream in;
+        PeekedSocket(Socket base, InputStream in) { this.base = base; this.in = in; }
+        @Override public InputStream getInputStream() throws IOException { return in; }
+        @Override public OutputStream getOutputStream() throws IOException { return base.getOutputStream(); }
+        @Override public synchronized void close() throws IOException { base.close(); }
+        @Override public boolean isClosed() { return base.isClosed(); }
+        @Override public boolean isConnected() { return base.isConnected(); }
+        @Override public InetAddress getInetAddress() { return base.getInetAddress(); }
+        @Override public InetAddress getLocalAddress() { return base.getLocalAddress(); }
+        @Override public int getPort() { return base.getPort(); }
+        @Override public int getLocalPort() { return base.getLocalPort(); }
+        @Override public java.net.SocketAddress getRemoteSocketAddress() { return base.getRemoteSocketAddress(); }
+        @Override public java.net.SocketAddress getLocalSocketAddress() { return base.getLocalSocketAddress(); }
+        @Override public void setSoTimeout(int t) throws java.net.SocketException { base.setSoTimeout(t); }
+        @Override public int getSoTimeout() throws java.net.SocketException { return base.getSoTimeout(); }
+        @Override public void setTcpNoDelay(boolean b) throws java.net.SocketException { base.setTcpNoDelay(b); }
+    }
+
+    private Thread spawnAccept(final ServerSocket ss, final String name, final SSLContext sc) {
         Thread t = new Thread(new Runnable() {
             @Override
             public void run() {
@@ -117,7 +129,7 @@ public class HttpServer {
                         new Thread(new Runnable() {
                             @Override
                             public void run() {
-                                handle(s);
+                                dispatch(s, sc);
                             }
                         }, name + "-client").start();
                     } catch (Exception e) {
@@ -128,6 +140,35 @@ public class HttpServer {
         }, name);
         t.start();
         return t;
+    }
+
+    /** 首字节分流：0x16 = TLS ClientHello，其它一律当明文 HTTP。这样浏览器用 http 打本端口也不会空响应。 */
+    private void dispatch(Socket raw, SSLContext sc) {
+        try {
+            raw.setTcpNoDelay(true);
+            raw.setSoTimeout(30000);
+            PushbackInputStream pin = new PushbackInputStream(raw.getInputStream(), 8);
+            int b = pin.read();
+            if (b < 0) {
+                try { raw.close(); } catch (Exception ignored) { }
+                return;
+            }
+            if (sc != null && b == 0x16) {
+                pin.unread(b);
+                Socket wrap = new PeekedSocket(raw, pin);
+                SSLSocket ts = (SSLSocket) sc.getSocketFactory()
+                        .createSocket(wrap, "127.0.0.1", raw.getPort(), true);
+                ts.setSoTimeout(30000);
+                ts.startHandshake();
+                handle(ts, ts.getInputStream());
+            } else {
+                pin.unread(b);
+                handle(raw, pin);
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "连接分流异常: " + e);
+            try { raw.close(); } catch (Exception ignored) { }
+        }
     }
 
     public void stop() {
@@ -145,10 +186,14 @@ public class HttpServer {
     }
 
     private void handle(Socket s) {
+        handle(s, null);
+    }
+
+    private void handle(Socket s, InputStream preso) {
         clients.incrementAndGet();
         try {
             s.setTcpNoDelay(true);
-            InputStream in = s.getInputStream();
+            InputStream in = preso != null ? preso : s.getInputStream();
             BufferedReader r = new BufferedReader(new InputStreamReader(in, "UTF-8"));
             String line = r.readLine();
             if (line == null) return;
