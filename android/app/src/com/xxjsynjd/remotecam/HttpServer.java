@@ -369,12 +369,13 @@ public class HttpServer {
                 }
                 String sTag = AppId.tag(appId);
                 int sSc = SigCheck.verify(sTag, path, sigHeader);
-                if ((!PairStore.paired(sTag) || sSc != SigCheck.OK) && !WebAuth.check(webTok)) {
+                boolean sPassOk = host.checkCamPass(camPass);
+                if ((!PairStore.paired(sTag) || sSc != SigCheck.OK) && !WebAuth.check(webTok) && !sPassOk) {
                     send(s, "application/json; charset=utf-8",
-                            "{\"error\":\"signature required\"}".getBytes("UTF-8"), true);
+                            "{\"error\":\"pass or signature required\"}".getBytes("UTF-8"), true);
                     return;
                 }
-                if (!host.checkCamPass(camPass)) {
+                if (!sPassOk) {
                     DiagLog.log("save/reload 口令错误：" + ip);
                     send(s, "application/json; charset=utf-8",
                             "{\"error\":\"pass required\"}".getBytes("UTF-8"), true);
@@ -650,14 +651,16 @@ public class HttpServer {
                 }
                 String cTag = AppId.tag(appId);
                 int cSc = SigCheck.verify(cTag, path, sigHeader);
-                if ((!PairStore.paired(cTag) || cSc != SigCheck.OK) && !WebAuth.check(webTok)) {
-                    DiagLog.log("改配置被拒（" + SigCheck.reason(cSc) + "）：" + ip + " app=" + cTag);
+                // 口令正确本身就证明是本人：浏览器没有配对 token 时，用口令当写授权
+                boolean cPassOk = host.checkCamPass(camPass);
+                if ((!PairStore.paired(cTag) || cSc != SigCheck.OK) && !WebAuth.check(webTok) && !cPassOk) {
+                    DiagLog.log("改配置被拒（" + SigCheck.reason(cSc) + " 且口令不对）：" + ip + " app=" + cTag);
                     send(s, "application/json; charset=utf-8",
-                            "{\"error\":\"signature required\"}".getBytes("UTF-8"), true);
+                            "{\"error\":\"pass or signature required\"}".getBytes("UTF-8"), true);
                     return;
                 }
                 // 第二关：口令（若 APP 里设了）
-                if (!host.checkCamPass(camPass)) {
+                if (!cPassOk) {
                     DiagLog.log("改配置口令错误：" + ip + " app=" + cTag);
                     send(s, "application/json; charset=utf-8",
                             "{\"error\":\"pass required\"}".getBytes("UTF-8"), true);
