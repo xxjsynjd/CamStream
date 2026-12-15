@@ -41,6 +41,7 @@ static int g_app_port = 12569;
 static char g_host[128] = "127.0.0.1";
 /* 0 = HTTPS（默认，服务端现在主端口就是 TLS）；1 = 明文 http（兼容老服务端/12568） */
 static int g_plain = 0;
+static int g_plain_port = 12568;   /* 明文口：HTTPS 走不通时兜底用 */
 static const int DEF_WEB_PORT = 12570;
 
 /* ------------------------------------------------------------------ 输出 */
@@ -1399,8 +1400,18 @@ static int http_req(const char *method, const char *path, const char *body,
 		    char **out, size_t *olen, int timeout_ms)
 {
 	*out = NULL; *olen = 0;
-	if (!g_plain)
-		return http_req_https(method, path, body, out, olen, timeout_ms);
+	if (!g_plain) {
+		int r = http_req_https(method, path, body, out, olen, timeout_ms);
+		/* -2=- 连不上 / -3=curl 没装或握手失败：换成明文口再试一次 */
+		if (r != -2 && r != -3) return r;
+		int sp = g_app_port;
+		g_app_port = g_plain_port;
+		g_plain = 1;
+		r = http_req(method, path, body, out, olen, timeout_ms);
+		g_plain = 0;
+		g_app_port = sp;
+		return r;
+	}
 
 	int fd = tcp_connect(g_app_port, timeout_ms);
 	if (fd < 0) return -2;
@@ -1509,8 +1520,10 @@ static int http_alive(void)
 static int need_alive(void)
 {
 	if (http_alive()) return 1;
-	of("%s %s://%s:%d\n", ERC("服务端没响应："), g_plain ? "http" : "https", g_host, g_app_port);
-	of("%s\n", DMC("  先在 APP 里点「启动服务」，或端口被改过就用 camctl -P <端口>"));
+	of("%s https://%s:%d 与 http://%s:%d\n", ERC("服务端没响应："), g_host, g_app_port, g_host, g_plain_port);
+	of("%s\n", DMC("  ① 服务没启动：APP 里点「启动服务」或 camctl startservice"));
+	of("%s\n", DMC("  ② HTTPS 靠 curl：没装就 pkg install curl（装不了就走上面的明文口）"));
+	of("%s\n", DMC("  ③ 端口被改过：camctl -P <端口>，或 config --local port <端口>"));
 	return 0;
 }
 
@@ -2064,14 +2077,19 @@ static int target_load(void)
 	FILE *f = fopen(p, "r");
 	if (!f) return 0;
 	char line[256], host[128] = "";
-	int port = 0;
+	int port = 0, plain = 0;
 	while (fgets(line, sizeof line, f)) {
 		if (!strncmp(line, "host=", 5)) { sscanf(line + 5, " %127s", host); }
 		else if (!strncmp(line, "port=", 5)) { sscanf(line + 5, " %d", &port); }
+		else if (!strncmp(line, "plain=", 6)) { sscanf(line + 6, " %d", &plain); }
 	}
 	fclose(f);
 	if (*host) snprintf(g_host, sizeof g_host, "%s", host);
-	if (port > 0 && port < 65536) { g_app_port = port; return 1; }
+	if (port > 0 && port < 65536) {
+		g_app_port = port;
+		g_plain_port = (plain > 0 && plain < 65536) ? plain : (port > 1 ? port - 1 : 12568);
+		return 1;
+	}
 	return 0;
 }
 
@@ -2087,7 +2105,7 @@ static void target_save(void)
 	(void)system(mc);
 	FILE *f = fopen(p, "w");
 	if (!f) return;
-	fprintf(f, "host=%s\nport=%d\n", g_host, g_app_port);
+	fprintf(f, "host=%s\nport=%d\nplain=%d\n", g_host, g_app_port, g_plain_port);
 	fclose(f);
 	/* 老版本的 port 文件同步一份，两个来源保持一致 */
 	char pp[600];
@@ -2098,7 +2116,8 @@ static void target_save(void)
 
 static void target_show(void)
 {
-	of("%s %s%s:%d\n", BDC("远端目标"), DMC(""), g_host, g_app_port);
+	of("%s %s:%d\n", BDC("远端目标"), g_host, g_app_port);
+	of("%s %s:%d\n", DMC("  兜底明文口"), g_host, g_plain_port);
 	if (!strcmp(g_host, "127.0.0.1"))
 		of("%s\n", DMC("  指向本机（这台设备自己跑服务时就是这个）"));
 	else
@@ -2116,6 +2135,7 @@ static int cmd_local(int argc, char **argv)
 		} else if (!strcmp(argv[i], "clear") || !strcmp(argv[i], "reset")) {
 			snprintf(g_host, sizeof g_host, "127.0.0.1");
 			g_app_port = 12569;
+			g_plain_port = 12568;
 			changed = 1;
 		} else if (!strcmp(argv[i], "address") || !strcmp(argv[i], "-a")) {
 			if (i + 1 >= argc) { of("%s config --local address <IP>\n", ERC("用法：")); return 1; }
@@ -2131,6 +2151,7 @@ static int cmd_local(int argc, char **argv)
 			int p = atoi(argv[++i]);
 			if (p <= 0 || p >= 65536) { of("%s 端口要 1-65535\n", ERC("参数不对：")); return 1; }
 			g_app_port = p;
+			g_plain_port = (p > 1) ? p - 1 : 12568;
 			changed = 1;
 		} else {
 			of("%s %s\n", ERC("不认识："), argv[i]);
