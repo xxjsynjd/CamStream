@@ -943,6 +943,75 @@ static int cmd_passwd(int argc, char **argv)
 }
 
 
+/* ---- 重置口令：锁屏验证 → 新口令 ---- */
+
+static void print_lockbox(void)
+{
+	of("%s\n", DMC("+--------------------------------------+"));
+	of("%s\n", DMC("|            锁 屏 验 证               |"));
+	of("%s\n", DMC("|  重置口令前必须先验证当前身份        |"));
+	of("%s\n", DMC("+--------------------------------------+"));
+}
+
+static int cmd_reset(int argc, char **argv)
+{
+	if (argc < 2 || strcmp(argv[1], "password") && strcmp(argv[1], "pass") && strcmp(argv[1], "pwd")) {
+		of("用法：reset password（重置配置口令，先过锁屏验证）\n");
+		return 1;
+	}
+	int hp = server_has_pass();
+	if (hp < 0) { of("%s\n", ERC("服务不可达，重置中止")); return 1; }
+
+	print_lockbox();
+	char cur[128] = "", hx[160] = "", n1[128] = "", n2[128] = "";
+	if (hp == 1) {
+		read_hidden("当前口令（锁屏验证）：", cur, sizeof cur);
+		if (!cur[0]) { of("%s\n", ERC("验证未完成，已取消")); return 1; }
+		pass_hex(cur, hx, sizeof hx);
+		if (!hx[0]) { of("%s\n", ERC("口令哈希失败")); return 1; }
+	} else {
+		of("%s\n", DMC("服务端尚未设口令：本次重置等同于首次设置"));
+	}
+	read_hidden("新口令：", n1, sizeof n1);
+	if (!n1[0]) { of("%s\n", ERC("新口令为空，已取消")); return 1; }
+	read_hidden("再输一次新口令：", n2, sizeof n2);
+	if (strcmp(n1, n2)) { of("%s\n", ERC("两次不一致，已取消")); return 1; }
+
+	char e1[512], e2[512], path[1200];
+	urlenc(hx, e1, sizeof e1);
+	urlenc(n1, e2, sizeof e2);
+	snprintf(path, sizeof path, "/api/passwd?reset=1&verify=%s&new=%s", e1, e2);
+
+	char *b = NULL; size_t n = 0;
+	int code = http_req("GET", path, NULL, &b, &n, 8000);
+	if (code != 200 || !b) {
+		of("%s%s\n", ERC("重置失败："), b ? b : "服务未响应");
+		free(b);
+		return 1;
+	}
+	if (strstr(b, "verify failed")) {
+		of("%s\n", ERC("锁屏验证失败：当前口令不正确，原口令未改动"));
+		free(b);
+		return 1;
+	}
+	if (strstr(b, "\"error\"")) {
+		of("%s%s\n", ERC("重置失败："), b);
+		free(b);
+		return 1;
+	}
+	if (strstr(b, "\"pass\":false")) {
+		g_cam_pass[0] = 0;
+		of("%s\n", OKC("口令已清除"));
+	} else {
+		char hx2[160];
+		pass_hex(n1, hx2, sizeof hx2);
+		snprintf(g_cam_pass, sizeof g_cam_pass, "%s", hx2);
+		of("%s\n", OKC("口令已重置，本会话改用新口令"));
+	}
+	free(b);
+	return 0;
+}
+
 static int http_req_https(const char *method, const char *path, const char *body,
 			  char **out, size_t *olen, int timeout_ms)
 {
@@ -1427,6 +1496,7 @@ static void cfg_console_help(int mode)
 	of("  %-22s %s\n", "save config", "保存当前配置到私有快照");
 	of("  %-22s %s\n", "reload", "重启服务（先恢复快照再重建采集）");
 	of("  %-22s %s\n", "display network", "只看规则表");
+	of("  %-22s %s\n", "reset password", "重置配置口令（先锁屏验证当前口令）");
 	if (mode) {
 		of("  %-22s %s\n", "camera 0|1", "后摄 / 前摄");
 		of("  %-22s %s\n", "preset 480p|720p|1080p", "分辨率档");
@@ -1505,6 +1575,18 @@ static int cfg_console(void)
 				a2[2] = NULL;
 				cmd_remote(2, a2);
 			}
+			continue;
+		}
+
+		if (!strcmp(cmd, "reset")) {
+			char *argv[3] = {0};
+			int argc = 1;
+			char *save = NULL;
+			argv[0] = (char *)"reset";
+			for (char *t = strtok_r(rest, " \t", &save); t && argc < 2; t = strtok_r(NULL, " \t", &save))
+				argv[argc++] = t;
+			argv[argc] = NULL;
+			cmd_reset(argc, argv);
 			continue;
 		}
 
@@ -2429,6 +2511,7 @@ static const char *CMD_HELP =
 "  config import <文件>         从文件导入并下发\n"
 "  pair <配对码>               与 APP 配对，之后读状态 / 改配置都带签名\n"
 "  passwd                      设配置口令（改设置前要输它；--clear 清除）\n"
+"  reset password              重置配置口令（先弹锁屏验证，验证当前口令）\n"
 "  network [子命令]              网络设置（入站/出站规则）：不带参进子菜单，带参直接设\n"
 "  remote [https|ssh|off]       远程配置模式：https 给浏览器，ssh 给专用客户端，off 只回环\n"
 "  save config                  保存当前配置到私有快照\n"
@@ -2486,7 +2569,7 @@ static int run_cmd(int argc, char **argv);
 
 /* 白名单子命令 */
 static const char *ALLOW[] = {
-	"status", "config", "pair", "passwd", "password", "network", "net", "remote", "log", "snap", "url", "update-app", "plugin", "obs", "fingerpoint",
+	"status", "config", "pair", "passwd", "password", "reset", "network", "net", "remote", "log", "snap", "url", "update-app", "plugin", "obs", "fingerpoint",
 	"startservice", "stopservice", "restartservice",
 	"doctor", "help", "?", "-h", "--help", NULL
 };
@@ -2841,6 +2924,7 @@ static int run_cmd(int argc, char **argv)
 	if (!strcmp(c, "config")) return cmd_config(argc, argv);
 	if (!strcmp(c, "pair")) return cmd_pair(argc, argv);
 	if (!strcmp(c, "passwd") || !strcmp(c, "password")) return cmd_passwd(argc, argv);
+	if (!strcmp(c, "reset")) return cmd_reset(argc, argv);
 	if (!strcmp(c, "network") || !strcmp(c, "net")) return cmd_network(argc, argv);
 	if (!strcmp(c, "remote")) return cmd_remote(argc, argv);
 	if (!strcmp(c, "save")) return cmd_save(argc, argv);

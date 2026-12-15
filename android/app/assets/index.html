@@ -67,7 +67,7 @@
 </div>
 <div id="askBox" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.75);z-index:100;align-items:center;justify-content:center">
   <div style="background:#1b1e24;border:1px solid #3a3f47;border-radius:12px;padding:24px;width:330px;color:#e8eaed;font:14px/1.5 system-ui">
-    <h3 style="margin:0 0 6px;font-size:17px">配置口令</h3>
+    <h3 id="askTitle" style="margin:0 0 6px;font-size:17px">配置口令</h3>
     <p id="askMsg" style="margin:0 0 12px;color:#9aa3ad"></p>
     <input id="askInput" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false"
            style="width:100%;padding:9px;background:#0f1115;border:1px solid #3a3f47;border-radius:8px;color:#fff;font-size:18px;letter-spacing:2px;text-align:center" placeholder="••••••••">
@@ -264,13 +264,15 @@ function startPreview(){
 }
 
 /* 口令输入走自定义遮罩：输入框 type=password，界面上不再出现明文 */
-function askSecret(msg){
+function askSecret(msg, title){
   return new Promise(function(resolve){
     var box = document.getElementById("askBox");
     var inp = document.getElementById("askInput");
     var ok = document.getElementById("askOk");
     var cc = document.getElementById("askCancel");
     document.getElementById("askMsg").textContent = msg || "";
+    var tt = document.getElementById("askTitle");
+    if (tt) tt.textContent = title || "配置口令";
     inp.value = "";
     box.style.display = "flex";
     setTimeout(function(){ try{ inp.focus(); }catch(e){} }, 50);
@@ -643,6 +645,30 @@ function ctl(op, v){
 }
 
 document.getElementById("langSel").onchange = function(){ switchLang(this.value); };
+/* 重置口令：先过锁屏验证（当前口令），再设新口令 */
+function resetPassword(){
+  askSecret("锁屏验证：请输入当前配置口令", "锁屏验证").then(function(cur){
+    if (!cur) { return; }
+    askSecret("设置新口令", "锁屏验证").then(function(n1){
+      if (!n1) { return; }
+      askSecret("再输一次新口令", "锁屏验证").then(function(n2){
+        if (n1 !== n2) { alert("两次输入不一致，已取消"); return; }
+        var q = "reset=1&verify=" + encodeURIComponent(cur) + "&new=" + encodeURIComponent(n1);
+        api("/api/passwd?" + q).then(function(r){ return r.json(); }).then(function(j){
+          if (j && j.ok) {
+            CAM_PASS = n1; PASS_OK = true;
+            alert(j.pass === false ? "口令已清除" : "口令已重置");
+          } else if (j && j.error === "verify failed") {
+            alert("锁屏验证失败：当前口令不对");
+          } else {
+            alert("重置失败：" + ((j && j.error) || "未知原因"));
+          }
+        }).catch(function(e){ alert("重置失败：" + e); });
+      });
+    });
+  });
+}
+
 document.getElementById("pairBtn").onclick = doPair;
 document.getElementById("applyBtn").onclick = applyCfg;
 document.getElementById("bFreeze").onclick   = function(){ ctl("freeze"); };
@@ -672,6 +698,10 @@ setInterval(refresh, 1000);
     <button onclick="document.getElementById('manifFile').click()"
             style="background:#222a35;color:#98a2b3;border:1px solid #303a48;border-radius:6px;padding:6px 12px;font-size:12px">
       导入凭据文件
+    </button>
+    <button onclick="resetPassword()"
+            style="background:#222a35;color:#98a2b3;border:1px solid #303a48;border-radius:6px;padding:6px 12px;font-size:12px;margin-left:8px">
+      重置口令
     </button>
   </div>
 </div>

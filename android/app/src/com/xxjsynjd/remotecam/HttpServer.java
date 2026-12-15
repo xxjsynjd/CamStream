@@ -592,6 +592,18 @@ public class HttpServer {
                             "{\"error\":\"signature required\"}".getBytes("UTF-8"), true);
                     return;
                 }
+                /* reset password：必须先过锁屏验证（当前口令），再写新口令 */
+                String rst = param(query, "reset");
+                if ("1".equals(rst) || "true".equals(rst)) {
+                    String cur = param(query, "verify");
+                    if (cur == null || cur.length() == 0) cur = param(query, "current");
+                    if (!host.checkCamPass(cur)) {
+                        DiagLog.log("重置口令被拒（锁屏验证未通过）：" + ip);
+                        send(s, "application/json; charset=utf-8",
+                                "{\"error\":\"verify failed\"}".getBytes("UTF-8"), true);
+                        return;
+                    }
+                }
                 String res = host.setCamPass(param(query, "new"),
                         "1".equals(param(query, "clear")));
                 send(s, "application/json; charset=utf-8", res.getBytes("UTF-8"), true);
