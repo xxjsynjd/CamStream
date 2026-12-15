@@ -359,6 +359,7 @@ static const char SIGN_PY[] =
 "print(app+'|'+ts+'|'+n+'|'+hmac.new(key,m.encode(),hashlib.sha256).hexdigest())\n";
 
 static char g_cam_pass[160];   /* 已算好的 sha256，不存明文 */
+static char g_web_tok[128];    /* 控制台登录换来的网页 token，只在本次进程里 */
 
 static void camctl_cfgdir(char *out, size_t sz)
 {
@@ -445,6 +446,10 @@ static void camctl_sig_headers(const char *path, char *out, size_t cap)
 		l = strlen(out);
 		snprintf(out + l, cap - l, "X-Cam-Pass: %s\r\n", g_cam_pass);
 	}
+	if (g_web_tok[0]) {
+		l = strlen(out);
+		snprintf(out + l, cap - l, "X-Web-Token: %s\r\n", g_web_tok);
+	}
 }
 
 /* curl 用：-H 参数串（值里不能有 CRLF） */
@@ -467,6 +472,10 @@ static void camctl_curl_hdr(const char *path, char *out, size_t cap)
 	if (g_cam_pass[0]) {
 		l = strlen(out);
 		snprintf(out + l, cap - l, " -H 'X-Cam-Pass: %s'", g_cam_pass);
+	}
+	if (g_web_tok[0]) {
+		l = strlen(out);
+		snprintf(out + l, cap - l, " -H 'X-Web-Token: %s'", g_web_tok);
 	}
 }
 
@@ -520,6 +529,7 @@ static void urlenc(const char *in, char *out, size_t cap);
 
 
 static int json_str(const char *json, const char *key, char *out, size_t n);
+static int json_bool(const char *j, const char *key, int dflt);
 
 
 
@@ -1104,6 +1114,47 @@ static int server_has_pass(void)
 	int r = (b && strstr(b, "\"pass\":true")) ? 1 : 0;
 	free(b);
 	return r;
+}
+
+/* 服务端有没有设「控制台登录密码」（/api/web/needs，不需要凭据） */
+static int web_needs_console(void)
+{
+	char *b = NULL; size_t n = 0;
+	if (http_req("GET", "/api/web/needs", NULL, &b, &n, 4000) != 200) { free(b); return 0; }
+	int r = json_bool(b, "console", 0);
+	free(b);
+	return r;
+}
+
+/* 控制台登录：用登录密码换网页 token。成功 1，失败/放弃 0 */
+static int console_login(void)
+{
+	if (g_web_tok[0]) return 1;
+	int need = web_needs_console();
+	if (!need) return 1;          /* 服务端没设登录密码：不用拦 */
+	char pw[128], enc[400];
+	for (int i = 0; i < 3; i++) {
+		read_hidden("控制台登录密码：", pw, sizeof pw);
+		if (!pw[0]) return 0;
+		urlenc(pw, enc, sizeof enc);
+		char path[600];
+		snprintf(path, sizeof path, "/api/web/login?pass=%s", enc);
+		char *b = NULL; size_t n = 0;
+		int code = http_req("GET", path, NULL, &b, &n, 6000);
+		int ok = (code == 200 && b && strstr(b, "token="));
+		if (ok) {
+			char *t = strstr(b, "token=");
+			t += 6;
+			size_t l = 0;
+			while (t[l] && t[l] != '\n' && t[l] != '\r' && l + 1 < sizeof g_web_tok) l++;
+			memcpy(g_web_tok, t, l);
+			g_web_tok[l] = 0;
+		}
+		free(b);
+		if (ok) { of("%s\n", OKC("控制台已登录")); return 1; }
+		of("%s\n", ERC("登录密码不对"));
+	}
+	return 0;
 }
 
 /* 有口令就先要口令；返回 1=可继续 0=放弃 -1=服务不可达 */
@@ -1847,6 +1898,10 @@ static void cfg_console_help(int mode)
 static int cfg_console(void)
 {
 	if (!need_alive()) return 1;
+	if (!console_login()) {
+		of("%s\n", ERC("没登录上控制台，已退出"));
+		return 1;
+	}
 	oputs(DMC("CamStream 配置控制台 —— ? 看帮助，quit 退出，Ctrl+C 只清行\n"));
 	con_intr_on();
 	hist_load();

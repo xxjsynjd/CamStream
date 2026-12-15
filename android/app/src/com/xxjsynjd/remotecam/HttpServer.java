@@ -362,6 +362,10 @@ public class HttpServer {
                 send(s, "text/plain; charset=utf-8",
                         ("token=" + wTok + "\ncert=" + Tls.fingerprint(host.context()) + "\n")
                                 .getBytes("UTF-8"), true);
+            } else if ("/api/web/needs".equals(route)) {
+                /* 给 camctl 进门探路：这台设没设控制台登录密码（不泄露别的） */
+                send(s, "application/json; charset=utf-8",
+                        ("{\"console\":" + host.hasConsolePass() + "}").getBytes("UTF-8"), true);
             } else if ("/api/web/login".equals(route)) {
                 /* 控制台登录：用「控制台登录密码」换网页 token。
                  * 没设控制台密码时退回配置口令；两把都没设则直接发 token（这台本来就没锁）。 */
