@@ -333,6 +333,7 @@ static int http_req(const char *method, const char *path, const char *body,
 		    char **out, size_t *olen, int timeout_ms);
 static int cmd_local(int argc, char **argv);
 static int cmd_ident(int argc, char **argv);
+static int ident_console(void);
 
 /* ---------------- 通道身份：清单声明 + HMAC 签名（camctl/termux） ---------------- */
 
@@ -1998,7 +1999,8 @@ static int cfg_console(void)
 			argv[0] = (char *)"ident";
 			for (char *t = strtok_r(rest, " \t", &sv); t && ac < 7; t = strtok_r(NULL, " \t", &sv))
 				argv[ac++] = t;
-			cmd_ident(ac, argv);
+			if (ac <= 1) ident_console();      /* 只敲 ident → 进子菜单 */
+			else cmd_ident(ac, argv);          /* ident name xxx → 直通 */
 			continue;
 		}
 
@@ -2251,6 +2253,51 @@ static int cmd_ident(int argc, char **argv)
 	}
 	of("%s ident show | ident name <新名称> | ident reset\n", ERC("用法："));
 	return 1;
+}
+
+/* 控制台里的「设备标识」子菜单：ident> 提示符，和 network 一样进退 */
+static int ident_console(void)
+{
+	of("%s\n", BDC("进入设备标识（设备名称）"));
+	{
+		char *a1[2] = {(char *)"ident", NULL};
+		cmd_ident(1, a1);
+	}
+	of("%s\n", DMC("  name <新名称> 改名 ｜ reset 恢复默认 ｜ show 再看 ｜ back 退出"));
+	con_intr_on();
+	hist_load();
+	while (1) {
+		char line[512];
+		if (con_readline("ident> ", line, sizeof line) < 0) { oputs("\n"); break; }
+		char *argv[8] = {0};
+		int argc = 0;
+		char *sv = NULL;
+		for (char *t = strtok_r(line, " \t", &sv); t && argc < 8; t = strtok_r(NULL, " \t", &sv))
+			argv[argc++] = t;
+		if (!argc) continue;
+		if (!strcmp(argv[0], "back") || !strcmp(argv[0], "exit") || !strcmp(argv[0], "quit")) break;
+		if (!strcmp(argv[0], "history")) {
+			if (argc > 1 && !strcmp(argv[1], "clear")) hist_clear();
+			else hist_print();
+			continue;
+		}
+		if (!strcmp(argv[0], "help") || !strcmp(argv[0], "?")) {
+			of("%s\n", DMC("  show                看当前设备名称"));
+			of("%s\n", DMC("  name <新名称>       改名（写操作，要先验配置口令）"));
+			of("%s\n", DMC("  reset               恢复默认名称"));
+			of("%s\n", DMC("  back                退出设备标识"));
+			continue;
+		}
+		/* 把子菜单命令补上 ident 前缀再交给 cmd_ident */
+		char *a2[8] = {0};
+		a2[0] = (char *)"ident";
+		int ac2 = 1;
+		for (int i = 0; i < argc && ac2 < 7; i++) a2[ac2++] = argv[i];
+		cmd_ident(ac2, a2);
+	}
+	of("%s\n", DMC("已退出设备标识"));
+	con_intr_off();
+	return 0;
 }
 
 /* 控制台登录密码：设置 / 清除 / 看状态（网页与命令行共用这一把） */
