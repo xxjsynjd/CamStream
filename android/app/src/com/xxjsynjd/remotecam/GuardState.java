@@ -26,6 +26,17 @@ public final class GuardState {
         DiagLog.log("请求系统锁屏验证（重置口令）");
     }
 
+    /** GuardActivity 真的被创建过（用来判定系统界面是否被后台限制吞掉） */
+    private static long shownAt = 0;
+
+    public static synchronized void markShown() {
+        shownAt = System.currentTimeMillis();
+    }
+
+    public static synchronized boolean shownWithin(long ms) {
+        return shownAt > 0 && (System.currentTimeMillis() - shownAt) < ms;
+    }
+
     public static synchronized void approve() {
         byte[] b = new byte[16];
         new SecureRandom().nextBytes(b);

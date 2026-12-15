@@ -656,6 +656,15 @@ public class CameraServerService extends Service implements HttpServer.Host {
             it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
             startActivity(it);
             DiagLog.log("已拉起系统锁屏验证界面");
+            new android.os.Handler(getMainLooper()).postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    if (!GuardState.shownWithin(5000)) {
+                        DiagLog.log("系统锁屏界面没有出现（后台启动被限制），改发通知");
+                        notifyGuard();
+                    }
+                }
+            }, 2000);
             return "{\"state\":\"pending\",\"launch\":\"activity\"}";
         } catch (Exception e) {
             DiagLog.log("拉起系统锁屏失败（" + e + "），改发通知");

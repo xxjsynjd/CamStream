@@ -233,8 +233,8 @@ try { sessionStorage.removeItem("camstream.pass"); } catch (e) {}
 function ensurePass(){
   if (PASS_INITED) return;
   PASS_INITED = true;
-  if (!SERVER_PASS || CAM_PASS) return;
   if (!SERVER_PASS) { PASS_OK = true; startPreview(); return; }
+  if (CAM_PASS) return;
   setPreviewLock("需要口令，画面已隐藏");
   askSecret("这台设备设了配置口令，进入控制台前先输入：").then(function(p){
     if (!p) { setPreviewLock("未输入口令，画面已隐藏"); return; }
@@ -600,15 +600,20 @@ function importManifest(file){
   fr.readAsText(file);
 }
 
+/* 写操作每次都验本人：不因为本次会话已登录就免验 */
 function applyCfg(){
-  if (SERVER_PASS && !CAM_PASS) {
-    askSecret("这台设备设了配置口令，请输入口令：").then(function(p){
+  if (SERVER_PASS) {
+    askSecret("改配置要验证本人，请输入配置口令：", "改配置验证").then(function(p){
       if (!p) return;
       CAM_PASS = p;
-      applyCfg();
+      applyCfgSend();
     });
     return;
   }
+  applyCfgSend();
+}
+
+function applyCfgSend(){
   var q = new URLSearchParams({
     cam: document.getElementById("cam").value,
     preset: document.getElementById("preset").value,
