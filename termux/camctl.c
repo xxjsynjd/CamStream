@@ -362,6 +362,7 @@ static const char SIGN_PY[] =
 
 static char g_cam_pass[160];   /* 已算好的 sha256，不存明文 */
 static char g_web_tok[128];    /* 控制台登录换来的网页 token，只在本次进程里 */
+static char g_dev_name[96];    /* 设备名称：提示符 <Xiaomi 10S> / [Xiaomi 10S] 用它 */
 
 static void camctl_cfgdir(char *out, size_t sz)
 {
@@ -1116,6 +1117,25 @@ static int server_has_pass(void)
 	int r = (b && strstr(b, "\"pass\":true")) ? 1 : 0;
 	free(b);
 	return r;
+}
+
+/* 取设备名称：给控制台提示符用。取不到就退回 camstream */
+static void dev_fetch_name(void)
+{
+	char *b = NULL; size_t n = 0;
+	char nm[96] = "";
+	if (http_req("GET", "/api/name", NULL, &b, &n, 4000) == 200) {
+		json_str(b, "name", nm, sizeof nm);
+		free(b); b = NULL;
+	}
+	if (!nm[0] && http_req("GET", "/api/status", NULL, &b, &n, 4000) == 200) {
+		json_str(b, "name", nm, sizeof nm);
+	}
+	free(b);
+	if (!nm[0]) { snprintf(g_dev_name, sizeof g_dev_name, "camstream"); return; }
+	/* 提示符里放太长会挤爆一行，截到 32 字符 */
+	if (strlen(nm) > 32) nm[32] = 0;
+	snprintf(g_dev_name, sizeof g_dev_name, "%s", nm);
 }
 
 /* 服务端有没有设「控制台登录密码」（/api/web/needs，不需要凭据） */
@@ -1912,6 +1932,10 @@ static int cfg_console(void)
 	oputs(DMC("CamStream 配置控制台 —— ? 看帮助，quit 退出，Ctrl+C 只清行\n"));
 	con_intr_on();
 	hist_load();
+	dev_fetch_name();
+	char pr_usr[128], pr_priv[128];
+	snprintf(pr_usr, sizeof pr_usr, "<%s> ", g_dev_name[0] ? g_dev_name : "camstream");
+	snprintf(pr_priv, sizeof pr_priv, "[%s] ", g_dev_name[0] ? g_dev_name : "camstream");
 	of("%s\n", BDC("当前配置"));
 	cfg_show_cur();
 
@@ -1919,7 +1943,7 @@ static int cfg_console(void)
 	char line[512];
 
 	while (1) {
-		if (con_readline(mode ? "[camstream] " : "<camstream> ", line, sizeof line) < 0) {
+		if (con_readline(mode ? pr_priv : pr_usr, line, sizeof line) < 0) {
 			oputs("\n");
 			break;
 		}
