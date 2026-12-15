@@ -332,6 +332,7 @@ static void dechunk(const char *in, size_t n, char **out, size_t *olen)
 static int http_req(const char *method, const char *path, const char *body,
 		    char **out, size_t *olen, int timeout_ms);
 static int cmd_local(int argc, char **argv);
+static int cmd_ident(int argc, char **argv);
 
 /* ---------------- 通道身份：清单声明 + HMAC 签名（camctl/termux） ---------------- */
 
@@ -1653,7 +1654,11 @@ static int cmd_status(int argc, char **argv)
 	int running = json_bool(b, "running", 0);
 	char up[32]; fmt_uptime(json_num(b, "uptime", 0), up, sizeof up);
 
-	of("%s %s%s\n", BDC("Camera Streaming Service"), DMC(" · "), g_host);
+	{
+		char nm[80] = "";
+		json_str(b, "name", nm, sizeof nm);
+		of("%s %s%s\n", BDC(nm[0] ? nm : "CamStream"), DMC(" · "), g_host);
+	}
 	of("  %-12s %s\n", "运行", running ? OKC("● 运行中") : WNC("○ 未启动"));
 	of("  %-12s %s\n", "地址", ip);
 	of("  %-12s %.0f\n", "端口", json_num(b, "port", g_app_port));
@@ -1870,6 +1875,7 @@ static void cfg_console_help(int mode)
 	of("  %-22s %s\n", "display status", "看当前采集/网络参数（简写 dis st）");
 	of("  %-22s %s\n", "display current-configuration", "看全部配置（简写 dis cu）");
 	of("  %-22s %s\n", "system-view", "进入配置视图，提示符变 [camstream]（简写 sys）");
+		of("  %-22s %s\n", "ident [name <新名称>|reset]", "设备标识：改设备名称");
 	of("  %-22s %s\n", "local address <IP> port <端口>", "指定连哪台设备（另一台手机部署时用）");
 	of("  %-22s %s\n", "local show | clear", "看当前远端目标 / 改回连本机");
 	of("  %-22s %s\n", "network [子命令]", "网络设置（入站/出站规则），不带参进子菜单");
@@ -1982,6 +1988,17 @@ static int cfg_console(void)
 				argv[argc++] = t;
 			argv[argc] = NULL;
 			cmd_reset(argc, argv);
+			continue;
+		}
+
+		if (!strcmp(cmd, "ident") || !strcmp(cmd, "device") || !strcmp(cmd, "devname")) {
+			char *argv[8] = {0};
+			int ac = 1;
+			char *sv = NULL;
+			argv[0] = (char *)"ident";
+			for (char *t = strtok_r(rest, " \t", &sv); t && ac < 7; t = strtok_r(NULL, " \t", &sv))
+				argv[ac++] = t;
+			cmd_ident(ac, argv);
 			continue;
 		}
 
@@ -2181,6 +2198,59 @@ static void target_show(void)
 		of("%s\n", DMC("  指向本机（这台设备自己跑服务时就是这个）"));
 	else
 		of("%s\n", DMC("  指向另一台设备：这个地址要能从本机访问到，且服务已启动"));
+}
+
+/* 设备标识：名字（网页抬头 / APP 标题 / OBS 源名 / status 的 name 都跟它走） */
+static int cmd_ident(int argc, char **argv)
+{
+	const char *act = (argc > 1) ? argv[1] : "show";
+	if (!strcmp(act, "show") || !strcmp(act, "?")) {
+		char *b = NULL; size_t n = 0;
+		char nm[120] = "";
+		if (http_req("GET", "/api/name", NULL, &b, &n, 5000) == 200) json_str(b, "name", nm, sizeof nm);
+		free(b);
+		of("%s %s\n", BDC("设备名称："), nm[0] ? nm : DMC("(没取到)"));
+		of("%s\n", DMC("  用法：ident name <新名称> ｜ ident reset ｜ ident show"));
+		return 0;
+	}
+	if ((!strcmp(act, "reset") || !strcmp(act, "default") || !strcmp(act, "clear")
+	     || !strcmp(act, "name") || !strcmp(act, "set"))
+	    && ensure_cam_pass() != 1) {
+		of("%s\n", ERC("没拿到配置口令，未改名（写操作要先验本人）"));
+		return 1;
+	}
+	if (!strcmp(act, "reset") || !strcmp(act, "default") || !strcmp(act, "clear")) {
+		char *b = NULL; size_t n = 0;
+		char nm[120] = "";
+		if (http_req("GET", "/api/name?n=", NULL, &b, &n, 8000) == 200) json_str(b, "name", nm, sizeof nm);
+		of("%s%s\n", (n && strstr(b ? b : "", "\"ok\":true")) ? OKC("已恢复默认名称：") : ERC("恢复失败："),
+		   b ? (nm[0] ? nm : b) : "服务未响应");
+		free(b);
+		return 0;
+	}
+	if (!strcmp(act, "name") || !strcmp(act, "set")) {
+		if (argc < 3) { of("%s ident name <新名称>\n", ERC("用法：")); return 1; }
+		char raw[160] = "", enc[520];
+		for (int i = 2, o = 0; i < argc && argv[i]; i++) {
+			if (o) raw[o++] = ' ';
+			for (const char *q = argv[i]; *q && o + 1 < (int)sizeof raw; q++) raw[o++] = *q;
+			raw[o] = 0;
+		}
+		urlenc(raw, enc, sizeof enc);
+		char path[640];
+		snprintf(path, sizeof path, "/api/name?n=%s", enc);
+		char *b = NULL; size_t n = 0;
+		int code = http_req("GET", path, NULL, &b, &n, 8000);
+		int ok = (code == 200 && b && strstr(b, "\"ok\":true"));
+		char nm[120] = "";
+		if (b) json_str(b, "name", nm, sizeof nm);
+		if (ok) of("%s %s\n", OKC("已改名为："), nm[0] ? nm : raw);
+		else of("%s%s\n", ERC("改名失败："), b ? b : "服务未响应");
+		free(b);
+		return ok ? 0 : 1;
+	}
+	of("%s ident show | ident name <新名称> | ident reset\n", ERC("用法："));
+	return 1;
 }
 
 /* 控制台登录密码：设置 / 清除 / 看状态（网页与命令行共用这一把） */
@@ -3052,6 +3122,7 @@ static const char *CMD_HELP =
 "  config -q 85 -f 20          改参数（-c 摄像头 -p 档位 -q 质量 -m 模式 -f 帧率 -r 方向 -P 端口）\n"
 "  config network              看监听地址与 HTTPS / 明文两个端口\n"
 "  webpass [新密码|clear]     设/清控制台登录密码（网页与命令行共用）\n"
+"  ident name <新名称>         改设备名称（网页抬头/APP 标题/OBS 源名跟着变）\n"
 "  config --local address <IP> port <端口>   指定连哪台设备的哪个端口（另一台手机部署时用）\n"
 "  config --local show         看当前远端目标\n"
 "  config --local clear        改回连本机 127.0.0.1:12569\n"
@@ -3119,7 +3190,7 @@ static int run_cmd(int argc, char **argv);
 
 /* 白名单子命令 */
 static const char *ALLOW[] = {
-	"status", "config", "pair", "passwd", "password", "reset", "network", "net", "remote", "log", "snap", "url", "update-app", "plugin", "obs", "fingerpoint", "webpass", "loginpass", "wpass",
+	"status", "config", "pair", "passwd", "password", "reset", "network", "net", "remote", "log", "snap", "url", "update-app", "plugin", "obs", "fingerpoint", "webpass", "loginpass", "wpass", "ident", "device", "devname",
 	"startservice", "stopservice", "restartservice",
 	"doctor", "help", "?", "-h", "--help", NULL
 };
@@ -3505,6 +3576,7 @@ static int run_cmd(int argc, char **argv)
 		return 2;
 	}
 	/* 注意：run_cmd 的 argv[0] 就是子命令本身，别再 -1/+1 挪一次，否则密码会被当成没有 */
+	if (!strcmp(c, "ident") || !strcmp(c, "device") || !strcmp(c, "devname")) return cmd_ident(argc, argv);
 	if (!strcmp(c, "webpass") || !strcmp(c, "loginpass") || !strcmp(c, "wpass")) return cmd_webpass(argc, argv);
 	if (!strcmp(c, "startservice")) return cmd_service_start();
 	if (!strcmp(c, "stopservice")) return cmd_service_stop();

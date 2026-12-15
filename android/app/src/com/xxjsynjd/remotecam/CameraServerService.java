@@ -367,6 +367,7 @@ public class CameraServerService extends Service implements HttpServer.Host {
         int w = camera.getWidth(), h = camera.getHeight();
         return "{"
                 + "\"running\":" + running + ","
+                + "\"name\":\"" + cfg.devName().replace("\\", "").replace("\"", "") + "\","
                 + "\"pass\":" + cfg.hasPass() + ","
                 + "\"remote\":\"" + cfg.remoteMode() + "\","
                 + "\"camera\":" + cfg.cameraId() + ","
@@ -526,6 +527,24 @@ public class CameraServerService extends Service implements HttpServer.Host {
     @Override
     public String logTail(int maxChars) {
         return "日志文件：" + DiagLog.path() + "\n\n" + DiagLog.tail(maxChars);
+    }
+
+    @Override
+    public String deviceName() {
+        return cfg.devName();
+    }
+
+    /** 改设备名：空 = 回到默认 */
+    @Override
+    public String setDeviceName(String n) {
+        if (n == null || n.trim().length() == 0) cfg.setDevName("");
+        else {
+            String v = n.trim();
+            if (v.length() > 48) v = v.substring(0, 48);
+            cfg.setDevName(v);
+        }
+        DiagLog.log("设备名称已改为：" + cfg.devName());
+        return "{\"ok\":true,\"name\":\"" + cfg.devName().replace("\"", "") + "\"}";
     }
 
     /** 控制台登录密码：网页进门用，和配置口令是两把钥匙 */

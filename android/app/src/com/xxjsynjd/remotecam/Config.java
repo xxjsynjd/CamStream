@@ -38,6 +38,14 @@ public class Config {
     public int maxFps() { return sp.getInt("maxfps", 15); }
     public void setMaxFps(int f) { sp.edit().putInt("maxfps", f).apply(); }
 
+    /** 设备标识：显示名（网页抬头、APP 标题、OBS 源名、状态 JSON 的 name） */
+    public String devName() {
+        String n = sp.getString("devname", "");
+        return (n == null || n.trim().length() == 0) ? "Camera Streaming Service" : n.trim();
+    }
+
+    public void setDevName(String n) { sp.edit().putString("devname", n == null ? "" : n.trim()).apply(); }
+
     /** 远程配置模式：off=只回环；https=私网浏览器可用；ssh=只认 SSH 隧道 */
     public String remoteMode() { return sp.getString("remote", "off"); }
 

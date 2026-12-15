@@ -571,6 +571,10 @@ function refresh(){
     return r.json();
   }).then(function(j){
     SERVER_PASS = !!j.pass;
+    if (j.name) {                      /* 设备名称：抬头与窗口标题跟着它 */
+      try { document.querySelector("header h1").textContent = j.name; } catch (e) {}
+      try { document.title = j.name; } catch (e) {}
+    }
     ensurePass();
     document.getElementById("dot").className = "dot" + (j.running? " on":"");
     document.getElementById("hdr").textContent = j.running

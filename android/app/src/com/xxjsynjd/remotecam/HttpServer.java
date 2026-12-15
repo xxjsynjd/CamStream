@@ -39,6 +39,8 @@ public class HttpServer {
         String statusJson();
         boolean checkCamPass(String given);
         boolean hasConsolePass();
+        String deviceName();
+        String setDeviceName(String n);
         boolean checkConsolePass(String given);
         String setConsolePass(String pass, boolean clear);
         String setCamPass(String pass, boolean clear);
@@ -362,6 +364,36 @@ public class HttpServer {
                 send(s, "text/plain; charset=utf-8",
                         ("token=" + wTok + "\ncert=" + Tls.fingerprint(host.context()) + "\n")
                                 .getBytes("UTF-8"), true);
+            } else if ("/api/name".equals(route)) {
+                /* 设备标识：读走清单/网页 token；写和改配置同一套关卡（口令/配对签名） */
+                if (!CamManifest.declared(manif, null) && !WebAuth.check(webTok)) {
+                    send(s, "application/json; charset=utf-8",
+                            "{\"error\":\"manifest required\"}".getBytes("UTF-8"), true);
+                    return;
+                }
+                String nn = param(query, "n");
+                if (nn == null) {
+                    send(s, "application/json; charset=utf-8",
+                            ("{\"name\":\"" + host.deviceName().replace("\"", "") + "\"}")
+                                    .getBytes("UTF-8"), true);
+                    return;
+                }
+                String nTag = AppId.tag(appId);
+                int nSc = SigCheck.verify(nTag, path, sigHeader);
+                boolean nPassOk = host.checkCamPass(camPass);
+                if ((!PairStore.paired(nTag) || nSc != SigCheck.OK) && !WebAuth.check(webTok) && !nPassOk) {
+                    DiagLog.log("改设备名被拒（" + SigCheck.reason(nSc) + " 且口令不对）：" + ip);
+                    send(s, "application/json; charset=utf-8",
+                            "{\"error\":\"pass or signature required\"}".getBytes("UTF-8"), true);
+                    return;
+                }
+                if (!nPassOk) {
+                    send(s, "application/json; charset=utf-8",
+                            "{\"error\":\"pass required\"}".getBytes("UTF-8"), true);
+                    return;
+                }
+                send(s, "application/json; charset=utf-8",
+                        host.setDeviceName(nn).getBytes("UTF-8"), true);
             } else if ("/api/web/needs".equals(route)) {
                 /* 给 camctl 进门探路：这台设没设控制台登录密码（不泄露别的） */
                 send(s, "application/json; charset=utf-8",
