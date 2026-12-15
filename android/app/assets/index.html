@@ -194,6 +194,7 @@
       <div style="margin-top:14px;display:flex;gap:10px">
         <button id="applyBtn" data-t="apply">应用</button>
         <button id="reloadBtn" style="background:#21262d" data-t="reload">刷新</button>
+        <button id="setWpassBtn" style="background:#21262d">登录密码</button>
       </div>
       <p class="muted" style="margin-bottom:0" data-t="tip">改摄像头 / 分辨率 / 质量 / 模式 / 帧率 / 方向会重启采集，画面会黑一下，属正常。</p>
     </div>
@@ -296,6 +297,35 @@ function askSecret(msg, title){
       else if (e.key === "Escape") { e.preventDefault(); done(""); }
     };
   });
+}
+
+/* 控制台登录：拿「控制台登录密码」换网页 token。
+ * 服务端没设控制台密码时退回配置口令；两把都没设 → 空密码直接给 token。 */
+var LOGIN_TRIED = false;
+function consoleLogin(){
+  function getToken(pw){
+    return fetch("/api/web/login?pass=" + encodeURIComponent(pw || ""), {cache:"no-store"})
+      .then(function(r){ return r.text(); }).then(function(t){
+        var line = (t.split("\n") || []).filter(function(x){ return x.indexOf("token=") === 0; })[0];
+        return line ? line.slice(6).trim() : "";
+      });
+  }
+  getToken("").then(function(tok){
+    if (tok) { WEB_TOKEN = tok; try{ localStorage.setItem("camstream.web", tok); }catch(e){} LOGIN_TRIED = false; cfgLoaded = false; PASS_INITED = false; refresh(); return; }
+    if (LOGIN_TRIED) { showPair(); return; }
+    LOGIN_TRIED = true;
+    askSecret("控制台登录密码：", "控制台登录").then(function(p){
+      if (!p) { showPair(); return; }
+      getToken(p).then(function(t2){
+        if (!t2) { LOGIN_TRIED = false; alert("登录密码不对"); showPair(); return; }
+        WEB_TOKEN = t2;
+        try{ localStorage.setItem("camstream.web", t2); }catch(e){}
+        LOGIN_TRIED = false; cfgLoaded = false; PASS_INITED = false;
+        document.getElementById("pairBox").style.display = "none";
+        refresh();
+      }).catch(function(){ showPair(); });
+    });
+  }).catch(function(){ showPair(); });
 }
 
 function showPair(){
@@ -532,7 +562,12 @@ function fmtUp(s){
 
 function refresh(){
   api("/api/status").then(function(r){
-    if (r.status === 401) { WEB_TOKEN = ""; try{ localStorage.removeItem("camstream.web"); }catch(e){} showPair(); throw new Error("pair"); }
+    if (r.status === 401) {
+      try { localStorage.removeItem("camstream.web"); } catch (e) {}
+      WEB_TOKEN = "";
+      consoleLogin();            /* 控制台登录密码 → token；没设密码的设备静默就过 */
+      throw new Error("pair");
+    }
     return r.json();
   }).then(function(j){
     SERVER_PASS = !!j.pass;
@@ -612,6 +647,17 @@ function applyCfg(){
   }
   applyCfgSend();
 }
+
+/* 设置控制台登录密码（留空 = 清除）。要已授权才能改：网页 token / 配置口令都算。 */
+document.getElementById("setWpassBtn").onclick = function(){
+  askSecret("设置控制台登录密码（留空 = 清除，之后进控制台要输它）", "控制台登录密码").then(function(p){
+    var q = "/api/web/setpass?new=" + encodeURIComponent(p || "") + (p ? "" : "&clear=1");
+    api(q).then(function(r){ return r.json(); }).then(function(j){
+      if (j && j.ok) alert(j.pass ? "已设置控制台登录密码" : "已清除控制台登录密码");
+      else alert("失败：" + ((j && j.error) || "未授权，先在网页配对或输配置口令"));
+    }).catch(function(){ alert("服务无响应"); });
+  });
+};
 
 function applyCfgSend(){
   var q = new URLSearchParams({

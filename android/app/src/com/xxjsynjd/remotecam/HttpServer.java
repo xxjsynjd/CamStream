@@ -38,6 +38,9 @@ public class HttpServer {
         long frameSeq();
         String statusJson();
         boolean checkCamPass(String given);
+        boolean hasConsolePass();
+        boolean checkConsolePass(String given);
+        String setConsolePass(String pass, boolean clear);
         String setCamPass(String pass, boolean clear);
         String remoteMode();
         String setRemoteMode(String mode);
@@ -359,6 +362,40 @@ public class HttpServer {
                 send(s, "text/plain; charset=utf-8",
                         ("token=" + wTok + "\ncert=" + Tls.fingerprint(host.context()) + "\n")
                                 .getBytes("UTF-8"), true);
+            } else if ("/api/web/login".equals(route)) {
+                /* 控制台登录：用「控制台登录密码」换网页 token。
+                 * 没设控制台密码时退回配置口令；两把都没设则直接发 token（这台本来就没锁）。 */
+                boolean loop2 = "127.0.0.1".equals(ip) || "::1".equals(ip);
+                if (!loop2 && !isPrivateIp(ip)) {
+                    DiagLog.log("控制台登录来自非私网，拒：" + ip);
+                    send(s, "text/plain; charset=utf-8",
+                            "local network only\n".getBytes("UTF-8"), true);
+                    return;
+                }
+                String lp = param(query, "pass");
+                if (!host.checkConsolePass(lp)) {
+                    DiagLog.log("控制台登录失败（密码不对）：" + ip);
+                    send(s, "text/plain; charset=utf-8", "bad pass\n".getBytes("UTF-8"), true);
+                    return;
+                }
+                String ltok = WebAuth.issue();
+                DiagLog.log("控制台登录成功：" + ip);
+                send(s, "text/plain; charset=utf-8",
+                        ("token=" + ltok + "\n").getBytes("UTF-8"), true);
+            } else if ("/api/web/setpass".equals(route)) {
+                /* 设置/清除控制台登录密码：必须先已授权（网页 token / 清单声明 / 配置口令正确） */
+                boolean spOk = WebAuth.check(webTok) || CamManifest.declared(manif, null)
+                        || host.checkCamPass(camPass);
+                if (!spOk) {
+                    DiagLog.log("设置控制台密码被拒（未授权）：" + ip);
+                    send(s, "application/json; charset=utf-8",
+                            "{\"error\":\"unauthorized\"}".getBytes("UTF-8"), true);
+                    return;
+                }
+                String np = param(query, "new");
+                boolean clr = "1".equals(param(query, "clear"));
+                send(s, "application/json; charset=utf-8",
+                        host.setConsolePass(np, clr).getBytes("UTF-8"), true);
             } else if ("/api/pass/check".equals(route)) {
                 // 口令校验：给控制台进门用，成功/失败都回 JSON
                 if (!CamManifest.declared(manif, null) && !WebAuth.check(webTok)) {

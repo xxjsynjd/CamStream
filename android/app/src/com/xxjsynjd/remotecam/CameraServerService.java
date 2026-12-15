@@ -528,6 +528,29 @@ public class CameraServerService extends Service implements HttpServer.Host {
         return "日志文件：" + DiagLog.path() + "\n\n" + DiagLog.tail(maxChars);
     }
 
+    /** 控制台登录密码：网页进门用，和配置口令是两把钥匙 */
+    @Override
+    public boolean hasConsolePass() {
+        return cfg.hasConsolePass();
+    }
+
+    @Override
+    public boolean checkConsolePass(String given) {
+        return cfg.checkConsolePass(given);
+    }
+
+    @Override
+    public String setConsolePass(String pass, boolean clear) {
+        if (clear || pass == null || pass.length() == 0) {
+            cfg.setConsoleHash("");
+            DiagLog.log("控制台登录密码已清除");
+            return "{\"ok\":true,\"pass\":false}";
+        }
+        cfg.setConsoleHash(SigCheck.sha256Hex(Config.PREFIX_HASH + pass));
+        DiagLog.log("控制台登录密码已设置（长度 " + pass.length() + "）");
+        return "{\"ok\":true,\"pass\":true}";
+    }
+
     /** 配置口令：没设时一律通过；设了则比哈希 */
     public boolean checkCamPass(String given) {
         return cfg.checkPass(given);

@@ -67,6 +67,27 @@ public class Config {
         return constantEq(want, h);
     }
 
+    /** ---------------- 控制台登录密码（只管网页进门，不改配置时的口令是另一把） ---------------- */
+    public String consoleHash() { return sp.getString("consolehash", ""); }
+
+    public boolean hasConsolePass() {
+        String h = consoleHash();
+        return h != null && h.length() > 0;
+    }
+
+    public void setConsoleHash(String h) { sp.edit().putString("consolehash", h == null ? "" : h).apply(); }
+
+    /** 没设控制台密码时：退回用配置口令；两者都没设则一律放行 */
+    public boolean checkConsolePass(String given) {
+        String want = consoleHash();
+        if (want == null || want.length() == 0) return checkPass(given);
+        if (given == null || given.length() == 0) return false;
+        String h = given;
+        if (!given.startsWith(PREFIX_HASH) && given.length() != 64)
+            h = SigCheck.sha256Hex(PREFIX_HASH + given);
+        return constantEq(want, h);
+    }
+
     public static final String PREFIX_HASH = "camstream-pass:";
 
     private static boolean constantEq(String a, String b) {
