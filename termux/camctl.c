@@ -494,7 +494,7 @@ static int http_alive(void)
 static int need_alive(void)
 {
 	if (http_alive()) return 1;
-	of("%s http://127.0.0.1:%d\n", ERC("服务端没响应："), g_app_port);
+	of("%s %s://127.0.0.1:%d\n", ERC("服务端没响应："), g_plain ? "http" : "https", g_app_port);
 	of("%s\n", DMC("  先在 APP 里点「启动服务」，或端口被改过就用 camctl -P <端口>"));
 	return 0;
 }
@@ -605,8 +605,65 @@ static const char *opt(int argc, char **argv, const char *flag, int *used)
 	return NULL;
 }
 
+/* 网络子命令：把「端口 / 绑定地址」从一堆采集参数里分出来。
+ * 服务端只有 /api/config?port=NNNN 一个口子，明文兼容口固定是 主口-1，
+ * 所以这里只需要 -P 一个参数，别再把 -q/-f 混进来。 */
+static int cmd_config_network(int argc, char **argv)
+{
+	if (!need_alive()) return 1;
+	char *b; size_t n;
+	if (http_req("GET", "/api/status", NULL, &b, &n, 5000) != 200) { free(b); return 1; }
+
+	const char *pv = opt(argc, argv, "-P", NULL);
+	if (!pv) pv = opt(argc, argv, "--port", NULL);
+	if (!pv) {
+		char ip[64] = "";
+		json_str(b, "ip", ip, sizeof ip);
+		double port = json_num(b, "port", g_app_port);
+		of("%s\n", BDC("网络"));
+		of("  %-10s %s\n", "监听地址", ip);
+		of("  %-10s %.0f\n", "HTTPS 主口", port);
+		of("  %-10s %.0f\n", "HTTP 兼容口", port - 1);
+		of("%s\n", DMC("改端口：camctl config network -P <新端口>"));
+		free(b);
+		return 0;
+	}
+
+	int port = atoi(pv);
+	if (port < 1024 || port > 65535) {
+		of("%s 端口要落在 1024–65535，收到「%s」\n", ERC("参数不对："), pv);
+		free(b);
+		return 1;
+	}
+
+	char path[128];
+	snprintf(path, sizeof path, "/api/config?port=%d", port);
+	char *r; size_t rn;
+	int code = http_req("GET", path, NULL, &r, &rn, 10000);
+	free(r);
+	if (code != 200) {
+		of("%s（HTTP %d）\n", ERC("设置端口失败"), code);
+		free(b);
+		return 1;
+	}
+	g_app_port = port;
+	/* 服务端只在启动时写 port.txt，改端口这条路上不会更新它；
+	 * camctl 自己补写，这样下一次不带 -P 调 camctl 也能自动对上。 */
+	{
+		FILE *pf = fopen("/sdcard/CamStream/port.txt", "w");
+		if (pf) { fprintf(pf, "%d\n", port); fclose(pf); }
+	}
+	of("%s HTTPS %d / 明文 %d\n", OKC("已设置："), port, port - 1);
+	if (g_plain)
+		of("%s\n", DMC("注意：camctl 现在还在走明文口，切到新端口后请先 camctl config network 确认。"));
+	free(b);
+	return 0;
+}
+
 static int cmd_config(int argc, char **argv)
 {
+	if (argc > 1 && !strcmp(argv[1], "network"))
+		return cmd_config_network(argc - 1, argv + 1);
 	if (!need_alive()) return 1;
 	char *b; size_t n;
 	if (http_req("GET", "/api/status", NULL, &b, &n, 5000) != 200) { free(b); return 1; }
@@ -1384,7 +1441,7 @@ static const char *CMD_HELP =
 "  startservice                无头拉起 APP 摄像头服务（不用点界面）\n"
 "  stopservice                 停止该服务\n"
 "  restartservice              先停再起\n"
-"  config -q 85 -f 20          改参数（-c 摄像头 -p 档位 -q 质量 -m 模式 -f 帧率 -r 方向 -P 端口）\n"
+"  config -q 85 -f 20          改参数（-c 摄像头 -p 档位 -q 质量 -m 模式 -f 帧率 -r 方向 -P 端口）\n  config network             看监听地址与 HTTPS / 明文两个端口\n  config network -P 12569    单独改端口（明文兼容口自动为 主口-1）\n"
 "  log                         最近 200 行日志\n"
 "  log -f                      持续跟踪（Ctrl+C 退出）\n"
 "  snap -n 3                   抓 3 张 jpg 到 ~/snaps\n"
