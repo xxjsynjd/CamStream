@@ -15,7 +15,7 @@ jobs:
       - name: 装依赖
         run: |
           sudo apt-get update
-          sudo apt-get install -y libobs-dev libjpeg-dev cmake pkg-config
+          sudo apt-get install -y libobs-dev libjpeg-dev libmbedtls-dev cmake pkg-config
       - name: 构建
         run: |
           cmake -S obs-plugin/standalone -B build-linux -DCMAKE_BUILD_TYPE=Release
@@ -33,7 +33,7 @@ jobs:
       - name: 装依赖
         run: |
           sudo apt-get update
-          sudo apt-get install -y libobs-dev libjpeg-dev cmake pkg-config
+          sudo apt-get install -y libobs-dev libjpeg-dev libmbedtls-dev cmake pkg-config
       - name: 构建
         run: |
           cmake -S obs-plugin/standalone -B build-arm64 -DCMAKE_BUILD_TYPE=Release

@@ -31,11 +31,11 @@ Android (CamStream.apk)                 OBS (remote-camera.so)
 
 | 平台 | 文件 | 放到哪 |
 |---|---|---|
-| Termux（Android） | `remote-camera-termux-aarch64.so` | `$PREFIX/lib/obs-modules/core/remote-camera.so` |
-| Linux x86_64 | `remote-camera-linux-x86_64.so` | `~/.config/obs-studio/plugins/remote-camera/bin/64bit/remote-camera.so` |
-| Linux aarch64 | `remote-camera-linux-aarch64.so` | 同上 |
+| Termux（Android） | 按下方命令自行编译（`mbedtls` 已随 pkg 安装） | `$PREFIX/lib/obs-modules/core/remote-camera.so` |
+| Linux x86_64 | CI 产物（Actions → `remote-camera-linux-x86_64`） | `~/.config/obs-studio/plugins/remote-camera/bin/64bit/remote-camera.so` |
+| Linux aarch64 | CI 产物（Actions → `remote-camera-linux-arm64`） | 同上 |
 | Windows x64 | `remote-camera-windows-x64.dll` | `%ProgramData%\obs-studio\plugins\remote-camera\bin\64bit\remote-camera.dll` |
-| macOS（Intel + Apple Silicon 通用） | `remote-camera-macos-universal.so` | `~/Library/Application Support/obs-studio/plugins/remote-camera/bin/remote-camera.so` |
+| macOS（Intel + Apple Silicon 通用） | CI 产物（Actions → `remote-camera-macos`） | `~/Library/Application Support/obs-studio/plugins/remote-camera/bin/remote-camera.so` |
 
 macOS 版**不需要 Mac**：用 zig 自带 Darwin libc/ld64 交叉出 Mach-O，`-undefined dynamic_lookup` 让 `obs_*` 留到运行期由 OBS 解析，两条架构再用 `macho-fat.py` 拼 universal，最后 rcodesign 做 ad-hoc 签名（Apple Silicon 强制要求）。整条链在 Linux/Termux 上跑，脚本见 `obs-plugin/macbuild/build-mac.sh`。
 
