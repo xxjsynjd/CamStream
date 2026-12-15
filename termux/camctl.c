@@ -506,6 +506,57 @@ static void urlenc(const char *in, char *out, size_t cap);
 static int json_str(const char *json, const char *key, char *out, size_t n);
 
 
+
+/* 井号进度条：用真实端口探测驱动，不做假动画 */
+static void bar(int pct)
+{
+	const int cells = 24;
+	int n = pct * cells / 100;
+	char b[64];
+	int o = 0;
+	b[o++] = '[';
+	for (int i = 0; i < cells; i++) b[o++] = (i < n) ? '#' : ' ';
+	b[o++] = ']'; b[o++] = ' '; b[o] = 0;
+	fprintf(stdout, "\r%s%3d%%", b, pct);
+	fflush(stdout);
+}
+
+static int port_up(void)
+{
+	int fd = tcp_connect(g_app_port, 1200);
+	if (fd < 0) return 0;
+	close(fd);
+	return 1;
+}
+
+/* 重启进度：先等它掉线（0→50%），再等它回来（50→100%） */
+static int wait_reload(void)
+{
+	int pct = 0;
+	if (!port_up()) {
+		pct = 50;
+		bar(pct);
+	} else {
+		int i;
+		for (i = 0; i < 50; i++) {           /* 最多 5 秒等它断开 */
+			if (!port_up()) { pct = 50; bar(pct); break; }
+			bar(i * 50 / 50);
+			usleep(100000);
+		}
+		if (pct < 50) { pct = 50; bar(pct); }
+	}
+	int ok = 0;
+	for (int i = 0; i < 100; i++) {            /* 最多 15 秒等它回来 */
+		if (port_up()) { ok = 1; break; }
+		bar(50 + i * 45 / 100);
+		usleep(150000);
+	}
+	bar(ok ? 100 : 95);
+	fputc('\n', stdout);
+	fflush(stdout);
+	return ok;
+}
+
 /* ---- 交换机式：save config（保存）/ reload（重启） ---- */
 
 static int cmd_save(int argc, char **argv)
@@ -548,7 +599,12 @@ static int cmd_reload(int argc, char **argv)
 	}
 	if (strstr(b, "\"ok\":true")) {
 		of("%s\n", OKC("已下发重启"));
-		of("%s\n", DMC("先按 saved.conf 恢复（没有就用当前配置），再重建采集与服务；约 1~2 秒后回来"));
+		of("%s\n", DMC("先按 saved.conf 恢复（没有就用当前配置），再重建采集与服务"));
+		free(b); b = NULL;
+		int ok = wait_reload();
+		if (ok) of("%s\n", OKC("服务已回来"));
+		else of("%s\n", ERC("等了 15 秒还没回来，查 $PREFIX/tmp 或 /sdcard/CamStream/camstream.log"));
+		return 0;
 	} else {
 		of("%s%s\n", ERC("重启失败："), b);
 	}
