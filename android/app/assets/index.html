@@ -202,6 +202,28 @@ function api(url, opt){
   return fetch(url, opt);
 }
 
+var PASS_INITED = false;
+try { if (sessionStorage.getItem("camstream.pass")) CAM_PASS = sessionStorage.getItem("camstream.pass"); } catch (e) {}
+
+/* 进控制台（登录视角）就要口令，不是等到点「应用」 */
+function ensurePass(){
+  if (PASS_INITED) return;
+  PASS_INITED = true;
+  if (!SERVER_PASS || CAM_PASS) return;
+  var p = window.prompt("这台设备设了配置口令，进入控制台前先输入：");
+  if (!p) return;
+  CAM_PASS = p;
+  api("/api/pass/check").then(function(r){ return r.json(); }).then(function(j){
+    if (j && j.ok) {
+      try { sessionStorage.setItem("camstream.pass", CAM_PASS); } catch (e) {}
+    } else {
+      CAM_PASS = "";
+      try { sessionStorage.removeItem("camstream.pass"); } catch (e) {}
+      alert("口令不对，请重新打开页面再输");
+    }
+  }).catch(function(){ CAM_PASS = ""; });
+}
+
 function showPair(){
   document.getElementById("pairBox").style.display = "flex";
   setTimeout(function(){ try{ document.getElementById("pairCode").focus(); }catch(e){} }, 50);
@@ -221,7 +243,7 @@ function doPair(){
     try { localStorage.setItem("camstream.web", WEB_TOKEN); } catch (e) {}
     document.getElementById("pairBox").style.display = "none";
     msg.textContent = "";
-    cfgLoaded = false; refresh();
+    cfgLoaded = false; PASS_INITED = false; refresh();
   }).catch(function(){ msg.style.color = "#ff8a8a"; msg.textContent = "服务无响应"; });
 }
 
@@ -440,6 +462,7 @@ function refresh(){
     return r.json();
   }).then(function(j){
     SERVER_PASS = !!j.pass;
+    ensurePass();
     document.getElementById("dot").className = "dot" + (j.running? " on":"");
     document.getElementById("hdr").textContent = j.running
       ? (T("running") + " · " + j.ip + ":" + j.port)
@@ -510,7 +533,11 @@ function applyCfg(){
       var txt = "";
       return r.text().then(function(t){
         txt = t || "";
-        if (txt.indexOf("pass") >= 0) { CAM_PASS = ""; alert("口令不对，请重输"); }
+        if (txt.indexOf("pass") >= 0) {
+          CAM_PASS = ""; PASS_INITED = false;
+          try { sessionStorage.removeItem("camstream.pass"); } catch (e) {}
+          alert("口令不对，请重输");
+        }
         else { WEB_TOKEN = ""; try{ localStorage.removeItem("camstream.web"); }catch(e){} showPair(); }
       });
     }
