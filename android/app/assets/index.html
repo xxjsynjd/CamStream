@@ -198,6 +198,8 @@ function api(url, opt){
   var h = opt.headers || {};
   if (WEB_TOKEN) h["X-Web-Token"] = WEB_TOKEN;
   if (CAM_PASS) h["X-Cam-Pass"] = CAM_PASS;
+  var mb = manifestB64();
+  if (mb) h["X-Cam-Manifest"] = mb;      /* 清单一起带上，状态/配置才有资格读 */
   opt.headers = h;
   return fetch(url, opt);
 }
@@ -492,13 +494,18 @@ function refresh(){
   });
 }
 
-function manifestParam(){
+function manifestB64(){
   try{
     var t = localStorage.getItem("camstream.manifest");
     if(t && t.indexOf("camstream-manifest")>=0)
-      return "&m=" + encodeURIComponent(btoa(unescape(encodeURIComponent(t))));
+      return btoa(unescape(encodeURIComponent(t)));
   }catch(e){}
   return "";
+}
+
+function manifestParam(){
+  var b = manifestB64();
+  return b ? ("&m=" + encodeURIComponent(b)) : "";
 }
 
 function importManifest(file){
