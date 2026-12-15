@@ -199,6 +199,46 @@ public class MainActivity extends Activity {
         });
         root.addView(pairBtn);
 
+        Button exportBtn = new Button(this);
+        exportBtn.setText("导出配置到文件");
+        exportBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                try {
+                    android.content.Intent i = new android.content.Intent(
+                            android.content.Intent.ACTION_CREATE_DOCUMENT);
+                    i.addCategory(android.content.Intent.CATEGORY_OPENABLE);
+                    i.setType("text/plain");
+                    i.putExtra(android.content.Intent.EXTRA_TITLE,
+                            "camstream-" + cfg.port() + ".ini");
+                    startActivityForResult(i, REQ_EXPORT);
+                } catch (Exception e) {
+                    Toast.makeText(MainActivity.this, "打不开保存界面：" + e,
+                            Toast.LENGTH_LONG).show();
+                }
+            }
+        });
+        root.addView(exportBtn);
+
+        Button importBtn = new Button(this);
+        importBtn.setText("从文件导入配置");
+        importBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                try {
+                    android.content.Intent i = new android.content.Intent(
+                            android.content.Intent.ACTION_OPEN_DOCUMENT);
+                    i.addCategory(android.content.Intent.CATEGORY_OPENABLE);
+                    i.setType("text/*");
+                    startActivityForResult(i, REQ_IMPORT);
+                } catch (Exception e) {
+                    Toast.makeText(MainActivity.this, "打不开选择界面：" + e,
+                            Toast.LENGTH_LONG).show();
+                }
+            }
+        });
+        root.addView(importBtn);
+
         TextView hint = new TextView(this);
         hint.setText(L.t("hint"));
         hint.setTextColor(Color.parseColor("#6B7280"));
@@ -271,5 +311,107 @@ public class MainActivity extends Activity {
         android.os.PowerManager pm = (android.os.PowerManager) getSystemService(POWER_SERVICE);
         if (pm != null) batt = pm.isIgnoringBatteryOptimizations(getPackageName());
         b.setText("后台启动授权：悬浮窗" + (ov ? " ✓" : " ✗") + " / 电池" + (batt ? " ✓" : " ✗"));
+    }
+
+    /* ---------------- 配置导出 / 导入 ---------------- */
+
+    private static final int REQ_EXPORT = 21;
+    private static final int REQ_IMPORT = 22;
+
+    /** 与 camctl config export 同一个格式，两边可互换 */
+    private String exportText() {
+        StringBuilder sb = new StringBuilder();
+        sb.append("# camstream-config v2\n");
+        sb.append("# 导入：camctl config import <文件>  /  APP 的「从文件导入配置」\n");
+        sb.append("camera=").append(cfg.cameraId()).append('\n');
+        sb.append("preset=").append(cfg.preset()).append('\n');
+        sb.append("quality=").append(cfg.quality()).append('\n');
+        sb.append("mode=").append(cfg.mode()).append('\n');
+        sb.append("fps=").append(cfg.maxFps()).append('\n');
+        sb.append("rot=").append(cfg.rotation()).append('\n');
+        sb.append("port=").append(cfg.port()).append('\n');
+        return sb.toString();
+    }
+
+    private void doExport(android.net.Uri uri) {
+        try {
+            java.io.OutputStream o = getContentResolver().openOutputStream(uri);
+            o.write(exportText().getBytes("UTF-8"));
+            o.close();
+            DiagLog.log("配置已导出到 " + uri);
+            Toast.makeText(this, "已导出当前配置", Toast.LENGTH_SHORT).show();
+        } catch (Exception e) {
+            DiagLog.log("导出失败：" + e);
+            Toast.makeText(this, "导出失败：" + e, Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void doImport(android.net.Uri uri) {
+        try {
+            java.io.InputStream in = getContentResolver().openInputStream(uri);
+            java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+            byte[] b = new byte[4096];
+            int n;
+            while ((n = in.read(b)) > 0) bo.write(b, 0, n);
+            in.close();
+            String text = bo.toString("UTF-8");
+
+            StringBuilder q = new StringBuilder();
+            int cnt = 0;
+            for (String line : text.split("\n")) {
+                line = line.trim();
+                if (line.isEmpty() || line.startsWith("#")) continue;
+                int eq = line.indexOf('=');
+                if (eq <= 0) continue;
+                String k = line.substring(0, eq).trim();
+                String v = line.substring(eq + 1).trim();
+                if (k.isEmpty() || v.isEmpty()) continue;
+                if (cnt++ > 0) q.append('&');
+                q.append(k).append('=').append(v);
+            }
+            if (cnt == 0) {
+                Toast.makeText(this, "文件里没有可用的 key=value", Toast.LENGTH_LONG).show();
+                return;
+            }
+            String err = applyViaLocal(q.toString());
+            if (err == null)
+                Toast.makeText(this, "已导入 " + cnt + " 项", Toast.LENGTH_SHORT).show();
+            else
+                Toast.makeText(this, "下发失败：" + err, Toast.LENGTH_LONG).show();
+        } catch (Exception e) {
+            DiagLog.log("导入失败：" + e);
+            Toast.makeText(this, "导入失败：" + e, Toast.LENGTH_LONG).show();
+        }
+    }
+
+    /** 走明文兼容口（主口-1）下发，带内存里的清单头，不依赖签名 */
+    private String applyViaLocal(String query) {
+        java.net.HttpURLConnection c = null;
+        try {
+            int port = cfg.port() - 1;
+            String manif = android.util.Base64.encodeToString(
+                    CamManifest.plain().getBytes("UTF-8"), android.util.Base64.NO_WRAP);
+            java.net.URL u = new java.net.URL(
+                    "http://127.0.0.1:" + port + "/api/config?" + query);
+            c = (java.net.HttpURLConnection) u.openConnection();
+            c.setRequestProperty("X-Cam-Manifest", manif);
+            c.setConnectTimeout(4000);
+            c.setReadTimeout(8000);
+            int code = c.getResponseCode();
+            DiagLog.log("导入下发 HTTP " + code + " → " + query);
+            return code == 200 ? null : ("HTTP " + code);
+        } catch (Exception e) {
+            return String.valueOf(e);
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int req, int res, android.content.Intent data) {
+        super.onActivityResult(req, res, data);
+        if (res != RESULT_OK || data == null || data.getData() == null) return;
+        if (req == REQ_EXPORT) doExport(data.getData());
+        else if (req == REQ_IMPORT) doImport(data.getData());
     }
 }
