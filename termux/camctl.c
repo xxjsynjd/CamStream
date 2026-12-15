@@ -1405,11 +1405,15 @@ static int http_req(const char *method, const char *path, const char *body,
 		/* -2=- 连不上 / -3=curl 没装或握手失败：换成明文口再试一次 */
 		if (r != -2 && r != -3) return r;
 		int sp = g_app_port;
-		g_app_port = g_plain_port;
 		g_plain = 1;
+		/* 先试同端口的明文：APP 的 HTTPS 起不来时会回落成明文，端口不变 */
 		r = http_req(method, path, body, out, olen, timeout_ms);
-		g_plain = 0;
+		if (r == -2 && g_plain_port != sp) {
+			g_app_port = g_plain_port;
+			r = http_req(method, path, body, out, olen, timeout_ms);
+		}
 		g_app_port = sp;
+		g_plain = 0;
 		return r;
 	}
 
