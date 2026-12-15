@@ -1,5 +1,5 @@
 ; CamStream 远端摄像头 —— OBS 插件 Windows 安装向导
-; 编译：makensis -DVER=1.6.2 -DDLL=../dist/remote-camera-windows-x64.dll remote-camera.nsi
+; 编译：makensis -DVER=1.6.39 -DDLL=../dist/remote-camera-windows-x64.dll remote-camera.nsi
 ; 需要 NSIS 3.x（MUI2 + 简体中文语言包）
 
 Unicode true
@@ -9,7 +9,7 @@ SetCompressor /SOLID lzma
 !include "FileFunc.nsh"
 
 !ifndef VER
-  !define VER "1.6.2"
+  !define VER "1.6.39"
 !endif
 !ifndef DLL
   !define DLL "..\dist\remote-camera-windows-x64.dll"

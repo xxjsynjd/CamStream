@@ -11,7 +11,7 @@
 # 或者干脆在 GitHub Actions 的 ubuntu 跑（apt install nsis，数据齐全），CI 里已加 windows-installer 作业。
 set -e
 cd "$(dirname "$0")"
-VER=${VER:-1.6.2}
+VER=${VER:-1.6.39}
 makensis -DVER="$VER" \
   -DDLL=../dist/remote-camera-windows-x64.dll \
   -DHTMLPAGE=../dist/camstream-browser.html \

@@ -58,7 +58,7 @@ jobs:
           # 非 tag 触发时 GITHUB_REF_NAME 是分支名，不能塞进 VIProductVersion，退回默认版本号
           case "$VER" in
             [0-9]*.[0-9]*.[0-9]*) ;;
-            *) VER=1.6.3 ;;
+            *) VER=$(sed -n 's/.*!define VER "\([0-9.]*\)".*/\1/p' installer/remote-camera.nsi) ;;
           esac
           cd installer
           makensis -DVER="$VER" \
