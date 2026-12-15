@@ -65,6 +65,18 @@
     <button id="pairBtn" style="width:100%;padding:10px;background:#3b82f6;border:0;border-radius:8px;color:#fff;font-size:15px">配对并进入</button>
   </div>
 </div>
+<div id="askBox" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.75);z-index:100;align-items:center;justify-content:center">
+  <div style="background:#1b1e24;border:1px solid #3a3f47;border-radius:12px;padding:24px;width:330px;color:#e8eaed;font:14px/1.5 system-ui">
+    <h3 style="margin:0 0 6px;font-size:17px">配置口令</h3>
+    <p id="askMsg" style="margin:0 0 12px;color:#9aa3ad"></p>
+    <input id="askInput" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false"
+           style="width:100%;padding:9px;background:#0f1115;border:1px solid #3a3f47;border-radius:8px;color:#fff;font-size:18px;letter-spacing:2px;text-align:center" placeholder="••••••••">
+    <div style="display:flex;gap:10px;margin-top:12px">
+      <button id="askCancel" style="flex:1;padding:10px;background:#2a2f38;border:0;border-radius:8px;color:#e8eaed;font-size:15px">取消</button>
+      <button id="askOk" style="flex:1;padding:10px;background:#3b82f6;border:0;border-radius:8px;color:#fff;font-size:15px">确定</button>
+    </div>
+  </div>
+</div>
 <header>
   <span class="dot" id="dot"></span>
   <h1>Camera Stream Service Console</h1>
@@ -213,18 +225,44 @@ function ensurePass(){
   if (PASS_INITED) return;
   PASS_INITED = true;
   if (!SERVER_PASS || CAM_PASS) return;
-  var p = window.prompt("这台设备设了配置口令，进入控制台前先输入：");
-  if (!p) return;
-  CAM_PASS = p;
-  api("/api/pass/check").then(function(r){ return r.json(); }).then(function(j){
-    if (j && j.ok) {
-      /* 不持久化：过期的页面不能复用别人输过的口令 */
-    } else {
-      CAM_PASS = "";
-      try { sessionStorage.removeItem("camstream.pass"); } catch (e) {}
-      alert("口令不对，请重新打开页面再输");
+  askSecret("这台设备设了配置口令，进入控制台前先输入：").then(function(p){
+    if (!p) return;
+    CAM_PASS = p;
+    api("/api/pass/check").then(function(r){ return r.json(); }).then(function(j){
+      if (!(j && j.ok)) {
+        CAM_PASS = "";
+        try { sessionStorage.removeItem("camstream.pass"); } catch (e) {}
+        alert("口令不对，请重新打开页面再输");
+      }
+    }).catch(function(){ CAM_PASS = ""; });
+  });
+}
+
+/* 口令输入走自定义遮罩：输入框 type=password，界面上不再出现明文 */
+function askSecret(msg){
+  return new Promise(function(resolve){
+    var box = document.getElementById("askBox");
+    var inp = document.getElementById("askInput");
+    var ok = document.getElementById("askOk");
+    var cc = document.getElementById("askCancel");
+    document.getElementById("askMsg").textContent = msg || "";
+    inp.value = "";
+    box.style.display = "flex";
+    setTimeout(function(){ try{ inp.focus(); }catch(e){} }, 50);
+    function done(v){
+      box.style.display = "none";
+      inp.value = "";
+      ok.onclick = null; cc.onclick = null;
+      inp.onkeydown = null;
+      resolve(v || "");
     }
-  }).catch(function(){ CAM_PASS = ""; });
+    ok.onclick = function(){ done(inp.value); };
+    cc.onclick = function(){ done(""); };
+    inp.onkeydown = function(e){
+      if (e.key === "Enter") { e.preventDefault(); done(inp.value); }
+      else if (e.key === "Escape") { e.preventDefault(); done(""); }
+    };
+  });
 }
 
 function showPair(){
@@ -531,9 +569,12 @@ function importManifest(file){
 
 function applyCfg(){
   if (SERVER_PASS && !CAM_PASS) {
-    var p = window.prompt("这台设备设了配置口令，请输入口令：");
-    if (!p) return;
-    CAM_PASS = p;
+    askSecret("这台设备设了配置口令，请输入口令：").then(function(p){
+      if (!p) return;
+      CAM_PASS = p;
+      applyCfg();
+    });
+    return;
   }
   var q = new URLSearchParams({
     cam: document.getElementById("cam").value,
