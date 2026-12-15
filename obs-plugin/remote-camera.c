@@ -279,6 +279,21 @@ static void rc_b64(const char *in, size_t len, char *out, size_t out_sz)
  *     URLDecode，裸 '+' 会被还原成空格，base64 随即损坏解码失败，最终被判成
  *     "CamManifest.xml declares no permission"（而不是 missing）。
  */
+/* 没放清单文件时的内置默认清单：和 APP 侧 CamManifest.DEFAULT_XML 一致，
+ * 只声明 stream / snapshot / log 三项。以前只在 Windows 下找 APPDATA，
+ * Linux / Termux / macOS 一律返回空串，于是平板上的取流被服务端判成
+ * 「未带 manifest」只拿到 No Signal Input —— 这里补齐 POSIX 路径并加内置兜底。 */
+static const char RC_DEFAULT_MANIFEST[] =
+	"<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
+	"<camstream-manifest version=\"2\">\n"
+	"  <client id=\"obs-remote-camera\" />\n"
+	"  <permissions>\n"
+	"    <permission name=\"stream\" />\n"
+	"    <permission name=\"snapshot\" />\n"
+	"    <permission name=\"log\" />\n"
+	"  </permissions>\n"
+	"</camstream-manifest>\n";
+
 static const char *rc_manifest_header(void)
 {
 	static char hdr[8192];
@@ -286,41 +301,44 @@ static const char *rc_manifest_header(void)
 
 	char path[512];
 	const char *appdata = getenv("APPDATA");
-	if (!appdata || !*appdata) return hdr;
-	snprintf(path, sizeof path,
-		"%s\\obs-studio\\plugins\\remote-camera\\CamManifest.xml", appdata);
-
-	FILE *f = fopen(path, "rb");
-	if (!f) {
-		blog(LOG_WARNING, "[remote-camera] 没找到 %s，请求将不带 CamManifest", path);
-		return hdr;
+	const char *home = getenv("HOME");
+	path[0] = 0;
+	if (appdata && *appdata) {
+		snprintf(path, sizeof path,
+			 "%s\\obs-studio\\plugins\\remote-camera\\CamManifest.xml", appdata);
+	} else if (home && *home) {
+		snprintf(path, sizeof path,
+			 "%s/.config/obs-studio/plugins/remote-camera/CamManifest.xml", home);
 	}
+
+	const char *src = NULL;
 	char xml[4096];
-	size_t n = fread(xml, 1, sizeof(xml) - 1, f);
-	fclose(f);
-	if (n == 0) return hdr;
-	xml[n] = 0;
-	if (!strstr(xml, "camstream-manifest")) {
-		blog(LOG_WARNING, "[remote-camera] CamManifest.xml 内容不匹配");
-		return hdr;
+	size_t n = 0;
+	FILE *f = path[0] ? fopen(path, "rb") : NULL;
+	if (f) {
+		n = fread(xml, 1, sizeof(xml) - 1, f);
+		fclose(f);
+		if (n > 0) {
+			xml[n] = 0;
+			if (strstr(xml, "camstream-manifest")) src = xml;
+		else blog(LOG_WARNING, "[remote-camera] CamManifest.xml 内容不匹配");
+		}
+	}
+	if (!src) {
+		src = RC_DEFAULT_MANIFEST;
+		n = strlen(src);
+		blog(LOG_INFO, "[remote-camera] 未找到 CamManifest.xml（%s），用内置默认清单",
+		     path[0] ? path : "(无路径)");
 	}
 
 	char b64[6144];
-	rc_b64(xml, n, b64, sizeof(b64));
+	rc_b64(src, n, b64, sizeof(b64));
 
-	size_t o = 0;
-	o += (size_t)snprintf(hdr + o, sizeof(hdr) - o, "X-Cam-Manifest: ");
-	for (const char *p = b64; *p && o + 5 < sizeof(hdr); p++) {
-		if (*p == '+') {
-			hdr[o++] = '%';
-			hdr[o++] = '2';
-			hdr[o++] = 'B';
-		} else {
-			hdr[o++] = *p;
-		}
-	}
-	hdr[o] = 0;
-	o += (size_t)snprintf(hdr + o, sizeof(hdr) - o, "\r\n");
+	/* header 值直接放标准 base64：'+' 在 HTTP 头里本来就是合法字符，
+	 * 之前为了兼容 query ?m= 场景转义成 %2B，结果服务端第一步按标准
+	 * base64 解码时把 "%2B" 当垃圾字符跳过，解出乱码 → 判成没声明权限，
+	 * 于是平板一直被喂 No Signal Input。转义只属于 query，不属于 header。 */
+	snprintf(hdr, sizeof hdr, "X-Cam-Manifest: %s\r\n", b64);
 
 	blog(LOG_INFO, "[remote-camera] 已加载 CamManifest.xml（%d 字节，请求头 %d 字节）",
 	     (int)n, (int)strlen(hdr));
@@ -1225,11 +1243,15 @@ static void *rc_log_thread(void *param)
 		}
 		rc_set_recv_timeout(fd, 30); /* 服务端只在有日志时才发数据，超时太短会一直重连 */
 
-		const char req[] = "GET /api/log/stream HTTP/1.1\r\n"
-				   "Host: camstream\r\n"
-				   "Accept: text/plain\r\n"
-				   "Connection: close\r\n\r\n";
-		if (rc_io_wr(fd, req, sizeof(req) - 1) <= 0) {
+		char req[8192];
+		snprintf(req, sizeof req,
+			 "GET /api/log/stream HTTP/1.1\r\n"
+			 "Host: camstream\r\n"
+			 "User-Agent: obs-remote-camera/1.0\r\n"
+			 "%sAccept: text/plain\r\n"
+			 "Connection: close\r\n\r\n",
+			 rc_manifest_header());
+		if (rc_io_wr(fd, req, strlen(req)) <= 0) {
 			if (rc_untrack_fd(ctx, fd, true)) { rc_tls_detach(fd); RC_CLOSE(fd); }
 			rc_nap_log(ctx, 3000);
 			continue;
