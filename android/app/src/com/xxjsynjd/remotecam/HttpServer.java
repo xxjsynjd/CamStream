@@ -610,7 +610,7 @@ public class HttpServer {
                 }
                 String gTag = AppId.tag(appId);
                 int gSc = SigCheck.verify(gTag, path, sigHeader);
-                if ((!PairStore.paired(gTag) || gSc != SigCheck.OK) && !WebAuth.check(webTok)) {
+                if ((!PairStore.paired(gTag) || gSc != SigCheck.OK) && !authOk) {
                     DiagLog.log("锁屏验证被拒（" + SigCheck.reason(gSc) + "）：" + ip + " app=" + gTag);
                     send(s, "application/json; charset=utf-8",
                             "{\"error\":\"signature required\"}".getBytes("UTF-8"), true);
@@ -635,7 +635,7 @@ public class HttpServer {
                 }
                 String pTag = AppId.tag(appId);
                 int pSc = SigCheck.verify(pTag, path, sigHeader);
-                if ((!PairStore.paired(pTag) || pSc != SigCheck.OK) && !WebAuth.check(webTok)) {
+                if ((!PairStore.paired(pTag) || pSc != SigCheck.OK) && !authOk) {
                     DiagLog.log("设口令被拒（" + SigCheck.reason(pSc) + "）：" + ip + " app=" + pTag);
                     send(s, "application/json; charset=utf-8",
                             "{\"error\":\"signature required\"}".getBytes("UTF-8"), true);
