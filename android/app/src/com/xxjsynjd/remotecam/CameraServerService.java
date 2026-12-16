@@ -27,6 +27,7 @@ public class CameraServerService extends Service implements HttpServer.Host {
     public static volatile boolean running = false;
 
     private CameraCore camera;
+    private OverlayKeepAlive overlay;
     private Player player;
     private HttpServer http;
     private Config cfg;
@@ -54,6 +55,8 @@ public class CameraServerService extends Service implements HttpServer.Host {
     public void onCreate() {
         super.onCreate();
         cfg = new Config(this);
+        overlay = new OverlayKeepAlive();
+        if (overlay != null) overlay.start(this);
         camera = new CameraCore(this);
         http = new HttpServer(this);
         DiagLog.init(this);
@@ -321,6 +324,7 @@ public class CameraServerService extends Service implements HttpServer.Host {
 
     @Override
     public void onDestroy() {
+        if (overlay != null) overlay.stop();
         stopEverything();
         try { camera.shutdown(); } catch (Exception ignored) {}
         try { FrameStore.cleanup(); } catch (Exception ignored) {}

@@ -421,6 +421,18 @@ static bool rc_push_jpeg(struct rc_data *ctx, const uint8_t *jpg, size_t len,
 	if (setjmp(jerr.jump)) {
 		jpeg_destroy_decompress(&cinfo);
 		ctx->frames_bad++;
+		static uint64_t lastbad = 0;
+		uint64_t t = os_gettime_ns();
+		if (t - lastbad > 2000000000ULL) {
+			lastbad = t;
+			char hex[3 * 16 + 1] = {0};
+			for (int i = 0; i < 16; i++)
+				snprintf(hex + i * 3, 4, "%02X ",
+					 (unsigned char)jpg[i]);
+			blog(LOG_WARNING,
+			     "[remote-camera] 坏帧 %zu 字节 头=%s 累计坏帧 %llu",
+			     len, hex, (unsigned long long)ctx->frames_bad);
+		}
 		return false;
 	}
 
@@ -1011,44 +1023,105 @@ static bool rc_on_refresh_cam(obs_properties_t *props, obs_property_t *prop,
 
 
 /* 从缓冲区里剥出一张完整 JPEG 并解码，循环处理黏包 */
+/* multipart/x-mixed-replace 里每帧都带 Content-Length，
+   按长度切帧才可靠：手机端 JPEG 带 Exif（APP1 里有缩略图，含自己的 FF D8…FF D9），
+   用 SOI/EOI 扫会把缩略图的 EOI 当成整帧结束，切出半张图，解码全失败。 */
+static bool rc_memfind(const uint8_t *p, size_t n, const char *pat)
+{
+	size_t pl = strlen(pat);
+	if (n < pl)
+		return false;
+	for (size_t i = 0; i + pl <= n; i++)
+		if (memcmp(p + i, pat, pl) == 0)
+			return true;
+	return false;
+}
+
 static void rc_drain_jpegs(struct rc_data *ctx, uint8_t *buf, size_t *len,
 			   int scale_denom)
 {
-	size_t start = 0;
-	(void)start;
+	const char *cl_key = "Content-Length:";
+	size_t key_len = strlen(cl_key);
 
-	while (*len >= 4) {
-		/* 找 SOI */
-		size_t soi = start;
-		while (soi + 1 < *len &&
-		       !(buf[soi] == 0xFF && buf[soi + 1] == 0xD8))
+	while (*len > 0) {
+		/* 优先走 multipart + Content-Length */
+		uint8_t *hd = NULL;
+		for (size_t i = 0; i + key_len <= *len; i++) {
+			if (memcmp(buf + i, cl_key, key_len) == 0) {
+				hd = buf + i;
+				break;
+			}
+		}
+
+		if (hd) {
+			size_t hoff = (size_t)(hd - buf);
+			long flen = 0;
+			size_t k = hoff + key_len;
+			while (k < *len && buf[k] == ' ')
+				k++;
+			bool num_ok = false;
+			while (k < *len && buf[k] >= '0' && buf[k] <= '9') {
+				flen = flen * 10 + (buf[k] - '0');
+				k++;
+				num_ok = true;
+			}
+			if (!num_ok)
+				return; /* 头部还没收全 */
+
+			/* 找这一帧头部结束的空行 */
+			size_t body = 0;
+			bool body_ok = false;
+			for (size_t i = k; i + 4 <= *len; i++) {
+				if (buf[i] == '\r' && buf[i + 1] == '\n' &&
+				    buf[i + 2] == '\r' && buf[i + 3] == '\n') {
+					body = i + 4;
+					body_ok = true;
+					break;
+				}
+			}
+			if (!body_ok)
+				return;
+
+			if (flen <= 0 || (size_t)flen > 16u * 1024u * 1024u) {
+				/* 长度离谱：丢掉这段头，避免死循环 */
+				memmove(buf, buf + body, *len - body);
+				*len -= body;
+				continue;
+			}
+			if (*len - body < (size_t)flen)
+				return; /* 数据还没收够 */
+
+			ctx->bytes += (size_t)flen;
+			rc_push_jpeg(ctx, buf + body, (size_t)flen, scale_denom);
+
+			size_t adv = body + (size_t)flen;
+			memmove(buf, buf + adv, *len - adv);
+			*len -= adv;
+			continue;
+		}
+
+		/* 没有 Content-Length（裸流/其它格式）：退回 SOI/EOI 扫描 */
+		size_t soi = 0;
+		while (soi + 1 < *len && !(buf[soi] == 0xFF && buf[soi + 1] == 0xD8))
 			soi++;
 		if (soi + 1 >= *len) {
-			/* 没有 SOI，丢掉垃圾只留最后一个字节 */
 			*len = 0;
 			return;
 		}
-
-		/* 找 EOI */
-		size_t eoi = soi + 2;
+		if (soi > 0) {
+			memmove(buf, buf + soi, *len - soi);
+			*len -= soi;
+		}
+		size_t eoi = 2;
 		while (eoi + 1 < *len && !(buf[eoi] == 0xFF && buf[eoi + 1] == 0xD9))
 			eoi++;
-		if (eoi + 1 >= *len) {
-			/* 半张图，等更多数据；把 SOI 之前的部分丢掉 */
-			if (soi > 0) {
-				memmove(buf, buf + soi, *len - soi);
-				*len -= soi;
-			}
+		if (eoi + 1 >= *len)
 			return;
-		}
-
-		size_t jlen = eoi + 2 - soi;
+		size_t jlen = eoi + 2;
 		ctx->bytes += jlen;
-		rc_push_jpeg(ctx, buf + soi, jlen, scale_denom);
-
-		memmove(buf, buf + eoi + 2, *len - (eoi + 2));
-		*len -= (eoi + 2);
-		start = 0;
+		rc_push_jpeg(ctx, buf, jlen, scale_denom);
+		memmove(buf, buf + jlen, *len - jlen);
+		*len -= jlen;
 	}
 }
 
@@ -1098,6 +1171,7 @@ static void rc_run_http(struct rc_data *ctx, const char *host, int port,
 	uint64_t stat_t0 = os_gettime_ns();
 	size_t stat_bytes = 0;
 	uint64_t stat_frames = ctx->frames;
+	uint64_t stat_bad = ctx->frames_bad;
 
 	while (ctx->running && ctx->active && ctx->gen == gen) {
 		if (len + 65536 > cap) {
@@ -1137,10 +1211,11 @@ static void rc_run_http(struct rc_data *ctx, const char *host, int port,
 			ctx->dec_ns = 0;
 			ctx->dec_cnt = 0;
 			blog(LOG_INFO,
-			     "[remote-camera][STAT] %.1fs 读到 %.1f KB / %llu 帧（%.1f fps），解码 %.1f ms/帧，残余缓冲 %zu KB",
+			     "[remote-camera][STAT] %.1fs 读到 %.1f KB / %llu 帧（%.1f fps），坏帧 %llu，解码 %.1f ms/帧，残余缓冲 %zu KB",
 			     (double)(now - stat_t0) / 1e9,
 			     (double)stat_bytes / 1024.0,
 			     (unsigned long long)fr,
+			     (unsigned long long)(ctx->frames_bad - stat_bad),
 			     (double)fr * 1e9 / (double)(now - stat_t0), dec_ms,
 			     len / 1024);
 			stat_t0 = now;
@@ -1715,6 +1790,12 @@ static const char *rc_get_name(void *unused)
 /* 每块 1024 帧（48k/2ch/16bit = 4096 字节），约 21 ms */
 #define RC_AUDIO_CHUNK 4096
 
+static uint64_t rc_aud_base = 0;
+static uint64_t rc_aud_frames = 0;
+static uint64_t rc_aud_bytes = 0;
+static uint64_t rc_aud_tick_ns = 0;
+static int rc_aud_psh = 0;
+
 static void rc_audio_push(struct rc_data *ctx, uint8_t *p, int bytes)
 {
 	pthread_mutex_lock(&ctx->lock);
@@ -1746,8 +1827,26 @@ static void rc_audio_push(struct rc_data *ctx, uint8_t *p, int bytes)
 	a.speakers = SPEAKERS_STEREO;
 	a.format = AUDIO_FORMAT_16BIT;
 	a.samples_per_sec = 48000;
-	a.timestamp = os_gettime_ns();
+	if (!rc_aud_base)
+		rc_aud_base = os_gettime_ns();
+	a.timestamp = rc_aud_base + (uint64_t)(rc_aud_frames * 1000000000ULL / 48000ULL);
 	obs_source_output_audio(src, &a);
+	rc_aud_frames += frames;
+	rc_aud_bytes += bytes;
+	rc_aud_psh++;
+
+	uint64_t now = os_gettime_ns();
+	if (!rc_aud_tick_ns)
+		rc_aud_tick_ns = now;
+	if (now - rc_aud_tick_ns >= 1000000000ULL) {
+		rc_aud_tick_ns = now;
+		blog(LOG_INFO,
+		     "[remote-camera] 音频喂入：本秒 %d 块，累计 %.2f MB / %llu 帧，mixers=0x%x",
+		     rc_aud_psh, (double)rc_aud_bytes / 1048576.0,
+		     (unsigned long long)rc_aud_frames,
+		     (unsigned)obs_source_get_audio_mixers(src));
+		rc_aud_psh = 0;
+	}
 }
 
 /* 拉 /api/audio 裸 PCM 的常驻线程：audio_on 决定连不连 */
@@ -1918,6 +2017,9 @@ static void *rc_create(obs_data_t *settings, obs_source_t *source)
 	}
 
 	rc_retain(ctx);
+	obs_source_set_audio_mixers(source, 0x3F);
+	blog(LOG_INFO, "[remote-camera] 混音器已强制置为 0x%x（读回 0x%x）",
+	     (unsigned)0x3F, (unsigned)obs_source_get_audio_mixers(source));
 	if (pthread_create(&ctx->audio_thread, NULL, rc_audio_thread, ctx) == 0) {
 		ctx->audio_thread_valid = true;
 		blog(LOG_INFO, "[remote-camera] 音频线程已创建（%s）",
