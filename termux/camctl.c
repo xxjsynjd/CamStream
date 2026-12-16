@@ -3295,13 +3295,36 @@ static void send_all(int fd, const char *buf, size_t n)
 	}
 }
 
+/* HTML 实体转义：任何来自请求的字符串要进响应正文之前先过这一层。
+ * /exec 的「不支持的命令：%s」回显的就是请求体第一个词，属于外部可控。 */
+static void html_esc(const char *in, char *out, size_t cap)
+{
+	size_t o = 0;
+	for (const char *p = in; p && *p && o + 6 < cap; p++) {
+		switch (*p) {
+		case '&': memcpy(out + o, "&amp;", 5); o += 5; break;
+		case '<': memcpy(out + o, "&lt;", 4); o += 4; break;
+		case '>': memcpy(out + o, "&gt;", 4); o += 4; break;
+		case '"': memcpy(out + o, "&quot;", 6); o += 6; break;
+		case '\'': memcpy(out + o, "&#39;", 5); o += 5; break;
+		default: out[o++] = *p;
+		}
+	}
+	out[o] = 0;
+}
+
 static void resp(int fd, int code, const char *ctype, const char *body, size_t len)
 {
 	char h[512];
+	const char *csp = (ctype && strstr(ctype, "text/html"))
+		? "Content-Security-Policy: default-src 'self'; img-src 'self' data: blob:; "
+		  "script-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'\r\n"
+		: "";
 	int n = snprintf(h, sizeof h,
 			 "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\n"
-			 "Cache-Control: no-store\r\nConnection: close\r\n\r\n",
-			 code, code == 200 ? "OK" : "Error", ctype, len);
+			 "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n"
+			 "X-Frame-Options: SAMEORIGIN\r\n%sConnection: close\r\n\r\n",
+			 code, code == 200 ? "OK" : "Error", ctype, len, csp);
 	send_all(fd, h, (size_t)n);
 	if (len) send_all(fd, body, len);
 }
@@ -3375,8 +3398,10 @@ static void exec_line(const char *line)
 		return;
 	}
 	if (!allowed(head)) {
+		char esc_head[256];
+		html_esc(head, esc_head, sizeof esc_head);
 		g_capture = 1;
-		of("不支持的命令：%s\n（白名单：", head);
+		of("不支持的命令：%s\n（白名单：", esc_head);
 		for (int i = 0; ALLOW[i]; i++) of("%s ", ALLOW[i]);
 		of("）\n");
 		g_capture = 0;

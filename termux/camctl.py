@@ -13,6 +13,7 @@ camctl — Camera Streaming Service 的 Termux 端控制台
 """
 
 import argparse
+import html
 import json
 import os
 import re
@@ -811,6 +812,8 @@ class WebHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "SAMEORIGIN")
         self.end_headers()
         self.wfile.write(body)
 
@@ -843,7 +846,10 @@ class WebHandler(BaseHTTPRequestHandler):
         allow = {"status", "config", "log", "snap", "url", "update-app", "plugin",
                  "obs", "doctor", "help", "?", "-h", "--help"}
         if head not in allow:
-            return self._send(400, "不支持的命令：%s\n（白名单：%s）" % (head, " ".join(sorted(allow))))
+            # head 来自请求体，是可被外部控制的字符串：回显前先做 HTML 转义，
+            # 万一将来把 Content-Type 改成 text/html 也不会变成反射型 XSS
+            return self._send(400, "不支持的命令：%s\n（白名单：%s）"
+                              % (html.escape(head), " ".join(sorted(allow))))
         return self._send(200, run_line(body))
 
 

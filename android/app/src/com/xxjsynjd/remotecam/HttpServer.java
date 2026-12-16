@@ -345,7 +345,7 @@ public class HttpServer {
                 }
                 try {
                     byte[] k = PairStore.issue(app);
-                    String body = "app=" + AppId.tag(app) + "\nkey="
+                    String body = "app=" + esc(AppId.tag(app)) + "\nkey="
                             + Base64.encodeToString(k, Base64.NO_WRAP)
                             + "\ncert=" + Tls.fingerprint(host.context()) + "\n";
                     DiagLog.log("已下发配对密钥：" + ip + " app=" + AppId.tag(app));
@@ -1058,6 +1058,15 @@ public class HttpServer {
         sb.append("Content-Type: ").append(type).append("\r\n");
         sb.append("Content-Length: ").append(body.length).append("\r\n");
         if (noCache) sb.append("Cache-Control: no-store\r\n");
+        // 安全头：不让浏览器嗅探 MIME、不让别的站嵌进来点
+        sb.append("X-Content-Type-Options: nosniff\r\n");
+        sb.append("X-Frame-Options: SAMEORIGIN\r\n");
+        // 只对 HTML 下 CSP：脚本仍是内联的（页面自带），所以放 unsafe-inline，
+        // 但 object/base 全禁掉，避免被塞 base 或外部对象改写解析基准
+        if (type != null && type.startsWith("text/html")) {
+            sb.append("Content-Security-Policy: default-src 'self'; img-src 'self' data: blob:; "
+                    + "script-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'\r\n");
+        }
         sb.append("Access-Control-Allow-Origin: *\r\n");
         sb.append("Connection: close\r\n\r\n");
         out.write(sb.toString().getBytes("UTF-8"));
@@ -1073,6 +1082,26 @@ public class HttpServer {
         while ((n = is.read(buf)) > 0) bos.write(buf, 0, n);
         is.close();
         return bos.toByteArray();
+    }
+
+    /** HTML 实体转义：任何来自请求的字符串要拼进响应正文之前都先过这一层。
+     *  APP 现在只用它来挡 text/html 的回显；即便将来有人把某个接口改成
+     *  text/html，也不会因为自报的 X-App-Id 里带标签而变成反射型 */
+    static String esc(String v) {
+        if (v == null) return "";
+        StringBuilder b = new StringBuilder(v.length() + 8);
+        for (int i = 0; i < v.length(); i++) {
+            char c = v.charAt(i);
+            switch (c) {
+                case '&': b.append("&amp;"); break;
+                case '<': b.append("&lt;"); break;
+                case '>': b.append("&gt;"); break;
+                case '"': b.append("&quot;"); break;
+                case '\'': b.append("&#39;"); break;
+                default: b.append(c);
+            }
+        }
+        return b.toString();
     }
 
     private static String nvl(String v) { return v == null ? "" : v; }
