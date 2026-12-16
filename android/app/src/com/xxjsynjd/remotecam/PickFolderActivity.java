@@ -33,7 +33,7 @@ public class PickFolderActivity extends Activity {
                     | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
             startActivityForResult(i, REQ);
         } catch (Throwable err) {
-            Toast.makeText(this, "打不开文件夹选择器：" + err, Toast.LENGTH_LONG).show();
+            Toast.makeText(this, L.t("browseOpenFail") + err, Toast.LENGTH_LONG).show();
             finish();
         }
     }
@@ -42,15 +42,14 @@ public class PickFolderActivity extends Activity {
         super.onActivityResult(req, res, data);
         if (req != REQ) { finish(); return; }
         if (res != RESULT_OK || data == null || data.getData() == null) {
-            Toast.makeText(this, "没选文件夹，保持原样", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, L.t("noFolderKept"), Toast.LENGTH_SHORT).show();
             finish();
             return;
         }
         Uri uri = data.getData();
         String path = toPath(uri);
         if (path == null) {
-            Toast.makeText(this, "这个位置不是主存储，取不到真实路径；请选「内部存储」下的目录",
-                    Toast.LENGTH_LONG).show();
+            Toast.makeText(this, L.t("noPrimaryPath"), Toast.LENGTH_LONG).show();
             finish();
             return;
         }
@@ -60,12 +59,12 @@ public class PickFolderActivity extends Activity {
             Player pl = Player.get(this);
             if (pl != null) pl.setDir(path);
             DiagLog.log("曲库目录已设为 " + path);
-            Toast.makeText(this, "曲库文件夹：" + path, Toast.LENGTH_LONG).show();
+            Toast.makeText(this, String.format(L.t("libDirSet"), path), Toast.LENGTH_LONG).show();
         } else {
             c.setDvdDir(path);
             c.setSource("dvd");
             DiagLog.log("DVD 目录已设为 " + path);
-            Toast.makeText(this, "视频文件夹：" + path + "\n网页上点「应用」生效", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, String.format(L.t("dvdDirSet"), path), Toast.LENGTH_LONG).show();
         }
         finish();
     }
