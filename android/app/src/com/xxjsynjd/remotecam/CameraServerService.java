@@ -57,6 +57,9 @@ public class CameraServerService extends Service implements HttpServer.Host {
         cfg = new Config(this);
         overlay = new OverlayKeepAlive();
         if (overlay != null) overlay.start(this);
+        if (new Config(this).micOn()) {
+            Mic.get().start(this);
+        }
         camera = new CameraCore(this);
         http = new HttpServer(this);
         DiagLog.init(this);
@@ -127,7 +130,12 @@ public class CameraServerService extends Service implements HttpServer.Host {
             try {
                 /* 首选 camera 类型（语义正确）；targetSDK 34 下后台启动要求相机权限为「始终」，
                    拿不到就回退 dataSync，否则一条后台启动都起不来 */
-                startForeground(id, n, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA);
+                /* camera 是主类型；开了麦克风就并上 microphone，否则 Android 14+
+                   会把后台录音当成越权、只给静音数据 */
+                int types = android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA;
+                if (new Config(this).micOn())
+                    types |= android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
+                startForeground(id, n, types);
                 return true;
             } catch (Throwable tc) {
                 DiagLog.log("camera 类型 FGS 被拒，回退 dataSync：" + tc);

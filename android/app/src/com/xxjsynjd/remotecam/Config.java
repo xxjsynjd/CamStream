@@ -56,6 +56,16 @@ public class Config {
         sp.edit().putString("playerdir", d == null ? "" : d.trim()).apply();
     }
 
+    /** 自动切换播放列表集合：开关 + 间隔分钟（0 = 当前集合整轮播完再切） */
+    public boolean autoRotate() { return sp.getBoolean("autorotate", false); }
+    public void setAutoRotate(boolean on) { sp.edit().putBoolean("autorotate", on).apply(); }
+    public int rotateMinutes() { return sp.getInt("rotatemin", 0); }
+    public void setRotateMinutes(int m) { sp.edit().putInt("rotatemin", Math.max(0, m)).apply(); }
+
+    /** 是否启用麦克风输入（/api/mic） */
+    public boolean micOn() { return sp.getBoolean("micon", false); }
+    public void setMicOn(boolean on) { sp.edit().putBoolean("micon", on).apply(); }
+
     /** 远程配置模式：off=只回环；https=私网浏览器可用；ssh=只认 SSH 隧道 */
     public String remoteMode() { return sp.getString("remote", "off"); }
 

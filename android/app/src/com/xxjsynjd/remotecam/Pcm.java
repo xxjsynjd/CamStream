@@ -169,6 +169,7 @@ public class Pcm {
             double carry = 0;                    /* 重采样相位：负值表示跨块 */
             float[] prev = new float[CH];
             long framesOut = 0;
+            long baseMs = 0;      /* 本段起点：seek 到 60s 后，位置要在这个基准上累加 */
             long wallBase = System.currentTimeMillis();
             int dbgIn = 0, dbgOut = 0;
 
@@ -185,6 +186,7 @@ public class Pcm {
                     carry = 0;
                     prev[0] = prev[1] = 0;
                     framesOut = 0;
+                    baseMs = sk;
                     wallBase = System.currentTimeMillis();
                     posMs = sk;
                     DiagLog.log("跳到 " + (sk / 1000) + "s：" + file.getName());
@@ -243,7 +245,9 @@ public class Pcm {
                                 applyVol(out);
                                 push(out);
                                 framesOut += out.length / CH;
-                                posMs = (long) (framesOut * 1000L / RATE);
+                                /* 早前漏了 baseMs：seek 过之后这里从 0 重新数，
+                                   表现就是「时间跳过去了，进度条却回到原点」 */
+                                posMs = baseMs + (long) (framesOut * 1000L / RATE);
                                 /* 按 1x 实时速度产出：不然解码器几秒钟就把整首解完，
                                    缓冲全被丢掉，进度也一路狂跑 */
                                 long due = wallBase + framesOut * 1000L / RATE;

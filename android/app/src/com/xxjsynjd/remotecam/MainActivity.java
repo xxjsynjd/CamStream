@@ -33,6 +33,17 @@ public class MainActivity extends Activity {
     private final android.os.Handler ticker = new android.os.Handler(android.os.Looper.getMainLooper());
     private boolean tickOn;
     private boolean userSeeking;
+    private android.widget.ListView playList;
+    private PlaylistAdapter playAdapter;
+    private TextView listTitle;
+    private android.widget.Spinner setSpin;
+    private android.widget.ArrayAdapter<String> setAdapter;
+    private boolean setsReady;                       /* 初始化时别把 Spinner 的自动选中当成用户操作 */
+    private boolean m3uImportAsNewSet;               /* M3U8 导入目标：新集合 / 直接换队列 */
+    private long lastRotateAt;                       /* 上次自动轮换时刻 */
+    private int lastCycleIdx = -1;                   /* 整轮模式：上一拍的曲目序号 */
+    private long seekHoldMs = -1;      /* 松手后先用目标位置顶着显示，等服务端真跳过去 */
+    private long seekHoldAt;
     private long lastDur;
     private boolean playerPlaying;
     private boolean playerHasTrack;
@@ -133,6 +144,133 @@ public class MainActivity extends Activity {
         nowPlaying.setText("未在播放");
         root.addView(nowPlaying);
 
+        /* 播放列表：直接列出当前队列（曲库目录或导入的 M3U8），点一行就放那一首 */
+        /* ---- 播放列表集合（照 OBS 场景集合那套：多套命名列表，切一套即生效） ---- */
+        LinearLayout setRow = new LinearLayout(this);
+        setRow.setOrientation(LinearLayout.HORIZONTAL);
+
+        setAdapter = new android.widget.ArrayAdapter<String>(this,
+                android.R.layout.simple_spinner_item) {
+            @Override public android.view.View getView(int pos, android.view.View conv,
+                                                        android.view.ViewGroup parent) {
+                android.view.View v = super.getView(pos, conv, parent);
+                if (v instanceof TextView) ((TextView) v).setTextColor(Color.parseColor("#E5E7EB"));
+                return v;
+            }
+            @Override public android.view.View getDropDownView(int pos, android.view.View conv,
+                                                               android.view.ViewGroup parent) {
+                android.view.View v = super.getDropDownView(pos, null, parent);
+                if (v instanceof TextView) {
+                    ((TextView) v).setTextColor(Color.parseColor("#111318"));
+                    ((TextView) v).setTextSize(15);
+                }
+                return v;
+            }
+        };
+        setSpin = new android.widget.Spinner(this);
+        setSpin.setAdapter(setAdapter);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        setSpin.setLayoutParams(slp);
+        setSpin.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(android.widget.AdapterView<?> av, android.view.View v,
+                                                  int pos, long id) {
+                if (!setsReady) return;
+                String name = setAdapter.getItem(pos);
+                if (name == null || name.equals(PlaylistStore.get(MainActivity.this).currentName())) return;
+                applySet(name);
+            }
+            @Override public void onNothingSelected(android.widget.AdapterView<?> av) { }
+        });
+        setRow.addView(setSpin);
+
+        Button setBtn = new Button(this);
+        setBtn.setText("集合管理");
+        setBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { manageSets(); }
+        });
+        setRow.addView(setBtn);
+        root.addView(setRow);
+
+        /* ---- 自动化切换器 ---- */
+        LinearLayout rotRow = new LinearLayout(this);
+        rotRow.setOrientation(LinearLayout.HORIZONTAL);
+        final android.widget.CheckBox rotChk = new android.widget.CheckBox(this);
+        rotChk.setText("自动切换集合");
+        rotChk.setTextColor(Color.parseColor("#DDDDDD"));
+        rotChk.setChecked(cfg.autoRotate());
+        rotRow.addView(rotChk);
+
+        final android.widget.EditText rotMin = new android.widget.EditText(this);
+        rotMin.setText(String.valueOf(cfg.rotateMinutes()));
+        rotMin.setTextColor(Color.parseColor("#E5E7EB"));
+        rotMin.setTextSize(13);
+        rotMin.setHint("分钟（0=整轮）");
+        rotMin.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        rotMin.setLayoutParams(new LinearLayout.LayoutParams(
+                (int) (getResources().getDisplayMetrics().density * 96),
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+        rotRow.addView(rotMin);
+
+        rotChk.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+            @Override public void onCheckedChanged(android.widget.CompoundButton b, boolean on) {
+                cfg.setAutoRotate(on);
+                lastRotateAt = android.os.SystemClock.uptimeMillis();
+                lastCycleIdx = -1;
+                DiagLog.log("自动切换集合：" + (on ? "开" : "关"));
+            }
+        });
+        rotMin.setOnFocusChangeListener(new View.OnFocusChangeListener() {
+            @Override public void onFocusChange(View v, boolean has) {
+                if (has) return;
+                try { cfg.setRotateMinutes(Integer.parseInt(rotMin.getText().toString().trim())); }
+                catch (Throwable ignored) { rotMin.setText(String.valueOf(cfg.rotateMinutes())); }
+            }
+        });
+        root.addView(rotRow);
+
+        listTitle = new TextView(this);
+        listTitle.setText("播放列表");
+        listTitle.setTextColor(Color.parseColor("#9CA3AF"));
+        listTitle.setTextSize(13);
+        listTitle.setPadding(0, pad, 0, pad / 2);
+        root.addView(listTitle);
+
+        playList = new android.widget.ListView(this);
+        playList.setBackgroundColor(Color.parseColor("#181B21"));
+        playList.setDividerHeight(0);
+        playList.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                (int) (getResources().getDisplayMetrics().density * 240)));
+        playAdapter = new PlaylistAdapter();
+        playList.setAdapter(playAdapter);
+        playList.setOnItemClickListener(new android.widget.AdapterView.OnItemClickListener() {
+            @Override
+            public void onItemClick(android.widget.AdapterView<?> av, android.view.View v, int i, long id) {
+                player.play(i);
+            }
+        });
+        /* 嵌在 ScrollView 里：手指按在列表上时把父级的滚动拦截关掉，
+           否则列表内滑动会被外层当成整页滚动（反过来列表就滑不动了） */
+        playList.setOnTouchListener(new View.OnTouchListener() {
+            @Override public boolean onTouch(View v, android.view.MotionEvent e) {
+                switch (e.getActionMasked()) {
+                    case android.view.MotionEvent.ACTION_DOWN:
+                    case android.view.MotionEvent.ACTION_MOVE:
+                        v.getParent().requestDisallowInterceptTouchEvent(true);
+                        break;
+                    case android.view.MotionEvent.ACTION_UP:
+                    case android.view.MotionEvent.ACTION_CANCEL:
+                        v.getParent().requestDisallowInterceptTouchEvent(false);
+                        break;
+                    default:
+                        break;
+                }
+                return false;   /* 不吃事件，照常交给 ListView 自己滚 */
+            }
+        });
+        root.addView(playList);
+
         playTime = new TextView(this);
         playTime.setTextColor(Color.parseColor("#9AA3B2"));
         playTime.setTextSize(12);
@@ -150,7 +288,14 @@ public class MainActivity extends Activity {
             @Override public void onStartTrackingTouch(SeekBar bar) { userSeeking = true; }
             @Override public void onStopTrackingTouch(SeekBar bar) {
                 userSeeking = false;
-                if (lastDur > 0) player.seek((long) bar.getProgress() * lastDur / 1000);
+                if (lastDur > 0) {
+                    long t = (long) bar.getProgress() * lastDur / 1000;
+                    /* seek 是异步的（解码线程下一轮才真正跳），这段空窗里别让
+                       tick 拿旧位置把进度条拽回原点 */
+                    seekHoldMs = t;
+                    seekHoldAt = android.os.SystemClock.uptimeMillis();
+                    player.seek(t);
+                }
             }
         });
         root.addView(posBar);
@@ -336,6 +481,74 @@ public class MainActivity extends Activity {
         });
         root.addView(sdBtn);
 
+        Button plImport = new Button(this);
+        plImport.setText("导入播放列表（M3U8，导入即播放）");
+        plImport.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                try {
+                    android.content.Intent i = new android.content.Intent(
+                            android.content.Intent.ACTION_OPEN_DOCUMENT);
+                    i.addCategory(android.content.Intent.CATEGORY_OPENABLE);
+                    /* m3u8 的 MIME 各家不一（audio/x-mpegurl、application/octet-stream…），
+                       索性放开成全类型，最省事 */
+                    i.setType("*/*");
+                    startActivityForResult(i, REQ_M3U_IN);
+                } catch (Exception e) {
+                    Toast.makeText(MainActivity.this, "打不开选择界面：" + e,
+                            Toast.LENGTH_LONG).show();
+                }
+            }
+        });
+        root.addView(plImport);
+
+        Button plExport = new Button(this);
+        plExport.setText("导出播放列表（M3U8）");
+        plExport.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                try {
+                    android.content.Intent i = new android.content.Intent(
+                            android.content.Intent.ACTION_CREATE_DOCUMENT);
+                    i.addCategory(android.content.Intent.CATEGORY_OPENABLE);
+                    i.setType("audio/x-mpegurl");
+                    i.putExtra(android.content.Intent.EXTRA_TITLE, "camstream-playlist.m3u8");
+                    startActivityForResult(i, REQ_M3U_OUT);
+                } catch (Exception e) {
+                    Toast.makeText(MainActivity.this, "打不开保存界面：" + e,
+                            Toast.LENGTH_LONG).show();
+                }
+            }
+        });
+        root.addView(plExport);
+
+        final android.widget.CheckBox micChk = new android.widget.CheckBox(this);
+        micChk.setText("启用麦克风输入（手机 MIC → /api/mic，给 OBS 当麦克风源）");
+        micChk.setTextColor(Color.parseColor("#DDDDDD"));
+        micChk.setChecked(new Config(this).micOn());
+        micChk.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(android.widget.CompoundButton b, boolean on) {
+                new Config(MainActivity.this).setMicOn(on);
+                if (on) {
+                    if (Build.VERSION.SDK_INT >= 23
+                            && checkSelfPermission("android.permission.RECORD_AUDIO")
+                            != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                        requestPermissions(new String[]{"android.permission.RECORD_AUDIO"}, 4);
+                        Toast.makeText(MainActivity.this,
+                                "请先允许录音权限，再回来打开这个开关",
+                                Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    Mic.get().start(MainActivity.this);
+                } else {
+                    Mic.stopAll();
+                }
+                DiagLog.log("麦克风输入：" + (on ? "已启用" : "已关闭"));
+            }
+        });
+        root.addView(micChk);
+
         Button pairBtn = new Button(this);
         pairBtn.setText("生成配对码（清单 / OBS 插件 / 网页通用）");
         pairBtn.setOnClickListener(new View.OnClickListener() {
@@ -476,6 +689,12 @@ public class MainActivity extends Activity {
         @Override public void run() {
             try {
                 long pos = playerPos();
+                if (seekHoldMs >= 0) {
+                    if (android.os.SystemClock.uptimeMillis() - seekHoldAt < 900)
+                        pos = seekHoldMs;
+                    else
+                        seekHoldMs = -1;
+                }
                 long dur = playerDur();
                 lastDur = dur;
                 playerPlaying = playerRunning();
@@ -488,6 +707,26 @@ public class MainActivity extends Activity {
                 }
                 if (playBtn != null) {
                     playBtn.setText(playerPlaying ? "⏸ 暂停" : (playerHasTrack ? "▶ 播放" : "▶ 播放"));
+                }
+                if (playList != null && playAdapter != null) {
+                    if (playAdapter.getCount() != player.count()) refreshPlayList();
+                    playAdapter.setCurrent(player.index());
+                }
+                /* 自动化切换器：按分钟轮换，或当前集合整轮播完再换 */
+                if (cfg.autoRotate()) {
+                    int mins = cfg.rotateMinutes();
+                    if (mins > 0) {
+                        long nowMs = android.os.SystemClock.uptimeMillis();
+                        if (lastRotateAt == 0) lastRotateAt = nowMs;
+                        else if (nowMs - lastRotateAt >= mins * 60000L) {
+                            lastRotateAt = nowMs;
+                            rotateNext();
+                        }
+                    } else {
+                        int pi2 = player.index();
+                        if (lastCycleIdx > 0 && pi2 == 0) rotateNext();
+                        lastCycleIdx = pi2;
+                    }
                 }
                 if (volBar != null && volBar.getProgress() != player.volumeValue()
                         && !volBar.isPressed()) volBar.setProgress(player.volumeValue());
@@ -513,6 +752,7 @@ public class MainActivity extends Activity {
         super.onResume();
         DiagLog.init(this);
         updateUi();
+        refreshSets();
         if (!tickOn) { tickOn = true; ticker.post(tick); }
         if (sdStatusView != null) {
             boolean ok = DiagLog.canWriteSd();
@@ -536,6 +776,281 @@ public class MainActivity extends Activity {
 
     private static final int REQ_EXPORT = 21;
     private static final int REQ_IMPORT = 22;
+    private static final int REQ_M3U_IN = 23;
+    private static final int REQ_M3U_OUT = 24;
+
+    /** 刷新集合下拉（增删改名后调） */
+    private void refreshSets() {
+        if (setSpin == null || setAdapter == null) return;
+        PlaylistStore ps = PlaylistStore.get(this);
+        setsReady = false;
+        setAdapter.clear();
+        for (String n : ps.names()) setAdapter.add(n);
+        setAdapter.notifyDataSetChanged();
+        int i = setAdapter.getCount() == 0 ? -1 : ps.names().indexOf(ps.currentName());
+        if (i >= 0) setSpin.setSelection(i, false);
+        setsReady = true;
+        if (listTitle != null) refreshPlayList();
+    }
+
+    /** 切集合：换成那套队列并立刻开播；空集合回落到曲库目录 */
+    private void applySet(String name) {
+        if (player == null || name == null) return;
+        PlaylistStore ps = PlaylistStore.get(this);
+        java.util.List<java.io.File> files = new java.util.ArrayList<java.io.File>();
+        for (String p2 : ps.tracksOf(name)) {
+            java.io.File f = new java.io.File(p2);
+            if (f.isFile() && f.length() > 0) files.add(f);
+        }
+        ps.setCurrent(name);
+        if (!files.isEmpty()) {
+            player.setQueue(files, 0, true);
+            DiagLog.log("切到集合 " + name + "：" + files.size() + " 首");
+        } else {
+            player.play(0);
+            DiagLog.log("切到集合 " + name + "：集合为空，回落到曲库目录");
+        }
+        refreshPlayList();
+    }
+
+    /** 自动化切换：轮到下一套 */
+    private void rotateNext() {
+        PlaylistStore ps = PlaylistStore.get(this);
+        if (ps.count() <= 1) return;
+        String next = ps.nextName();
+        if (next == null || next.equals(ps.currentName())) return;
+        applySet(next);
+        refreshSets();
+        DiagLog.log("自动切换到集合：" + next);
+    }
+
+    private void manageSets() {
+        final PlaylistStore ps = PlaylistStore.get(this);
+        final String cur = ps.currentName();
+        final String[] items = {
+            "新建集合（把当前队列存进去）",
+            "重命名当前集合",
+            "删除当前集合",
+            "从 M3U8 导入为新集合",
+            "导出当前集合为 M3U8"
+        };
+        new android.app.AlertDialog.Builder(this)
+            .setTitle("播放列表集合（当前：" + cur + "，共 " + ps.count() + " 套）")
+            .setItems(items, new android.content.DialogInterface.OnClickListener() {
+                @Override public void onClick(android.content.DialogInterface d, int which) {
+                    if (which == 0) {
+                        askText("新建集合名称", cur + " 副本", new TextCb() {
+                            @Override public void onText(String v) {
+                                if (!PlaylistStore.get(MainActivity.this)
+                                        .create(v, player.queue())) {
+                                    Toast.makeText(MainActivity.this,
+                                            "名字为空或已存在", Toast.LENGTH_SHORT).show();
+                                    return;
+                                }
+                                refreshSets();
+                            }
+                        });
+                    } else if (which == 1) {
+                        askText("重命名当前集合", cur, new TextCb() {
+                            @Override public void onText(String v) {
+                                PlaylistStore.get(MainActivity.this).rename(cur, v);
+                                refreshSets();
+                            }
+                        });
+                    } else if (which == 2) {
+                        new android.app.AlertDialog.Builder(MainActivity.this)
+                            .setMessage("删除「" + cur + "」？至少保留一套集合。")
+                            .setPositiveButton("删除", new android.content.DialogInterface.OnClickListener() {
+                                @Override public void onClick(android.content.DialogInterface d, int w) {
+                                    if (!PlaylistStore.get(MainActivity.this).remove(cur))
+                                        Toast.makeText(MainActivity.this, "删不掉（只剩这一套或不存在）",
+                                                Toast.LENGTH_SHORT).show();
+                                    refreshSets();
+                                }
+                            })
+                            .setNegativeButton("取消", null).show();
+                    } else if (which == 3) {
+                        m3uImportAsNewSet = true;
+                        pickM3u();
+                    } else {
+                        exportM3u();
+                    }
+                }
+            })
+            .setNegativeButton("关闭", null)
+            .show();
+    }
+
+    private interface TextCb { void onText(String v); }
+
+    private void askText(String title, String def, final TextCb cb) {
+        final android.widget.EditText et = new android.widget.EditText(this);
+        et.setText(def);
+        et.setSelection(def.length());
+        et.setTextColor(Color.parseColor("#E5E7EB"));
+        new android.app.AlertDialog.Builder(this)
+            .setTitle(title)
+            .setView(et)
+            .setPositiveButton("确定", new android.content.DialogInterface.OnClickListener() {
+                @Override public void onClick(android.content.DialogInterface d, int w) {
+                    cb.onText(et.getText().toString());
+                }
+            })
+            .setNegativeButton("取消", null)
+            .show();
+    }
+
+    private void pickM3u() {
+        try {
+            android.content.Intent i = new android.content.Intent(
+                    android.content.Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(android.content.Intent.CATEGORY_OPENABLE);
+            i.setType("*/*");
+            startActivityForResult(i, REQ_M3U_IN);
+        } catch (Exception e) {
+            Toast.makeText(this, "打不开选择界面：" + e, Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void exportM3u() {
+        try {
+            android.content.Intent i = new android.content.Intent(
+                    android.content.Intent.ACTION_CREATE_DOCUMENT);
+            i.addCategory(android.content.Intent.CATEGORY_OPENABLE);
+            i.setType("audio/x-mpegurl");
+            i.putExtra(android.content.Intent.EXTRA_TITLE, "camstream-playlist.m3u8");
+            startActivityForResult(i, REQ_M3U_OUT);
+        } catch (Exception e) {
+            Toast.makeText(this, "打不开保存界面：" + e, Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private String uriName(android.net.Uri u) {
+        String p = u.getLastPathSegment();
+        if (p == null || p.length() == 0) p = "导入集合";
+        int d = p.lastIndexOf('.');
+        if (d > 0) p = p.substring(0, d);
+        return p;
+    }
+
+    /** 重建播放列表（曲目数变了才调，别每 500ms 都重建） */
+    private void refreshPlayList() {
+        if (playList == null || playAdapter == null || player == null) return;
+        int n = player.count();
+        java.util.List<String> rows = new java.util.ArrayList<String>(n);
+        for (int i = 0; i < n; i++)
+            rows.add((i + 1) + ".  " + player.trackName(i));
+        playAdapter.setRows(rows, player.index());
+        if (listTitle != null)
+            listTitle.setText("播放列表（" + n + " 首 · 集合："
+                    + PlaylistStore.get(this).currentName() + "）");
+    }
+
+    /**
+     * 自己画列表项：系统的 simple_list_item 是黑字，配深色底等于看不见，
+     * 所以上一条反馈"播放列表上面没有名字"其实字一直在，只是黑字配黑底。
+     */
+    private class PlaylistAdapter extends android.widget.BaseAdapter {
+        private final java.util.ArrayList<String> rows = new java.util.ArrayList<String>();
+        private int cur = -1;
+        private final int padH = (int) (MainActivity.this.getResources()
+                .getDisplayMetrics().density * 12);
+        private final int padV = (int) (MainActivity.this.getResources()
+                .getDisplayMetrics().density * 9);
+
+        void setRows(java.util.List<String> r, int current) {
+            rows.clear();
+            rows.addAll(r);
+            cur = current;
+            notifyDataSetChanged();
+        }
+
+        void setCurrent(int i) {
+            if (i != cur) { cur = i; notifyDataSetChanged(); }
+        }
+
+        @Override public int getCount() { return rows.size(); }
+        @Override public Object getItem(int i) { return rows.get(i); }
+        @Override public long getItemId(int i) { return i; }
+
+        @Override public android.view.View getView(int i, android.view.View conv,
+                                                   android.view.ViewGroup parent) {
+            TextView tv;
+            if (conv instanceof TextView) {
+                tv = (TextView) conv;
+            } else {
+                tv = new TextView(MainActivity.this);
+                tv.setTextSize(14);
+                tv.setPadding(padH, padV, padH, padV);
+                tv.setSingleLine(true);
+                tv.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+            }
+            tv.setText(rows.get(i));
+            boolean on = (i == cur);
+            tv.setTextColor(Color.parseColor(on ? "#F0B429" : "#E5E7EB"));
+            tv.setBackgroundColor(Color.parseColor(
+                    on ? "#2A2116" : (i % 2 == 0 ? "#181B21" : "#1E2228")));
+            return tv;
+        }
+    }
+
+    /** 导入 M3U8：解析 → 替换队列 → 立刻开播 */
+    private void doM3uImport(android.net.Uri uri) {
+        try {
+            java.io.InputStream in = getContentResolver().openInputStream(uri);
+            if (in == null) { Toast.makeText(this, "读不到这个文件", Toast.LENGTH_LONG).show(); return; }
+            java.util.List<java.io.File> list = M3u.parse(
+                    new java.io.InputStreamReader(in, "UTF-8"),
+                    new java.io.File(cfg.playerDir()));
+            try { in.close(); } catch (Throwable ignored) { }
+            if (list.isEmpty()) {
+                Toast.makeText(this,
+                        "列表里没有手机能打开的文件（路径可能是别的机器的）",
+                        Toast.LENGTH_LONG).show();
+                DiagLog.log("M3U8 导入：没有可用条目");
+                return;
+            }
+            if (m3uImportAsNewSet) {
+                PlaylistStore ps = PlaylistStore.get(this);
+                String nm = uriName(uri);
+                if (!ps.create(nm, list)) nm = nm + " " + System.currentTimeMillis() % 1000;
+                ps.create(nm, list);                 /* 重名就换一个名字，别丢内容 */
+                refreshSets();
+                applySet(nm);
+                m3uImportAsNewSet = false;
+                DiagLog.log("M3U8 导入为新集合：" + nm + "（" + list.size() + " 首）");
+                Toast.makeText(this, "已新建集合「" + nm + "」并开始播放",
+                        Toast.LENGTH_SHORT).show();
+                return;
+            }
+            player.setQueue(list, 0, true);
+            refreshPlayList();
+            DiagLog.log("M3U8 导入：" + list.size() + " 首，已开始播放");
+            Toast.makeText(this, "已导入 " + list.size() + " 首并开始播放",
+                    Toast.LENGTH_SHORT).show();
+        } catch (Throwable t) {
+            DiagLog.log("M3U8 导入失败：" + t);
+            Toast.makeText(this, "导入失败：" + t, Toast.LENGTH_LONG).show();
+        }
+    }
+
+    /** 导出当前队列为 m3u8（Audacious / VLC 可直接打开） */
+    private void doM3uExport(android.net.Uri uri) {
+        try {
+            java.util.List<java.io.File> list = player.queue();
+            java.io.OutputStream out = getContentResolver().openOutputStream(uri);
+            if (out == null) throw new java.io.IOException("openOutputStream 返回空");
+            java.io.OutputStreamWriter w = new java.io.OutputStreamWriter(out, "UTF-8");
+            M3u.write(w, list);
+            w.flush();
+            w.close();
+            DiagLog.log("M3U8 导出：" + list.size() + " 首");
+            Toast.makeText(this, "已导出 " + list.size() + " 首", Toast.LENGTH_SHORT).show();
+        } catch (Throwable t) {
+            DiagLog.log("M3U8 导出失败：" + t);
+            Toast.makeText(this, "导出失败：" + t, Toast.LENGTH_LONG).show();
+        }
+    }
 
     /** 与 camctl config export 同一个格式，两边可互换 */
     private String exportText() {
@@ -668,5 +1183,7 @@ public class MainActivity extends Activity {
         if (res != RESULT_OK || data == null || data.getData() == null) return;
         if (req == REQ_EXPORT) doExport(data.getData());
         else if (req == REQ_IMPORT) doImport(data.getData());
+        else if (req == REQ_M3U_IN) doM3uImport(data.getData());
+        else if (req == REQ_M3U_OUT) doM3uExport(data.getData());
     }
 }

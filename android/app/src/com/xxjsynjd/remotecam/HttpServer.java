@@ -213,7 +213,8 @@ public class HttpServer {
             // 远程配置模式闸门：只拦 /api/*，不碰 /video /snapshot（OBS 本机拉流照旧）
             // /api/audio 是只读音频流、跟 /video 同性质（仍要清单），私网直连时放行，
             // 免得为了听手机上播的歌还得把整台机的远程配置打开
-            boolean audioStreamRoute = "/api/audio".equals(route);
+            boolean audioStreamRoute = "/api/audio".equals(route)
+                    || "/api/mic".equals(route);
             if (route.startsWith("/api/") && !(audioStreamRoute && isPrivateIp(ip))) {
                 boolean loop = "127.0.0.1".equals(ip) || "::1".equals(ip)
                         || "0:0:0:0:0:0:0:1".equals(ip);
@@ -389,6 +390,25 @@ public class HttpServer {
                 DiagLog.log("音频流开始 -> " + ip + " " + ua);
                 apl.audioStream(aout);
                 DiagLog.log("音频流结束 -> " + ip);
+                return;
+            } else if ("/api/mic".equals(route)) {
+                /* 手机麦克风：和 /api/audio 同性质（只读实时音频，私网直连放行） */
+                Mic m = Mic.get();
+                if (!m.running()) {
+                    DiagLog.log("麦克风流被拒（开关未开）：" + ip);
+                    send(s, "application/json; charset=utf-8",
+                            "{\"error\":\"mic off\"}".getBytes("UTF-8"), true);
+                    return;
+                }
+                OutputStream mout = s.getOutputStream();
+                mout.write(("HTTP/1.0 200 OK\r\n"
+                        + "Content-Type: audio/L16;rate=" + Mic.RATE + ";channels=" + Mic.CH + "\r\n"
+                        + "Cache-Control: no-store\r\n"
+                        + "Connection: close\r\n\r\n").getBytes("UTF-8"));
+                mout.flush();
+                DiagLog.log("麦克风流开始 -> " + ip + " " + ua);
+                m.stream(mout);
+                DiagLog.log("麦克风流结束 -> " + ip);
                 return;
             } else if ("/api/player/status".equals(route)
                     || "/api/player/list".equals(route)

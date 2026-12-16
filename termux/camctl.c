@@ -3921,10 +3921,13 @@ static int cmd_player(int argc, char **argv)
 				char qs[96];
 				if (b == 'C') {                          /* → 前进 10 秒 */
 					if (dur > 0) { long long t = pos + 10000; if (t > dur) t = dur;
-						snprintf(qs, sizeof qs, "a=seek&ms=%lld", t); char *r = pctl(qs); free(r); }
+						snprintf(qs, sizeof qs, "a=seek&ms=%lld", t); char *r = pctl(qs); free(r);
+						/* 客户端先按目标位置画，别等下一次刷新把人看成「回原点」 */
+						pos = t; draw_player(file, pos, dur, vol, playing, idx, count, first); }
 				} else if (b == 'D') {                   /* ← 后退 10 秒 */
 					long long t = pos - 10000; if (t < 0) t = 0;
 					snprintf(qs, sizeof qs, "a=seek&ms=%lld", t); char *r = pctl(qs); free(r);
+					pos = t; draw_player(file, pos, dur, vol, playing, idx, count, first);
 				} else if (b == 'A') {                   /* ↑ 音量 +5 */
 					int v = vol + 5; if (v > 100) v = 100;
 					snprintf(qs, sizeof qs, "a=vol&v=%d", v); char *r = pctl(qs); free(r);

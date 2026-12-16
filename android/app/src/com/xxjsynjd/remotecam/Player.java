@@ -97,6 +97,33 @@ public class Player {
 
     public synchronized int count() { return tracks.size(); }
 
+    /** 当前曲目序号（-1 = 没有） */
+    public synchronized int index() { return idx; }
+
+    /** 当前队列快照（导出 M3U8 用） */
+    public synchronized java.util.List<File> queue() {
+        return new ArrayList<File>(tracks);
+    }
+
+    /** 用外部列表（M3U8 导入）替换队列；autoPlay 打开时立刻从 start 开始放 */
+    public void setQueue(final List<File> list, final int start, final boolean autoPlay) {
+        ui.post(new Runnable() {
+            @Override public void run() {
+                release();
+                int idx0;
+                synchronized (Player.this) {
+                    tracks.clear();
+                    if (list != null) tracks.addAll(list);
+                    idx0 = (start >= 0 && start < tracks.size()) ? start : -1;
+                    idx = idx0;
+                    dir = "（M3U8 播放列表）";
+                }
+                DiagLog.log("导入播放列表：" + tracks.size() + " 首");
+                if (autoPlay && !tracks.isEmpty()) play(idx0 < 0 ? 0 : idx0);
+            }
+        });
+    }
+
     public synchronized String trackName(int i) {
         if (i < 0 || i >= tracks.size()) return "";
         return tracks.get(i).getName();

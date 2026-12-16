@@ -1,0 +1,222 @@
+package com.xxjsynjd.remotecam;
+
+import android.content.Context;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * 播放列表集合（照 OBS 的「场景集合」那套来）：
+ *
+ * - 一台设备可以有多套命名的播放列表，同一时刻只有一套「当前集合」生效
+ * - 切集合 = 换整条队列并立刻开播，当前集合名持久化，重启后自动回到这一套
+ * - 每套集合只存曲目的绝对路径，应用时过滤掉已经不存在的文件
+ *
+ * 落盘位置：APP 私有目录 playlists.json（跟曲库目录、M3U8 文件都不冲突）。
+ */
+public final class PlaylistStore {
+
+    private static PlaylistStore inst;
+
+    public static synchronized PlaylistStore get(Context c) {
+        if (inst == null) inst = new PlaylistStore(c.getApplicationContext());
+        return inst;
+    }
+
+    public static final class Set {
+        public String name;
+        public final List<String> tracks = new ArrayList<String>();
+        public Set(String n) { name = n; }
+    }
+
+    private final File file;
+    private final List<Set> sets = new ArrayList<Set>();
+    private String current = "";
+    private boolean loaded;
+
+    private PlaylistStore(Context c) {
+        file = new File(c.getFilesDir(), "playlists.json");
+    }
+
+    /* ---------------- 落盘 ---------------- */
+
+    private synchronized void load() {
+        if (loaded) return;
+        loaded = true;
+        try {
+            if (!file.isFile()) return;
+            InputStreamReader r = new InputStreamReader(new FileInputStream(file), "UTF-8");
+            StringBuilder sb = new StringBuilder();
+            char[] buf = new char[4096];
+            int n;
+            while ((n = r.read(buf)) > 0) sb.append(buf, 0, n);
+            r.close();
+            JSONObject o = new JSONObject(sb.toString());
+            JSONArray arr = o.optJSONArray("sets");
+            if (arr != null) {
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject s = arr.optJSONObject(i);
+                    if (s == null) continue;
+                    Set st = new Set(s.optString("name", "未命名"));
+                    JSONArray ts = s.optJSONArray("tracks");
+                    if (ts != null) for (int k = 0; k < ts.length(); k++) {
+                        String p = ts.optString(k, "");
+                        if (p.length() > 0) st.tracks.add(p);
+                    }
+                    sets.add(st);
+                }
+            }
+            current = o.optString("current", "");
+        } catch (Throwable t) {
+            DiagLog.log("播放列表集合读取失败：" + t);
+        }
+        if (sets.isEmpty()) {
+            Set st = new Set("默认");
+            sets.add(st);
+            current = st.name;
+        }
+        if (current.length() == 0 || indexOf(current) < 0) current = sets.get(0).name;
+    }
+
+    private synchronized void save() {
+        try {
+            JSONObject o = new JSONObject();
+            JSONArray arr = new JSONArray();
+            for (Set s : sets) {
+                JSONObject so = new JSONObject();
+                so.put("name", s.name);
+                JSONArray ts = new JSONArray();
+                for (String p : s.tracks) ts.put(p);
+                so.put("tracks", ts);
+                arr.put(so);
+            }
+            o.put("sets", arr);
+            o.put("current", current);
+            FileOutputStream fos = new FileOutputStream(file);
+            OutputStreamWriter w = new OutputStreamWriter(fos, "UTF-8");
+            w.write(o.toString());
+            w.flush();
+            w.close();
+        } catch (Throwable t) {
+            DiagLog.log("播放列表集合写盘失败：" + t);
+        }
+    }
+
+    /* ---------------- 查询 ---------------- */
+
+    private synchronized int indexOf(String name) {
+        for (int i = 0; i < sets.size(); i++)
+            if (sets.get(i).name.equals(name)) return i;
+        return -1;
+    }
+
+    public synchronized List<String> names() {
+        load();
+        List<String> out = new ArrayList<String>();
+        for (Set s : sets) out.add(s.name);
+        return out;
+    }
+
+    public synchronized String currentName() {
+        load();
+        return current;
+    }
+
+    public synchronized Set get(String name) {
+        load();
+        int i = indexOf(name);
+        return i < 0 ? null : sets.get(i);
+    }
+
+    public synchronized int count() {
+        load();
+        return sets.size();
+    }
+
+    public synchronized List<String> tracksOf(String name) {
+        load();
+        int i = indexOf(name);
+        if (i < 0) return new ArrayList<String>();
+        return new ArrayList<String>(sets.get(i).tracks);
+    }
+
+    /* ---------------- 修改 ---------------- */
+
+    /** 新建一套集合：name 已存在时返回 false，不覆盖 */
+    public synchronized boolean create(String name, List<File> files) {
+        load();
+        String n = clean(name);
+        if (n.length() == 0 || indexOf(n) >= 0) return false;
+        Set st = new Set(n);
+        if (files != null)
+            for (File f : files) st.tracks.add(f.getAbsolutePath());
+        sets.add(st);
+        save();
+        DiagLog.log("集合已新建：" + n + "（" + st.tracks.size() + " 首）");
+        return true;
+    }
+
+    public synchronized boolean rename(String from, String to) {
+        load();
+        int i = indexOf(from);
+        String n = clean(to);
+        if (i < 0 || n.length() == 0 || indexOf(n) >= 0) return false;
+        sets.get(i).name = n;
+        if (current.equals(from)) current = n;
+        save();
+        DiagLog.log("集合已改名：" + from + " → " + n);
+        return true;
+    }
+
+    public synchronized boolean remove(String name) {
+        load();
+        if (sets.size() <= 1) return false;          /* 至少留一套 */
+        int i = indexOf(name);
+        if (i < 0) return false;
+        sets.remove(i);
+        if (current.equals(name)) current = sets.get(0).name;
+        save();
+        DiagLog.log("集合已删除：" + name);
+        return true;
+    }
+
+    public synchronized boolean replaceTracks(String name, List<File> files) {
+        load();
+        int i = indexOf(name);
+        if (i < 0) return false;
+        Set st = sets.get(i);
+        st.tracks.clear();
+        if (files != null)
+            for (File f : files) st.tracks.add(f.getAbsolutePath());
+        save();
+        return true;
+    }
+
+    public synchronized void setCurrent(String name) {
+        load();
+        if (indexOf(name) < 0) return;
+        current = name;
+        save();
+        DiagLog.log("当前集合：" + current);
+    }
+
+    /** 下一套（自动切换用）：按声明顺序循环 */
+    public synchronized String nextName() {
+        load();
+        int i = indexOf(current);
+        if (i < 0) return current;
+        return sets.get((i + 1) % sets.size()).name;
+    }
+
+    private static String clean(String n) {
+        return n == null ? "" : n.trim().replace('\n', ' ');
+    }
+}
