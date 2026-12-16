@@ -58,29 +58,29 @@
 <body>
 <div id="pairBox" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.72);z-index:99;align-items:center;justify-content:center">
   <div style="background:#1b1e24;border:1px solid #3a3f47;border-radius:12px;padding:24px;width:330px;color:#e8eaed;font:14px/1.5 system-ui">
-    <h3 style="margin:0 0 6px;font-size:17px">需要配对</h3>
-    <p style="margin:0 0 12px;color:#9aa3ad">在 APP 主界面看 6 位配对码，输入后即进入控制台（8 小时内有效）</p>
+    <h3 style="margin:0 0 6px;font-size:17px" data-t="pairTitle">需要配对</h3>
+    <p style="margin:0 0 12px;color:#9aa3ad" data-t="pairHint">在 APP 主界面看 6 位配对码，输入后即进入控制台（8 小时内有效）</p>
     <input id="pairCode" maxlength="6" inputmode="numeric" style="width:100%;padding:9px;background:#0f1115;border:1px solid #3a3f47;border-radius:8px;color:#fff;font-size:20px;letter-spacing:7px;text-align:center" placeholder="000000">
     <div id="pairMsg" style="color:#ff8a8a;min-height:18px;margin:8px 0"></div>
-    <button id="pairBtn" style="width:100%;padding:10px;background:#3b82f6;border:0;border-radius:8px;color:#fff;font-size:15px">配对并进入</button>
+    <button id="pairBtn" style="width:100%;padding:10px;background:#3b82f6;border:0;border-radius:8px;color:#fff;font-size:15px" data-t="pairBtn">配对并进入</button>
   </div>
 </div>
 <div id="askBox" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.75);z-index:100;align-items:center;justify-content:center">
   <div style="background:#1b1e24;border:1px solid #3a3f47;border-radius:12px;padding:24px;width:330px;color:#e8eaed;font:14px/1.5 system-ui">
-    <h3 id="askTitle" style="margin:0 0 6px;font-size:17px">配置口令</h3>
+    <h3 id="askTitle" style="margin:0 0 6px;font-size:17px" data-t="askTitle">配置口令</h3>
     <p id="askMsg" style="margin:0 0 12px;color:#9aa3ad"></p>
     <input id="askInput" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false"
            style="width:100%;padding:9px;background:#0f1115;border:1px solid #3a3f47;border-radius:8px;color:#fff;font-size:18px;letter-spacing:2px;text-align:center" placeholder="••••••••">
     <div style="display:flex;gap:10px;margin-top:12px">
-      <button id="askCancel" style="flex:1;padding:10px;background:#2a2f38;border:0;border-radius:8px;color:#e8eaed;font-size:15px">取消</button>
-      <button id="askOk" style="flex:1;padding:10px;background:#3b82f6;border:0;border-radius:8px;color:#fff;font-size:15px">确定</button>
+      <button id="askCancel" style="flex:1;padding:10px;background:#2a2f38;border:0;border-radius:8px;color:#e8eaed;font-size:15px" data-t="askCancel">取消</button>
+      <button id="askOk" style="flex:1;padding:10px;background:#3b82f6;border:0;border-radius:8px;color:#fff;font-size:15px" data-t="askOk">确定</button>
     </div>
   </div>
 </div>
 <div id="waitBox" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.82);z-index:101;align-items:center;justify-content:center">
   <div style="background:#1b1e24;border:1px solid #3a3f47;border-radius:12px;padding:22px;width:320px;color:#e8eaed;font:14px/1.6 system-ui;text-align:center">
     <div id="waitMsg" style="margin-bottom:8px"></div>
-    <div style="color:#7d8794;font-size:12px">在设备上完成系统验证后会自动继续…</div>
+    <div style="color:#7d8794;font-size:12px" data-t="waitSys">在设备上完成系统验证后会自动继续…</div>
   </div>
 </div>
 <header>
@@ -108,18 +108,18 @@
         <div id="previewLock" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:#0b0d11;color:#9aa3ad;font-size:14px;text-align:center;padding:20px;border-radius:8px;line-height:1.7">输入配置口令后显示画面</div>
       </div>
       <div class="ctlbar">
-        <button id="bFreeze" class="cbtn">冻结</button>
-        <button id="bUnfreeze" class="cbtn">解冻</button>
+        <button id="bFreeze" class="cbtn" data-t="freeze">冻结</button>
+        <button id="bUnfreeze" class="cbtn" data-t="unfreeze">解冻</button>
         <span class="csep"></span>
         <button id="bZoomOut" class="cbtn">−</button>
         <input id="zoomVal" type="number" step="0.1" min="1" value="1.0">
         <button id="bZoomIn" class="cbtn">＋</button>
-        <button id="bZoomSet" class="cbtn">应用倍数</button>
+        <button id="bZoomSet" class="cbtn" data-t="zoomSet">应用倍数</button>
         <span class="cmax" id="zoomMax">max ?x</span>
         <span class="csep"></span>
-        <button id="bShot" class="cbtn">拍照</button>
-        <button id="bRecStart" class="cbtn">开始录像</button>
-        <button id="bRecStop" class="cbtn red">停止录像</button>
+        <button id="bShot" class="cbtn" data-t="shot">拍照</button>
+        <button id="bRecStart" class="cbtn" data-t="recStart">开始录像</button>
+        <button id="bRecStop" class="cbtn red" data-t="recStop">停止录像</button>
       </div>
       <div id="ctlMsg" class="cmsg"></div>
     </div>
@@ -145,13 +145,13 @@
         <select id="cam">
           <option value="0" data-t="camBack">后摄（id 0）</option>
           <option value="1" data-t="camFront">前摄（id 1）</option>
-          <option value="dvd">DVD 视频（文件夹）</option>
+          <option value="dvd" data-t="camDvd">DVD 视频（文件夹）</option>
         </select>
       </div>
       <div class="row">
-        <label>视频文件夹</label>
+        <label data-t="dvdDirL">视频文件夹</label>
         <input id="dvdDir" type="text" spellcheck="false" style="flex:1;min-width:120px">
-        <button id="dvdPick" style="background:#21262d;margin-left:6px">浏览</button>
+        <button id="dvdPick" style="background:#21262d;margin-left:6px" data-t="browse">浏览</button>
       </div>
       <div class="row">
         <label data-t="res">分辨率</label>
@@ -200,7 +200,7 @@
       <div style="margin-top:14px;display:flex;gap:10px">
         <button id="applyBtn" data-t="apply">应用</button>
         <button id="reloadBtn" style="background:#21262d" data-t="reload">刷新</button>
-        <button id="setWpassBtn" style="background:#21262d">登录密码</button>
+        <button id="setWpassBtn" style="background:#21262d" data-t="loginPass">登录密码</button>
       </div>
       <p class="muted" style="margin-bottom:0" data-t="tip">改摄像头 / 分辨率 / 质量 / 模式 / 帧率 / 方向会重启采集，画面会黑一下，属正常。</p>
     </div>
@@ -242,9 +242,9 @@ function ensurePass(){
   PASS_INITED = true;
   if (!SERVER_PASS) { PASS_OK = true; startPreview(); return; }
   if (CAM_PASS) return;
-  setPreviewLock("需要口令，画面已隐藏");
+  setPreviewLock(T("lockNeedPass"));
   askSecret("这台设备设了配置口令，进入控制台前先输入：").then(function(p){
-    if (!p) { setPreviewLock("未输入口令，画面已隐藏"); return; }
+    if (!p) { setPreviewLock(T("lockNoPass")); return; }
     CAM_PASS = p;
     api("/api/pass/check").then(function(r){ return r.json(); }).then(function(j){
       if (j && j.ok) {
@@ -253,10 +253,10 @@ function ensurePass(){
       } else {
         CAM_PASS = ""; PASS_OK = false;
         try { sessionStorage.removeItem("camstream.pass"); } catch (e) {}
-        setPreviewLock("口令错误，画面已隐藏");
-        alert("口令不对，请重新打开页面再输");
+        setPreviewLock(T("lockBadPass"));
+        alert(T("passWrongReopen"));
       }
-    }).catch(function(){ CAM_PASS = ""; PASS_OK = false; setPreviewLock("口令校验失败，画面已隐藏"); });
+    }).catch(function(){ CAM_PASS = ""; PASS_OK = false; setPreviewLock(T("lockVerifyFail")); });
   });
 }
 
@@ -266,7 +266,7 @@ function setPreviewLock(msg){
   var img = document.getElementById("preview");
   var lk = document.getElementById("previewLock");
   try { img.removeAttribute("src"); } catch (e) {}
-  if (lk) { lk.textContent = msg || "输入配置口令后显示画面"; lk.style.display = "flex"; }
+  if (lk) { lk.textContent = msg || T("lockDefault"); lk.style.display = "flex"; }
 }
 function startPreview(){
   if (!PASS_OK) { return; }
@@ -285,7 +285,7 @@ function askSecret(msg, title){
     var cc = document.getElementById("askCancel");
     document.getElementById("askMsg").textContent = msg || "";
     var tt = document.getElementById("askTitle");
-    if (tt) tt.textContent = title || "配置口令";
+    if (tt) tt.textContent = title || T("askTitle");
     inp.value = "";
     box.style.display = "flex";
     setTimeout(function(){ try{ inp.focus(); }catch(e){} }, 50);
@@ -320,10 +320,10 @@ function consoleLogin(){
     if (tok) { WEB_TOKEN = tok; try{ localStorage.setItem("camstream.web", tok); }catch(e){} LOGIN_TRIED = false; cfgLoaded = false; PASS_INITED = false; refresh(); return; }
     if (LOGIN_TRIED) { showPair(); return; }
     LOGIN_TRIED = true;
-    askSecret("控制台登录密码：", "控制台登录").then(function(p){
+    askSecret(T("loginPrompt"), T("loginTitle")).then(function(p){
       if (!p) { showPair(); return; }
       getToken(p).then(function(t2){
-        if (!t2) { LOGIN_TRIED = false; alert("登录密码不对"); showPair(); return; }
+        if (!t2) { LOGIN_TRIED = false; alert(T("loginWrong")); showPair(); return; }
         WEB_TOKEN = t2;
         try{ localStorage.setItem("camstream.web", t2); }catch(e){}
         LOGIN_TRIED = false; cfgLoaded = false; PASS_INITED = false;
@@ -342,125 +342,845 @@ function showPair(){
 function doPair(){
   var code = (document.getElementById("pairCode").value || "").trim();
   var msg = document.getElementById("pairMsg");
-  if (!/^[0-9A-Za-z]{6}$/.test(code)) { msg.textContent = "请输入 6 位配对码"; return; }
-  msg.style.color = "#9aa3ad"; msg.textContent = "配对中…";
+  if (!/^[0-9A-Za-z]{6}$/.test(code)) { msg.textContent = T("pairNeed6"); return; }
+  msg.style.color = "#9aa3ad"; msg.textContent = T("pairing");
   fetch("/api/web/pair?pair=" + encodeURIComponent(code), {cache:"no-store"}).then(function(r){
     return r.text();
   }).then(function(t){
     var line = (t.split("\n") || []).filter(function(x){ return x.indexOf("token=") === 0; })[0];
-    if (!line) { msg.style.color = "#ff8a8a"; msg.textContent = t.trim() || "配对失败"; return; }
+    if (!line) { msg.style.color = "#ff8a8a"; msg.textContent = t.trim() || T("pairFail"); return; }
     WEB_TOKEN = line.slice(6).trim();
     try { localStorage.setItem("camstream.web", WEB_TOKEN); } catch (e) {}
     document.getElementById("pairBox").style.display = "none";
     msg.textContent = "";
     cfgLoaded = false; PASS_INITED = false; refresh();
-  }).catch(function(){ msg.style.color = "#ff8a8a"; msg.textContent = "服务无响应"; });
+  }).catch(function(){ msg.style.color = "#ff8a8a"; msg.textContent = T("noResp"); });
 }
 
 var I18N = {
   zh: {
-    connecting:"连接中…", running:"运行中", notRunning:"未运行", dead:"服务无响应",
-    preview:"实时画面", status:"运行状态", fps:"帧率", res:"分辨率",
-    clients:"在线客户端", frames:"已出帧", size:"单帧大小", uptime:"运行时长",
-    params:"画面参数", cam:"摄像头", camBack:"后摄（id 0）", camFront:"前摄（id 1）",
-    max:"最高", mode:"采集模式", modeYuv:"YUV 转码（稳，推荐）",
-    modeJpeg:"HAL 直出 JPEG（快，部分机型会崩）", rot:"画面方向",
-    rotAuto:"自动（按传感器）", rot90:"90° 顺时针", rot270:"270° 顺时针",
-    maxfps:"帧率上限", port:"端口", apply:"应用", reload:"刷新",
+    connecting:"连接中…",
+    running:"运行中",
+    notRunning:"未运行",
+    dead:"服务无响应",
+    preview:"实时画面",
+    status:"运行状态",
+    fps:"帧率",
+    res:"分辨率",
+    clients:"在线客户端",
+    frames:"已出帧",
+    size:"单帧大小",
+    uptime:"运行时长",
+    params:"画面参数",
+    cam:"摄像头",
+    camBack:"后摄（id 0）",
+    camFront:"前摄（id 1）",
+    max:"最高",
+    mode:"采集模式",
+    modeYuv:"YUV 转码（稳，推荐）",
+    modeJpeg:"HAL 直出 JPEG（快，部分机型会崩）",
+    rot:"画面方向",
+    rotAuto:"自动（按传感器）",
+    rot90:"90° 顺时针",
+    rot270:"270° 顺时针",
+    maxfps:"帧率上限",
+    port:"端口",
+    apply:"应用",
+    reload:"刷新",
     tip:"换摄像头 / 分辨率 / 模式会重建采集（画面黑一下）；改质量 / 帧率 / 方向是热更新，不黑屏。USB 相机在设备下拉里。",
-    access:"接入地址", obsHint:"OBS → 添加源 → Camera Streaming Service",
-    snap:"单张快照（调试用）"
+    access:"接入地址",
+    obsHint:"OBS → 添加源 → Camera Streaming Service",
+    snap:"单张快照（调试用）",
+    camDvd:"DVD 视频（文件夹）",
+    dvdDirL:"视频文件夹",
+    browse:"浏览",
+    freeze:"冻结",
+    unfreeze:"解冻",
+    zoomSet:"应用倍数",
+    shot:"拍照",
+    recStart:"开始录像",
+    recStop:"停止录像",
+    loginPass:"登录密码",
+    pairTitle:"需要配对",
+    pairHint:"在 APP 主界面看 6 位配对码，输入后即进入控制台（8 小时内有效）",
+    pairBtn:"配对进入",
+    askTitle:"配置口令",
+    askCancel:"取消",
+    askOk:"确定",
+    waitSys:"在设备上完成系统验证后会自动继续…",
+    privacy:"隐私政策",
+    importCred:"导入凭据文件",
+    resetPass:"重置口令",
+    lockNeedPass:"需要口令，画面已隐藏",
+    lockNoPass:"未输入口令，画面已隐藏",
+    lockBadPass:"口令错误，画面已隐藏",
+    lockVerifyFail:"口令校验失败，画面已隐藏",
+    passWrongReopen:"口令不对，请重新打开页面再输",
+    lockDefault:"输入配置口令后显示画面",
+    loginPrompt:"控制台登录密码：",
+    loginTitle:"控制台登录",
+    loginWrong:"登录密码不对",
+    pairNeed6:"请输入 6 位配对码",
+    pairing:"配对中…",
+    pairFail:"配对失败",
+    noResp:"服务无响应",
+    camIdLabel:"摄像头（id {0}）",
+    camNumLabel:"摄像头 {0}",
+    credBad:"凭据无效：内容不符合格式",
+    credEncFail:"凭据无法编码",
+    credSaved:"凭据已写入沙箱（密文）",
+    changePassAsk:"改配置要验证本人，请输入配置口令：",
+    changePassTitle:"改配置验证",
+    setLoginAsk:"设置控制台登录密码（留空 = 清除，之后进控制台要输它）",
+    setLoginTitle:"控制台登录密码",
+    setLoginOk:"已设置控制台登录密码",
+    clearLoginOk:"已清除控制台登录密码",
+    failPrefix:"失败：",
+    unauthorized:"未授权，先在网页配对或输配置口令",
+    passWrongReenter:"口令不对，请重输",
+    filePrefix:"文件 {0}",
+    cmdFail:"命令失败 {0}",
+    passCleared:"口令已清除",
+    passReset:"口令已重置，请用新口令重新登录",
+    resetFail:"重置失败：",
+    unknownReason:"未知原因",
+    newPassAsk:"设置新口令",
+    newPassAgain:"再输一次新口令",
+    mismatch:"两次输入不一致，已取消",
+    noLockUsePass:"设备未设置锁屏，改用当前口令验证",
+    lockTitle:"锁屏验证",
+    resetRelogin:"口令已重置，请重新登录",
+    curPassWrong:"当前口令不对，口令未改动",
+    resetNeedSign:"重置口令需要已配对的签名或网页 token",
+    lockLaunchFail:"无法发起锁屏验证：",
+    lockWait:"请在设备上完成系统锁屏验证（PIN / 图案 / 指纹）",
+    lockTimeout:"等待系统锁屏验证超时",
+    lockVerified:"锁屏已验证",
+    lockDenied:"系统锁屏验证未通过：",
+    cancelled:"已取消",
+    pickSent:"已把文件夹选择器调到平板上，请在设备上选目录",
+    reqFail:"请求失败：服务无响应"
   },
   en: {
-    connecting:"Connecting…", running:"Running", notRunning:"Not running", dead:"No response",
-    preview:"Live view", status:"Status", fps:"FPS", res:"Resolution",
-    clients:"Clients", frames:"Frames", size:"Frame size", uptime:"Uptime",
-    params:"Capture settings", cam:"Camera", camBack:"Back (id 0)", camFront:"Front (id 1)",
-    max:"Max", mode:"Capture mode", modeYuv:"YUV transcode (stable, recommended)",
-    modeJpeg:"Direct HAL JPEG (fast, may crash on some phones)", rot:"Rotation",
-    rotAuto:"Auto (sensor)", rot90:"90° clockwise", rot270:"270° clockwise",
-    maxfps:"FPS limit", port:"Port", apply:"Apply", reload:"Refresh",
+    connecting:"Connecting…",
+    running:"Running",
+    notRunning:"Not running",
+    dead:"No response",
+    preview:"Live view",
+    status:"Status",
+    fps:"FPS",
+    res:"Resolution",
+    clients:"Clients",
+    frames:"Frames",
+    size:"Frame size",
+    uptime:"Uptime",
+    params:"Capture settings",
+    cam:"Camera",
+    camBack:"Back (id 0)",
+    camFront:"Front (id 1)",
+    max:"Max",
+    mode:"Capture mode",
+    modeYuv:"YUV transcode (stable, recommended)",
+    modeJpeg:"Direct HAL JPEG (fast, may crash on some phones)",
+    rot:"Rotation",
+    rotAuto:"Auto (sensor)",
+    rot90:"90° clockwise",
+    rot270:"270° clockwise",
+    maxfps:"FPS limit",
+    port:"Port",
+    apply:"Apply",
+    reload:"Refresh",
     tip:"Switching camera / resolution / mode rebuilds capture (brief blink); quality / FPS / rotation are hot-applied without a blink. USB cameras appear in the dropdown.",
-    access:"Endpoints", obsHint:"OBS → add source → Camera Streaming Service",
-    snap:"Single snapshot (debug)"
+    access:"Endpoints",
+    obsHint:"OBS → add source → Camera Streaming Service",
+    snap:"Single snapshot (debug)",
+    camDvd:"DVD video (folder)",
+    dvdDirL:"Video folder",
+    browse:"Browse",
+    freeze:"Freeze",
+    unfreeze:"Unfreeze",
+    zoomSet:"Apply zoom",
+    shot:"Snapshot",
+    recStart:"Start recording",
+    recStop:"Stop recording",
+    loginPass:"Login password",
+    pairTitle:"Pairing required",
+    pairHint:"Open the APP main screen for the 6-digit code, enter it to enter the console (valid for 8 hours).",
+    pairBtn:"Pair and enter",
+    askTitle:"Config password",
+    askCancel:"Cancel",
+    askOk:"OK",
+    waitSys:"Continues automatically once you finish the system verification on the device…",
+    privacy:"Privacy policy",
+    importCred:"Import credential file",
+    resetPass:"Reset password",
+    lockNeedPass:"Password required, preview hidden",
+    lockNoPass:"No password entered, preview hidden",
+    lockBadPass:"Wrong password, preview hidden",
+    lockVerifyFail:"Password check failed, preview hidden",
+    passWrongReopen:"Wrong password, reopen the page and try again",
+    lockDefault:"Enter the config password to show the preview",
+    loginPrompt:"Console login password:",
+    loginTitle:"Console login",
+    loginWrong:"Wrong login password",
+    pairNeed6:"Enter the 6-digit pairing code",
+    pairing:"Pairing…",
+    pairFail:"Pairing failed",
+    noResp:"Service not responding",
+    camIdLabel:"Camera (id {0})",
+    camNumLabel:"Camera {0}",
+    credBad:"Invalid credential: wrong format",
+    credEncFail:"Credential cannot be encoded",
+    credSaved:"Credential saved to the sandbox (encrypted)",
+    changePassAsk:"Changing settings requires verification. Enter the config password:",
+    changePassTitle:"Settings verification",
+    setLoginAsk:"Set a console login password (empty = clear; the console will ask for it)",
+    setLoginTitle:"Console login password",
+    setLoginOk:"Console login password set",
+    clearLoginOk:"Console login password cleared",
+    failPrefix:"Failed: ",
+    unauthorized:"Not authorized: pair in the page or enter the config password",
+    passWrongReenter:"Wrong password, try again",
+    filePrefix:"File {0}",
+    cmdFail:"Command failed {0}",
+    passCleared:"Password cleared",
+    passReset:"Password reset, log in again with the new one",
+    resetFail:"Reset failed: ",
+    unknownReason:"unknown reason",
+    newPassAsk:"Set new password",
+    newPassAgain:"Repeat the new password",
+    mismatch:"Entries differ, cancelled",
+    noLockUsePass:"No device lock set; verifying with the current password",
+    lockTitle:"Lock-screen verification",
+    resetRelogin:"Password reset, please log in again",
+    curPassWrong:"Current password wrong, unchanged",
+    resetNeedSign:"Resetting needs a paired signature or a web token",
+    lockLaunchFail:"Cannot start lock-screen verification: ",
+    lockWait:"Complete the system lock-screen check on the device (PIN / pattern / fingerprint)",
+    lockTimeout:"Timed out waiting for lock-screen verification",
+    lockVerified:"Lock-screen verified",
+    lockDenied:"System lock-screen verification failed: ",
+    cancelled:"cancelled",
+    pickSent:"The folder picker is open on the device; choose a folder there",
+    reqFail:"Request failed: service not responding"
   },
   ru: {
-    connecting:"Подключение…", running:"Работает", notRunning:"Остановлено", dead:"Нет отклика",
-    preview:"Изображение", status:"Состояние", fps:"Кадр/с", res:"Разрешение",
-    clients:"Клиенты", frames:"Кадров выдано", size:"Размер кадра", uptime:"Время работы",
-    params:"Параметры съёмки", cam:"Камера", camBack:"Задняя (id 0)", camFront:"Передняя (id 1)",
-    max:"Максимум", mode:"Режим захвата", modeYuv:"YUV-перекодирование (стабильно, рекомендуется)",
-    modeJpeg:"JPEG напрямую из HAL (быстро, на части телефонов падает)", rot:"Ориентация",
-    rotAuto:"Авто (по датчику)", rot90:"90° по часовой", rot270:"270° по часовой",
-    maxfps:"Предел кадр/с", port:"Порт", apply:"Применить", reload:"Обновить",
+    connecting:"Подключение…",
+    running:"Работает",
+    notRunning:"Остановлено",
+    dead:"Нет отклика",
+    preview:"Изображение",
+    status:"Состояние",
+    fps:"Кадр/с",
+    res:"Разрешение",
+    clients:"Клиенты",
+    frames:"Кадров выдано",
+    size:"Размер кадра",
+    uptime:"Время работы",
+    params:"Параметры съёмки",
+    cam:"Камера",
+    camBack:"Задняя (id 0)",
+    camFront:"Передняя (id 1)",
+    max:"Максимум",
+    mode:"Режим захвата",
+    modeYuv:"YUV-перекодирование (стабильно, рекомендуется)",
+    modeJpeg:"JPEG напрямую из HAL (быстро, на части телефонов падает)",
+    rot:"Ориентация",
+    rotAuto:"Авто (по датчику)",
+    rot90:"90° по часовой",
+    rot270:"270° по часовой",
+    maxfps:"Предел кадр/с",
+    port:"Порт",
+    apply:"Применить",
+    reload:"Обновить",
     tip:"Смена камеры / разрешения / качества / режима / кадров / ориентации перезапускает захват, изображение мигнёт — это нормально.",
-    access:"Адреса доступа", obsHint:"OBS → добавить источник → Camera Streaming Service",
-    snap:"Одиночный снимок (для отладки)"
+    access:"Адреса доступа",
+    obsHint:"OBS → добавить источник → Camera Streaming Service",
+    snap:"Одиночный снимок (для отладки)",
+    camDvd:"DVD-видео (папка)",
+    dvdDirL:"Папка с видео",
+    browse:"Обзор",
+    freeze:"Пауза",
+    unfreeze:"Продолжить",
+    zoomSet:"Применить зум",
+    shot:"Снимок",
+    recStart:"Начать запись",
+    recStop:"Остановить запись",
+    loginPass:"Пароль входа",
+    pairTitle:"Требуется сопряжение",
+    pairHint:"Код из 6 цифр показан на главном экране APP; введите его, чтобы войти в консоль (действует 8 часов).",
+    pairBtn:"Сопрячься и войти",
+    askTitle:"Пароль настроек",
+    askCancel:"Отмена",
+    askOk:"ОК",
+    waitSys:"Продолжится автоматически после системной проверки на устройстве…",
+    privacy:"Политика конфиденциальности",
+    importCred:"Импорт файла учётных данных",
+    resetPass:"Сбросить пароль",
+    lockNeedPass:"Нужен пароль, просмотр скрыт",
+    lockNoPass:"Пароль не введён, просмотр скрыт",
+    lockBadPass:"Неверный пароль, просмотр скрыт",
+    lockVerifyFail:"Проверка пароля не удалась, просмотр скрыт",
+    passWrongReopen:"Неверный пароль, переоткройте страницу",
+    lockDefault:"Введите пароль настроек, чтобы увидеть изображение",
+    loginPrompt:"Пароль для входа в консоль:",
+    loginTitle:"Вход в консоль",
+    loginWrong:"Неверный пароль входа",
+    pairNeed6:"Введите 6-значный код сопряжения",
+    pairing:"Сопряжение…",
+    pairFail:"Сопряжение не удалось",
+    noResp:"Сервис не отвечает",
+    camIdLabel:"Камера (id {0})",
+    camNumLabel:"Камера {0}",
+    credBad:"Недействительные данные: неверный формат",
+    credEncFail:"Не удаётся закодировать данные",
+    credSaved:"Данные сохранены в песочнице (шифр)",
+    changePassAsk:"Изменение настроек требует подтверждения. Введите пароль настроек:",
+    changePassTitle:"Проверка для настроек",
+    setLoginAsk:"Задать пароль входа в консоль (пусто = сбросить)",
+    setLoginTitle:"Пароль входа в консоль",
+    setLoginOk:"Пароль входа задан",
+    clearLoginOk:"Пароль входа сброшен",
+    failPrefix:"Ошибка: ",
+    unauthorized:"Нет прав: сопрягитесь или введите пароль",
+    passWrongReenter:"Неверный пароль, повторите",
+    filePrefix:"Файл {0}",
+    cmdFail:"Команда не удалась {0}",
+    passCleared:"Пароль сброшен",
+    passReset:"Пароль сброшен, войдите с новым",
+    resetFail:"Сброс не удался: ",
+    unknownReason:"неизвестная причина",
+    newPassAsk:"Новый пароль",
+    newPassAgain:"Повторите новый пароль",
+    mismatch:"Ввод не совпал, отменено",
+    noLockUsePass:"Блокировка не настроена; проверка текущим паролем",
+    lockTitle:"Проверка блокировки",
+    resetRelogin:"Пароль сброшен, войдите снова",
+    curPassWrong:"Текущий пароль неверен, без изменений",
+    resetNeedSign:"Для сброса нужна подпись сопряжения или веб-токен",
+    lockLaunchFail:"Не удалось запустить проверку блокировки: ",
+    lockWait:"Пройдите проверку блокировки на устройстве (PIN / рисунок / отпечаток)",
+    lockTimeout:"Истекло время ожидания проверки",
+    lockVerified:"Блокировка подтверждена",
+    lockDenied:"Проверка блокировки не пройдена: ",
+    cancelled:"отменено",
+    pickSent:"Выбор папки открыт на устройстве; выберите папку там",
+    reqFail:"Запрос не удался: сервис не отвечает"
   },
   fr: {
-    connecting:"Connexion…", running:"En cours", notRunning:"Arrêté", dead:"Aucune réponse",
-    preview:"Aperçu", status:"État", fps:"i/s", res:"Résolution",
-    clients:"Clients", frames:"Images", size:"Taille d’image", uptime:"Durée",
-    params:"Paramètres de capture", cam:"Caméra", camBack:"Arrière (id 0)", camFront:"Avant (id 1)",
-    max:"Max", mode:"Mode de capture", modeYuv:"Transcodage YUV (stable, recommandé)",
-    modeJpeg:"JPEG direct du HAL (rapide, peut planter sur certains téléphones)", rot:"Orientation",
-    rotAuto:"Auto (capteur)", rot90:"90° horaire", rot270:"270° horaire",
-    maxfps:"Limite i/s", port:"Port", apply:"Appliquer", reload:"Rafraîchir",
+    connecting:"Connexion…",
+    running:"En cours",
+    notRunning:"Arrêté",
+    dead:"Aucune réponse",
+    preview:"Aperçu",
+    status:"État",
+    fps:"i/s",
+    res:"Résolution",
+    clients:"Clients",
+    frames:"Images",
+    size:"Taille d’image",
+    uptime:"Durée",
+    params:"Paramètres de capture",
+    cam:"Caméra",
+    camBack:"Arrière (id 0)",
+    camFront:"Avant (id 1)",
+    max:"Max",
+    mode:"Mode de capture",
+    modeYuv:"Transcodage YUV (stable, recommandé)",
+    modeJpeg:"JPEG direct du HAL (rapide, peut planter sur certains téléphones)",
+    rot:"Orientation",
+    rotAuto:"Auto (capteur)",
+    rot90:"90° horaire",
+    rot270:"270° horaire",
+    maxfps:"Limite i/s",
+    port:"Port",
+    apply:"Appliquer",
+    reload:"Rafraîchir",
     tip:"Changer la caméra / la résolution / la qualité / le mode / les i/s / l’orientation relance la capture ; l’aperçu clignote un instant, c’est normal.",
-    access:"Adresses d’accès", obsHint:"OBS → ajouter une source → Camera Streaming Service",
-    snap:"Instantané unique (débogage)"
+    access:"Adresses d’accès",
+    obsHint:"OBS → ajouter une source → Camera Streaming Service",
+    snap:"Instantané unique (débogage)",
+    camDvd:"Vidéo DVD (dossier)",
+    dvdDirL:"Dossier vidéo",
+    browse:"Parcourir",
+    freeze:"Geler",
+    unfreeze:"Reprendre",
+    zoomSet:"Appliquer le zoom",
+    shot:"Photo",
+    recStart:"Démarrer l'enregistrement",
+    recStop:"Arrêter l'enregistrement",
+    loginPass:"Mot de passe de connexion",
+    pairTitle:"Appairage requis",
+    pairHint:"Le code à 6 chiffres est affiché sur l'écran principal de l'APP ; saisissez-le pour accéder à la console (valable 8 heures).",
+    pairBtn:"Appairer et entrer",
+    askTitle:"Mot de passe de configuration",
+    askCancel:"Annuler",
+    askOk:"OK",
+    waitSys:"Reprend automatiquement après la vérification système sur l'appareil…",
+    privacy:"Politique de confidentialité",
+    importCred:"Importer le fichier d'identifiants",
+    resetPass:"Réinitialiser le mot de passe",
+    lockNeedPass:"Mot de passe requis, aperçu masqué",
+    lockNoPass:"Aucun mot de passe saisi, aperçu masqué",
+    lockBadPass:"Mot de passe incorrect, aperçu masqué",
+    lockVerifyFail:"Échec de la vérification, aperçu masqué",
+    passWrongReopen:"Mot de passe incorrect, rouvrez la page",
+    lockDefault:"Saisissez le mot de passe pour afficher l'aperçu",
+    loginPrompt:"Mot de passe de la console :",
+    loginTitle:"Connexion à la console",
+    loginWrong:"Mot de passe de connexion incorrect",
+    pairNeed6:"Saisissez le code à 6 chiffres",
+    pairing:"Appairage…",
+    pairFail:"Échec de l'appairage",
+    noResp:"Service injoignable",
+    camIdLabel:"Caméra (id {0})",
+    camNumLabel:"Caméra {0}",
+    credBad:"Identifiant invalide : format incorrect",
+    credEncFail:"Impossible d'encoder l'identifiant",
+    credSaved:"Identifiant enregistré (chiffré)",
+    changePassAsk:"La modification exige une vérification. Saisissez le mot de passe :",
+    changePassTitle:"Vérification des réglages",
+    setLoginAsk:"Définir un mot de passe de console (vide = effacer)",
+    setLoginTitle:"Mot de passe de console",
+    setLoginOk:"Mot de passe de console défini",
+    clearLoginOk:"Mot de passe de console effacé",
+    failPrefix:"Échec : ",
+    unauthorized:"Non autorisé : appairez ou saisissez le mot de passe",
+    passWrongReenter:"Mot de passe incorrect, réessayez",
+    filePrefix:"Fichier {0}",
+    cmdFail:"Commande échouée {0}",
+    passCleared:"Mot de passe effacé",
+    passReset:"Mot de passe réinitialisé, reconnectez-vous",
+    resetFail:"Échec de la réinitialisation : ",
+    unknownReason:"raison inconnue",
+    newPassAsk:"Nouveau mot de passe",
+    newPassAgain:"Répétez le mot de passe",
+    mismatch:"Saisies différentes, annulé",
+    noLockUsePass:"Aucun verrou défini ; vérification par mot de passe",
+    lockTitle:"Vérification du verrouillage",
+    resetRelogin:"Mot de passe réinitialisé, reconnectez-vous",
+    curPassWrong:"Mot de passe actuel incorrect, inchangé",
+    resetNeedSign:"La réinitialisation exige une signature appairée ou un jeton web",
+    lockLaunchFail:"Impossible de lancer la vérification : ",
+    lockWait:"Effectuez la vérification sur l'appareil (PIN / schéma / empreinte)",
+    lockTimeout:"Délai de vérification dépassé",
+    lockVerified:"Verrouillage vérifié",
+    lockDenied:"Vérification échouée : ",
+    cancelled:"annulé",
+    pickSent:"Le sélecteur est ouvert sur l'appareil ; choisissez un dossier",
+    reqFail:"Échec de la requête : service injoignable"
   },
   ja: {
-    connecting:"接続中…", running:"実行中", notRunning:"停止中", dead:"応答なし",
-    preview:"プレビュー", status:"状態", fps:"fps", res:"解像度",
-    clients:"接続クライアント", frames:"出力フレーム", size:"フレームサイズ", uptime:"稼働時間",
-    params:"撮影設定", cam:"カメラ", camBack:"背面（id 0）", camFront:"前面（id 1）",
-    max:"最大", mode:"撮影モード", modeYuv:"YUV 変換（安定・推奨）",
-    modeJpeg:"HAL 直接 JPEG（高速・一部機種で落ちる）", rot:"向き",
-    rotAuto:"自動（センサー）", rot90:"90° 時計回り", rot270:"270° 時計回り",
-    maxfps:"fps 上限", port:"ポート", apply:"適用", reload:"更新",
-    tip:"カメラ / 解像度 / 品質 / モード / fps / 向きを変えると撮影が再起動し、プレビューが一瞬暗くなります（正常）。",
-    access:"接続先", obsHint:"OBS → ソースを追加 → Camera Streaming Service",
-    snap:"単発スナップショット（デバッグ用）"
+    connecting:"接続中…",
+    running:"稼働中",
+    notRunning:"停止中",
+    dead:"サービス応答なし",
+    preview:"ライブ映像",
+    status:"稼働状況",
+    fps:"フレームレート",
+    res:"解像度",
+    clients:"接続クライアント",
+    frames:"出力フレーム",
+    size:"1フレームのサイズ",
+    uptime:"稼働時間",
+    params:"映像パラメータ",
+    cam:"カメラ",
+    camBack:"背面（id 0）",
+    camFront:"前面（id 1）",
+    max:"最大",
+    mode:"取得モード",
+    modeYuv:"YUV 変換（安定・推奨）",
+    modeJpeg:"HAL 直接 JPEG（高速・一部端末で不安定）",
+    rot:"画面の向き",
+    rotAuto:"自動（センサー準拠）",
+    rot90:"90° 時計回り",
+    rot270:"270° 時計回り",
+    maxfps:"フレームレート上限",
+    port:"ポート",
+    apply:"適用",
+    reload:"更新",
+    tip:"カメラ／解像度／モードを変えると取得を再構築します（一瞬黒くなります）。品質／FPS／向きは再起動なしで反映。USB カメラはデバイス一覧にあります。",
+    access:"接続先",
+    obsHint:"OBS → ソース追加 → Camera Streaming Service",
+    snap:"スナップショット（デバッグ用）",
+    camDvd:"DVD ビデオ（フォルダー）",
+    dvdDirL:"ビデオフォルダー",
+    browse:"参照",
+    freeze:"静止",
+    unfreeze:"再開",
+    zoomSet:"倍率を適用",
+    shot:"撮影",
+    recStart:"録画開始",
+    recStop:"録画停止",
+    loginPass:"ログインパスワード",
+    pairTitle:"ペアリングが必要",
+    pairHint:"APP のメイン画面に 6 桁のコードがあります。入力するとコンソールに入れます（8 時間有効）。",
+    pairBtn:"ペアリングして入る",
+    askTitle:"設定パスワード",
+    askCancel:"キャンセル",
+    askOk:"OK",
+    waitSys:"端末でシステム認証を完了すると自動で続行します…",
+    privacy:"プライバシーポリシー",
+    importCred:"認証情報ファイルを読み込む",
+    resetPass:"パスワードを再設定",
+    lockNeedPass:"パスワードが必要です。映像は非表示です",
+    lockNoPass:"パスワード未入力のため映像は非表示です",
+    lockBadPass:"パスワードが違います。映像は非表示です",
+    lockVerifyFail:"パスワード検証に失敗しました。映像は非表示です",
+    passWrongReopen:"パスワードが違います。ページを開き直してください",
+    lockDefault:"設定パスワードを入力すると映像が表示されます",
+    loginPrompt:"コンソールのログインパスワード：",
+    loginTitle:"コンソールにログイン",
+    loginWrong:"ログインパスワードが違います",
+    pairNeed6:"6 桁のペアリングコードを入力してください",
+    pairing:"ペアリング中…",
+    pairFail:"ペアリングに失敗しました",
+    noResp:"サービスが応答しません",
+    camIdLabel:"カメラ（id {0}）",
+    camNumLabel:"カメラ {0}",
+    credBad:"認証情報が無効です：形式が違います",
+    credEncFail:"認証情報をエンコードできません",
+    credSaved:"認証情報を保存しました（暗号化）",
+    changePassAsk:"設定変更には本人確認が必要です。設定パスワードを入力してください：",
+    changePassTitle:"設定変更の認証",
+    setLoginAsk:"コンソールのログインパスワードを設定（空欄＝解除）",
+    setLoginTitle:"コンソールのログインパスワード",
+    setLoginOk:"コンソールのパスワードを設定しました",
+    clearLoginOk:"コンソールのパスワードを解除しました",
+    failPrefix:"失敗：",
+    unauthorized:"未認証です。ページでペアリングするか設定パスワードを入力してください",
+    passWrongReenter:"パスワードが違います。再入力してください",
+    filePrefix:"ファイル {0}",
+    cmdFail:"コマンド失敗 {0}",
+    passCleared:"パスワードを解除しました",
+    passReset:"パスワードを再設定しました。新しいもので再ログインしてください",
+    resetFail:"再設定に失敗：",
+    unknownReason:"不明な理由",
+    newPassAsk:"新しいパスワード",
+    newPassAgain:"新しいパスワードを再入力",
+    mismatch:"入力が一致しないため中止しました",
+    noLockUsePass:"端末にロックがないため、現在のパスワードで確認します",
+    lockTitle:"画面ロック認証",
+    resetRelogin:"パスワードを再設定しました。再ログインしてください",
+    curPassWrong:"現在のパスワードが違うため変更しませんでした",
+    resetNeedSign:"再設定にはペアリング署名か Web トークンが必要です",
+    lockLaunchFail:"画面ロック認証を開始できません：",
+    lockWait:"端末で画面ロック認証を完了してください（PIN／パターン／指紋）",
+    lockTimeout:"画面ロック認証の待機がタイムアウトしました",
+    lockVerified:"画面ロック認証済み",
+    lockDenied:"画面ロック認証に失敗しました：",
+    cancelled:"キャンセルされました",
+    pickSent:"端末でフォルダー選択が開きました。端末側で選んでください",
+    reqFail:"リクエスト失敗：サービスが応答しません"
   },
   de: {
-    connecting:"Verbinden…", running:"Läuft", notRunning:"Nicht gestartet", dead:"Keine Antwort",
-    preview:"Vorschau", status:"Status", fps:"FPS", res:"Auflösung",
-    clients:"Clients", frames:"Bilder", size:"Bildgröße", uptime:"Laufzeit",
-    params:"Aufnahmeeinstellungen", cam:"Kamera", camBack:"Hinten (id 0)", camFront:"Vorne (id 1)",
-    max:"Maximum", mode:"Aufnahmemodus", modeYuv:"YUV-Transkodierung (stabil, empfohlen)",
-    modeJpeg:"JPEG direkt aus dem HAL (schnell, stürzt auf manchen Geräten ab)", rot:"Ausrichtung",
-    rotAuto:"Auto (Sensor)", rot90:"90° im Uhrzeigersinn", rot270:"270° im Uhrzeigersinn",
-    maxfps:"FPS-Limit", port:"Port", apply:"Anwenden", reload:"Aktualisieren",
+    connecting:"Verbinden…",
+    running:"Läuft",
+    notRunning:"Nicht gestartet",
+    dead:"Keine Antwort",
+    preview:"Vorschau",
+    status:"Status",
+    fps:"FPS",
+    res:"Auflösung",
+    clients:"Clients",
+    frames:"Bilder",
+    size:"Bildgröße",
+    uptime:"Laufzeit",
+    params:"Aufnahmeeinstellungen",
+    cam:"Kamera",
+    camBack:"Hinten (id 0)",
+    camFront:"Vorne (id 1)",
+    max:"Maximum",
+    mode:"Aufnahmemodus",
+    modeYuv:"YUV-Transkodierung (stabil, empfohlen)",
+    modeJpeg:"JPEG direkt aus dem HAL (schnell, stürzt auf manchen Geräten ab)",
+    rot:"Ausrichtung",
+    rotAuto:"Auto (Sensor)",
+    rot90:"90° im Uhrzeigersinn",
+    rot270:"270° im Uhrzeigersinn",
+    maxfps:"FPS-Limit",
+    port:"Port",
+    apply:"Anwenden",
+    reload:"Aktualisieren",
     tip:"Ein Wechsel von Kamera / Auflösung / Qualität / Modus / FPS / Ausrichtung startet die Aufnahme neu, die Vorschau blinkt kurz – das ist normal.",
-    access:"Zugriffsadressen", obsHint:"OBS → Quelle hinzufügen → Camera Streaming Service",
-    snap:"Einzelaufnahme (Debug)"
+    access:"Zugriffsadressen",
+    obsHint:"OBS → Quelle hinzufügen → Camera Streaming Service",
+    snap:"Einzelaufnahme (Debug)",
+    camDvd:"DVD-Video (Ordner)",
+    dvdDirL:"Videoordner",
+    browse:"Durchsuchen",
+    freeze:"Einfrieren",
+    unfreeze:"Fortsetzen",
+    zoomSet:"Zoom anwenden",
+    shot:"Foto",
+    recStart:"Aufnahme starten",
+    recStop:"Aufnahme stoppen",
+    loginPass:"Anmeldepasswort",
+    pairTitle:"Kopplung erforderlich",
+    pairHint:"Der 6-stellige Code steht im APP-Hauptbildschirm; nach Eingabe geht es in die Konsole (8 Stunden gültig).",
+    pairBtn:"Koppeln und eintreten",
+    askTitle:"Konfigurationspasswort",
+    askCancel:"Abbrechen",
+    askOk:"OK",
+    waitSys:"Läuft automatisch weiter, sobald die Systemprüfung am Gerät erledigt ist…",
+    privacy:"Datenschutzrichtlinie",
+    importCred:"Anmeldedatei importieren",
+    resetPass:"Passwort zurücksetzen",
+    lockNeedPass:"Passwort nötig, Vorschau ausgeblendet",
+    lockNoPass:"Kein Passwort eingegeben, Vorschau ausgeblendet",
+    lockBadPass:"Falsches Passwort, Vorschau ausgeblendet",
+    lockVerifyFail:"Passwortprüfung fehlgeschlagen, Vorschau ausgeblendet",
+    passWrongReopen:"Falsches Passwort, Seite neu öffnen",
+    lockDefault:"Konfigurationspasswort eingeben, um die Vorschau zu zeigen",
+    loginPrompt:"Konsolen-Anmeldepasswort:",
+    loginTitle:"Konsolen-Anmeldung",
+    loginWrong:"Falsches Anmeldepasswort",
+    pairNeed6:"6-stelligen Kopplungscode eingeben",
+    pairing:"Kopplung…",
+    pairFail:"Kopplung fehlgeschlagen",
+    noResp:"Dienst antwortet nicht",
+    camIdLabel:"Kamera (id {0})",
+    camNumLabel:"Kamera {0}",
+    credBad:"Ungültige Anmeldedaten: falsches Format",
+    credEncFail:"Anmeldedaten nicht kodierbar",
+    credSaved:"Anmeldedaten gespeichert (verschlüsselt)",
+    changePassAsk:"Änderungen erfordern eine Prüfung. Konfigurationspasswort eingeben:",
+    changePassTitle:"Bestätigung für Einstellungen",
+    setLoginAsk:"Konsolen-Passwort setzen (leer = löschen)",
+    setLoginTitle:"Konsolen-Anmeldepasswort",
+    setLoginOk:"Konsolen-Passwort gesetzt",
+    clearLoginOk:"Konsolen-Passwort gelöscht",
+    failPrefix:"Fehlgeschlagen: ",
+    unauthorized:"Nicht berechtigt: koppeln oder Passwort eingeben",
+    passWrongReenter:"Falsches Passwort, erneut eingeben",
+    filePrefix:"Datei {0}",
+    cmdFail:"Befehl fehlgeschlagen {0}",
+    passCleared:"Passwort gelöscht",
+    passReset:"Passwort zurückgesetzt, mit neuem anmelden",
+    resetFail:"Zurücksetzen fehlgeschlagen: ",
+    unknownReason:"unbekannter Grund",
+    newPassAsk:"Neues Passwort",
+    newPassAgain:"Neues Passwort wiederholen",
+    mismatch:"Eingaben weichen ab, abgebrochen",
+    noLockUsePass:"Keine Gerätesperre; Prüfung per aktuellem Passwort",
+    lockTitle:"Sperrbildschirm-Prüfung",
+    resetRelogin:"Passwort zurückgesetzt, bitte neu anmelden",
+    curPassWrong:"Aktuelles Passwort falsch, unverändert",
+    resetNeedSign:"Zurücksetzen braucht Kopplungssignatur oder Web-Token",
+    lockLaunchFail:"Sperrprüfung nicht startbar: ",
+    lockWait:"Systemprüfung am Gerät abschließen (PIN / Muster / Fingerabdruck)",
+    lockTimeout:"Zeitüberschreitung bei der Sperrprüfung",
+    lockVerified:"Sperre bestätigt",
+    lockDenied:"Systemprüfung fehlgeschlagen: ",
+    cancelled:"abgebrochen",
+    pickSent:"Ordnerauswahl ist am Gerät offen; dort wählen",
+    reqFail:"Anfrage fehlgeschlagen: Dienst antwortet nicht"
   },
   es: {
-    connecting:"Conectando…", running:"En ejecución", notRunning:"Detenido", dead:"Sin respuesta",
-    preview:"Vista previa", status:"Estado", fps:"FPS", res:"Resolución",
-    clients:"Clientes", frames:"Fotogramas", size:"Tamaño de fotograma", uptime:"Tiempo activo",
-    params:"Ajustes de captura", cam:"Cámara", camBack:"Trasera (id 0)", camFront:"Delantera (id 1)",
-    max:"Máx.", mode:"Modo de captura", modeYuv:"Transcodificación YUV (estable, recomendado)",
-    modeJpeg:"JPEG directo del HAL (rápido, puede fallar en algunos móviles)", rot:"Orientación",
-    rotAuto:"Auto (sensor)", rot90:"90° horario", rot270:"270° horario",
-    maxfps:"Límite de FPS", port:"Puerto", apply:"Aplicar", reload:"Actualizar",
+    connecting:"Conectando…",
+    running:"En ejecución",
+    notRunning:"Detenido",
+    dead:"Sin respuesta",
+    preview:"Vista previa",
+    status:"Estado",
+    fps:"FPS",
+    res:"Resolución",
+    clients:"Clientes",
+    frames:"Fotogramas",
+    size:"Tamaño de fotograma",
+    uptime:"Tiempo activo",
+    params:"Ajustes de captura",
+    cam:"Cámara",
+    camBack:"Trasera (id 0)",
+    camFront:"Delantera (id 1)",
+    max:"Máx.",
+    mode:"Modo de captura",
+    modeYuv:"Transcodificación YUV (estable, recomendado)",
+    modeJpeg:"JPEG directo del HAL (rápido, puede fallar en algunos móviles)",
+    rot:"Orientación",
+    rotAuto:"Auto (sensor)",
+    rot90:"90° horario",
+    rot270:"270° horario",
+    maxfps:"Límite de FPS",
+    port:"Puerto",
+    apply:"Aplicar",
+    reload:"Actualizar",
     tip:"Cambiar cámara / resolución / calidad / modo / FPS / orientación reinicia la captura; la vista previa parpadea un instante, es normal.",
-    access:"Direcciones de acceso", obsHint:"OBS → añadir fuente → Camera Streaming Service",
-    snap:"Instantánea única (depuración)"
+    access:"Direcciones de acceso",
+    obsHint:"OBS → añadir fuente → Camera Streaming Service",
+    snap:"Instantánea única (depuración)",
+    camDvd:"Vídeo DVD (carpeta)",
+    dvdDirL:"Carpeta de vídeo",
+    browse:"Examinar",
+    freeze:"Congelar",
+    unfreeze:"Reanudar",
+    zoomSet:"Aplicar zoom",
+    shot:"Captura",
+    recStart:"Iniciar grabación",
+    recStop:"Detener grabación",
+    loginPass:"Contraseña de acceso",
+    pairTitle:"Se requiere emparejamiento",
+    pairHint:"El código de 6 dígitos está en la pantalla principal de la APP; introdúzcalo para entrar en la consola (válido 8 horas).",
+    pairBtn:"Emparejar y entrar",
+    askTitle:"Contraseña de configuración",
+    askCancel:"Cancelar",
+    askOk:"Aceptar",
+    waitSys:"Continúa automáticamente al completar la verificación del sistema en el dispositivo…",
+    privacy:"Política de privacidad",
+    importCred:"Importar archivo de credenciales",
+    resetPass:"Restablecer contraseña",
+    lockNeedPass:"Se requiere contraseña, vista oculta",
+    lockNoPass:"Sin contraseña, vista oculta",
+    lockBadPass:"Contraseña incorrecta, vista oculta",
+    lockVerifyFail:"Falló la verificación, vista oculta",
+    passWrongReopen:"Contraseña incorrecta, reabra la página",
+    lockDefault:"Introduzca la contraseña para ver la imagen",
+    loginPrompt:"Contraseña de la consola:",
+    loginTitle:"Acceso a la consola",
+    loginWrong:"Contraseña de acceso incorrecta",
+    pairNeed6:"Introduzca el código de 6 dígitos",
+    pairing:"Emparejando…",
+    pairFail:"Error de emparejamiento",
+    noResp:"Servicio sin respuesta",
+    camIdLabel:"Cámara (id {0})",
+    camNumLabel:"Cámara {0}",
+    credBad:"Credencial inválida: formato incorrecto",
+    credEncFail:"No se puede codificar la credencial",
+    credSaved:"Credencial guardada (cifrada)",
+    changePassAsk:"Cambiar ajustes requiere verificación. Introduzca la contraseña:",
+    changePassTitle:"Verificación de ajustes",
+    setLoginAsk:"Definir contraseña de consola (vacío = borrar)",
+    setLoginTitle:"Contraseña de la consola",
+    setLoginOk:"Contraseña de consola definida",
+    clearLoginOk:"Contraseña de consola borrada",
+    failPrefix:"Falló: ",
+    unauthorized:"Sin autorización: empareje o introduzca la contraseña",
+    passWrongReenter:"Contraseña incorrecta, reintente",
+    filePrefix:"Archivo {0}",
+    cmdFail:"Comando falló {0}",
+    passCleared:"Contraseña borrada",
+    passReset:"Contraseña restablecida, vuelva a entrar",
+    resetFail:"Error al restablecer: ",
+    unknownReason:"motivo desconocido",
+    newPassAsk:"Nueva contraseña",
+    newPassAgain:"Repita la contraseña",
+    mismatch:"Las entradas difieren, cancelado",
+    noLockUsePass:"Sin bloqueo; verificación con la contraseña actual",
+    lockTitle:"Verificación de bloqueo",
+    resetRelogin:"Contraseña restablecida, vuelva a entrar",
+    curPassWrong:"Contraseña actual incorrecta, sin cambios",
+    resetNeedSign:"Restablecer requiere firma emparejada o token web",
+    lockLaunchFail:"No se puede iniciar la verificación: ",
+    lockWait:"Complete la verificación en el dispositivo (PIN / patrón / huella)",
+    lockTimeout:"Se agotó el tiempo de verificación",
+    lockVerified:"Bloqueo verificado",
+    lockDenied:"Falló la verificación: ",
+    cancelled:"cancelado",
+    pickSent:"El selector está abierto en el dispositivo; elija una carpeta",
+    reqFail:"Solicitud fallida: servicio sin respuesta"
   },
   pt: {
-    connecting:"Conectando…", running:"Em execução", notRunning:"Parado", dead:"Sem resposta",
-    preview:"Pré-visualização", status:"Estado", fps:"FPS", res:"Resolução",
-    clients:"Clientes", frames:"Quadros", size:"Tamanho do quadro", uptime:"Tempo ativo",
-    params:"Parâmetros de captura", cam:"Câmera", camBack:"Traseira (id 0)", camFront:"Frontal (id 1)",
-    max:"Máx.", mode:"Modo de captura", modeYuv:"Transcodificação YUV (estável, recomendado)",
-    modeJpeg:"JPEG direto do HAL (rápido, pode travar em alguns aparelhos)", rot:"Orientação",
-    rotAuto:"Auto (sensor)", rot90:"90° horário", rot270:"270° horário",
-    maxfps:"Limite de FPS", port:"Porta", apply:"Aplicar", reload:"Atualizar",
+    connecting:"Conectando…",
+    running:"Em execução",
+    notRunning:"Parado",
+    dead:"Sem resposta",
+    preview:"Pré-visualização",
+    status:"Estado",
+    fps:"FPS",
+    res:"Resolução",
+    clients:"Clientes",
+    frames:"Quadros",
+    size:"Tamanho do quadro",
+    uptime:"Tempo ativo",
+    params:"Parâmetros de captura",
+    cam:"Câmera",
+    camBack:"Traseira (id 0)",
+    camFront:"Frontal (id 1)",
+    max:"Máx.",
+    mode:"Modo de captura",
+    modeYuv:"Transcodificação YUV (estável, recomendado)",
+    modeJpeg:"JPEG direto do HAL (rápido, pode travar em alguns aparelhos)",
+    rot:"Orientação",
+    rotAuto:"Auto (sensor)",
+    rot90:"90° horário",
+    rot270:"270° horário",
+    maxfps:"Limite de FPS",
+    port:"Porta",
+    apply:"Aplicar",
+    reload:"Atualizar",
     tip:"Trocar câmera / resolução / qualidade / modo / FPS / orientação reinicia a captura; a prévia pisca por um instante, é normal.",
-    access:"Endereços de acesso", obsHint:"OBS → adicionar fonte → Camera Streaming Service",
-    snap:"Instantâneo único (depuração)"
+    access:"Endereços de acesso",
+    obsHint:"OBS → adicionar fonte → Camera Streaming Service",
+    snap:"Instantâneo único (depuração)",
+    camDvd:"Vídeo DVD (pasta)",
+    dvdDirL:"Pasta de vídeos",
+    browse:"Procurar",
+    freeze:"Congelar",
+    unfreeze:"Retomar",
+    zoomSet:"Aplicar zoom",
+    shot:"Foto",
+    recStart:"Iniciar gravação",
+    recStop:"Parar gravação",
+    loginPass:"Senha de acesso",
+    pairTitle:"Emparelhamento necessário",
+    pairHint:"O código de 6 dígitos está na tela principal do APP; insira-o para entrar no console (válido por 8 horas).",
+    pairBtn:"Emparelhar e entrar",
+    askTitle:"Senha de configuração",
+    askCancel:"Cancelar",
+    askOk:"OK",
+    waitSys:"Continua automaticamente após concluir a verificação do sistema no dispositivo…",
+    privacy:"Política de privacidade",
+    importCred:"Importar arquivo de credenciais",
+    resetPass:"Redefinir senha",
+    lockNeedPass:"Senha necessária, visualização oculta",
+    lockNoPass:"Sem senha, visualização oculta",
+    lockBadPass:"Senha incorreta, visualização oculta",
+    lockVerifyFail:"Falha na verificação, visualização oculta",
+    passWrongReopen:"Senha incorreta, reabra a página",
+    lockDefault:"Insira a senha para ver a imagem",
+    loginPrompt:"Senha do console:",
+    loginTitle:"Login do console",
+    loginWrong:"Senha de acesso incorreta",
+    pairNeed6:"Insira o código de 6 dígitos",
+    pairing:"Emparelhando…",
+    pairFail:"Falha no emparelhamento",
+    noResp:"Serviço sem resposta",
+    camIdLabel:"Câmera (id {0})",
+    camNumLabel:"Câmera {0}",
+    credBad:"Credencial inválida: formato incorreto",
+    credEncFail:"Não foi possível codificar a credencial",
+    credSaved:"Credencial salva (criptografada)",
+    changePassAsk:"Alterar ajustes exige verificação. Insira a senha:",
+    changePassTitle:"Verificação de ajustes",
+    setLoginAsk:"Definir senha do console (vazio = limpar)",
+    setLoginTitle:"Senha do console",
+    setLoginOk:"Senha do console definida",
+    clearLoginOk:"Senha do console removida",
+    failPrefix:"Falhou: ",
+    unauthorized:"Sem autorização: emparelhe ou insira a senha",
+    passWrongReenter:"Senha incorreta, tente novamente",
+    filePrefix:"Arquivo {0}",
+    cmdFail:"Comando falhou {0}",
+    passCleared:"Senha removida",
+    passReset:"Senha redefinida, entre novamente",
+    resetFail:"Falha ao redefinir: ",
+    unknownReason:"motivo desconhecido",
+    newPassAsk:"Nova senha",
+    newPassAgain:"Repita a senha",
+    mismatch:"Entradas diferentes, cancelado",
+    noLockUsePass:"Sem bloqueio; verificação com a senha atual",
+    lockTitle:"Verificação de bloqueio",
+    resetRelogin:"Senha redefinida, faça login novamente",
+    curPassWrong:"Senha atual incorreta, inalterada",
+    resetNeedSign:"Redefinir exige assinatura emparelhada ou token web",
+    lockLaunchFail:"Não foi possível iniciar a verificação: ",
+    lockWait:"Conclua a verificação no dispositivo (PIN / padrão / digital)",
+    lockTimeout:"Tempo esgotado aguardando verificação",
+    lockVerified:"Bloqueio verificado",
+    lockDenied:"Verificação falhou: ",
+    cancelled:"cancelado",
+    pickSent:"O seletor está aberto no dispositivo; escolha uma pasta",
+    reqFail:"Pedido falhou: serviço sem resposta"
   }
 };
 
@@ -495,6 +1215,7 @@ function pickLang(list){
 })();
 
 function T(k){
+  if (!I18N) return k;                       /* 脚本前段可能早于字典初始化调用 */
   var d = I18N[LANG] || I18N.en;
   var v = d ? d[k] : undefined;
   if (v === undefined) {
@@ -534,7 +1255,7 @@ function ensureCamOption(id){
     if(sel.options[i].value === String(id)) return;
   var o = document.createElement("option");
   o.value = String(id);
-  o.textContent = "摄像头（id " + id + "）";
+  o.textContent = T("camIdLabel").replace("{0}", id);
   sel.appendChild(o);
 }
 
@@ -548,7 +1269,7 @@ function loadCameras(){
     list.forEach(function(c){
       var o = document.createElement("option");
       o.value = String(c.id);
-      var lab = c.label || ("摄像头 " + c.id);
+      var lab = c.label || T("camNumLabel").replace("{0}", c.id);
       o.textContent = lab + "（id " + c.id + "）";
       sel.appendChild(o);
     });
@@ -636,11 +1357,11 @@ function importManifest(file){
   var fr = new FileReader();
   fr.onload = function(){
     var t = String(fr.result || "");
-    if(t.indexOf("camstream-manifest") < 0){ alert("凭据无效：内容不符合格式"); return; }
+    if(t.indexOf("camstream-manifest") < 0){ alert(T("credBad")); return; }
     var b = "";
-    try{ b = btoa(unescape(encodeURIComponent(t))); }catch(e){ alert("凭据无法编码"); return; }
+    try{ b = btoa(unescape(encodeURIComponent(t))); }catch(e){ alert(T("credEncFail")); return; }
     try{ localStorage.setItem("camstream.manifest.enc", b); localStorage.removeItem("camstream.manifest"); }catch(e){}
-    alert("凭据已写入沙箱（密文）\n" + b.slice(0,16) + "…" + b.slice(-8));
+    alert(T("credSaved") + "\n" + b.slice(0,16) + "…" + b.slice(-8));
     startPreview();
   };
   fr.readAsText(file);
@@ -649,7 +1370,7 @@ function importManifest(file){
 /* 写操作每次都验本人：不因为本次会话已登录就免验 */
 function applyCfg(){
   if (SERVER_PASS) {
-    askSecret("改配置要验证本人，请输入配置口令：", "改配置验证").then(function(p){
+    askSecret(T("changePassAsk"), T("changePassTitle")).then(function(p){
       if (!p) return;
       CAM_PASS = p;
       applyCfgSend();
@@ -661,12 +1382,12 @@ function applyCfg(){
 
 /* 设置控制台登录密码（留空 = 清除）。要已授权才能改：网页 token / 配置口令都算。 */
 document.getElementById("setWpassBtn").onclick = function(){
-  askSecret("设置控制台登录密码（留空 = 清除，之后进控制台要输它）", "控制台登录密码").then(function(p){
+  askSecret(T("setLoginAsk"), T("setLoginTitle")).then(function(p){
     var q = "/api/web/setpass?new=" + encodeURIComponent(p || "") + (p ? "" : "&clear=1");
     api(q).then(function(r){ return r.json(); }).then(function(j){
-      if (j && j.ok) alert(j.pass ? "已设置控制台登录密码" : "已清除控制台登录密码");
-      else alert("失败：" + ((j && j.error) || "未授权，先在网页配对或输配置口令"));
-    }).catch(function(){ alert("服务无响应"); });
+      if (j && j.ok) alert(j.pass ? T("setLoginOk") : T("clearLoginOk"));
+      else alert(T("failPrefix") + ((j && j.error) || T("unauthorized")));
+    }).catch(function(){ alert(T("noResp")); });
   });
 };
 
@@ -692,7 +1413,7 @@ function applyCfgSend(){
         if (txt.indexOf("pass") >= 0) {
           CAM_PASS = ""; PASS_INITED = false;
           try { sessionStorage.removeItem("camstream.pass"); } catch (e) {}
-          alert("口令不对，请重输");
+          alert(T("passWrongReenter"));
         }
         else { WEB_TOKEN = ""; try{ localStorage.removeItem("camstream.web"); }catch(e){} showPair(); }
       });
@@ -711,9 +1432,9 @@ function ctl(op, v){
       var o = JSON.parse(t);
       if(o.max !== undefined) document.getElementById("zoomMax").textContent = "max " + Number(o.max).toFixed(1) + "x";
       if(o.zoom !== undefined) document.getElementById("zoomVal").value = Number(o.zoom).toFixed(2);
-      if(o.path) document.getElementById("ctlMsg").textContent = "文件 " + o.path;
+      if(o.path) document.getElementById("ctlMsg").textContent = T("filePrefix") + o.path;
     }catch(e){}
-  }).catch(function(e){ document.getElementById("ctlMsg").textContent = "命令失败 " + e; });
+  }).catch(function(e){ document.getElementById("ctlMsg").textContent = T("cmdFail") + e; });
 }
 
 document.getElementById("langSel").onchange = function(){ switchLang(this.value); };
@@ -731,19 +1452,19 @@ function submitReset(token, np){
   api("/api/passwd?" + q).then(function(r){ return r.json(); }).then(function(j){
     if (j && j.ok) {
       CAM_PASS = ""; PASS_OK = true;
-      alert(j.pass === false ? "口令已清除" : "口令已重置，请用新口令重新登录");
+      alert(j.pass === false ? T("passCleared") : T("passReset"));
       location.reload();
     } else {
-      alert("重置失败：" + ((j && j.error) || "未知原因"));
+      alert(T("resetFail") + ((j && j.error) || T("unknownReason")));
     }
-  }).catch(function(e){ alert("重置失败：" + e); });
+  }).catch(function(e){ alert(T("resetFail") + e); });
 }
 
 function askNewPassword(token, title){
-  askSecret("设置新口令", title).then(function(n1){
+  askSecret(T("newPassAsk"), title).then(function(n1){
     if (!n1) { return; }
-    askSecret("再输一次新口令", title).then(function(n2){
-      if (n1 !== n2) { alert("两次输入不一致，已取消"); return; }
+    askSecret(T("newPassAgain"), title).then(function(n2){
+      if (n1 !== n2) { alert(T("mismatch")); return; }
       submitReset(token, n1);
     });
   });
@@ -751,18 +1472,18 @@ function askNewPassword(token, title){
 
 /* 设备没有锁屏凭据时的退路：仍然只能用当前口令验证 */
 function askVerifyFallback(){
-  askSecret("设备未设置锁屏，改用当前口令验证", "锁屏验证").then(function(cur){
+  askSecret(T("noLockUsePass"), T("lockTitle")).then(function(cur){
     if (!cur) { return; }
-    askSecret("设置新口令", "锁屏验证").then(function(n1){
+    askSecret(T("newPassAsk"), T("lockTitle")).then(function(n1){
       if (!n1) { return; }
-      askSecret("再输一次新口令", "锁屏验证").then(function(n2){
-        if (n1 !== n2) { alert("两次输入不一致，已取消"); return; }
+      askSecret(T("newPassAgain"), T("lockTitle")).then(function(n2){
+        if (n1 !== n2) { alert(T("mismatch")); return; }
         var q = "reset=1&verify=" + encodeURIComponent(cur) + "&new=" + encodeURIComponent(n1);
         api("/api/passwd?" + q).then(function(r){ return r.json(); }).then(function(j){
-          if (j && j.ok) { CAM_PASS = ""; PASS_OK = true; alert("口令已重置，请重新登录"); location.reload(); }
-          else if (j && j.error === "verify failed") alert("当前口令不对，口令未改动");
-          else alert("重置失败：" + ((j && j.error) || "未知原因"));
-        }).catch(function(e){ alert("重置失败：" + e); });
+          if (j && j.ok) { CAM_PASS = ""; PASS_OK = true; alert(T("resetRelogin")); location.reload(); }
+          else if (j && j.error === "verify failed") alert(T("curPassWrong"));
+          else alert(T("resetFail") + ((j && j.error) || T("unknownReason")));
+        }).catch(function(e){ alert(T("resetFail") + e); });
       });
     });
   });
@@ -771,25 +1492,25 @@ function askVerifyFallback(){
 function resetPassword(){
   api("/api/guard/request").then(function(r){ return r.json(); }).then(function(j){
     if (j && j.error) {
-      alert(j.error === "signature required" ? "重置口令需要已配对的签名或网页 token"
-                                            : "无法发起锁屏验证：" + j.error);
+      alert(j.error === "signature required" ? T("resetNeedSign")
+                                            : T("lockLaunchFail") + j.error);
       return;
     }
-    showWait("请在设备上完成系统锁屏验证（PIN / 图案 / 指纹）");
+    showWait(T("lockWait"));
     pollGuard(0);
-  }).catch(function(e){ alert("无法发起锁屏验证：" + e); });
+  }).catch(function(e){ alert(T("lockLaunchFail") + e); });
 }
 
 function pollGuard(n){
-  if (n > 90) { hideWait(); alert("等待系统锁屏验证超时"); return; }
+  if (n > 90) { hideWait(); alert(T("lockTimeout")); return; }
   api("/api/guard/state").then(function(r){ return r.json(); }).then(function(j){
     if (j && j.state === "ok") {
       hideWait();
-      askNewPassword(j.token, "锁屏已验证");
+      askNewPassword(j.token, T("lockVerified"));
     } else if (j && j.state === "deny") {
       hideWait();
       if (j.reason === "no_device_credential") askVerifyFallback();
-      else alert("系统锁屏验证未通过：" + (j.reason || "已取消"));
+      else alert(T("lockDenied") + (j.reason || T("cancelled")));
     } else {
       setTimeout(function(){ pollGuard(n + 1); }, 1000);
     }
@@ -804,8 +1525,8 @@ document.getElementById("bZoomOut").onclick  = function(){ ctl("zoomout", "0.5")
 document.getElementById("bZoomIn").onclick   = function(){ ctl("zoomin", "0.5"); };
 document.getElementById("dvdPick").onclick = function(){
   api("/api/pickfolder").then(function(r){ return r.text(); }).then(function(t){
-    alert(t || "已把文件夹选择器调到平板上，请在设备上选目录");
-  }).catch(function(){ alert("请求失败：服务无响应"); });
+    alert(t || T("pickSent"));
+  }).catch(function(){ alert(T("reqFail")); });
 };
 
 document.getElementById("bZoomSet").onclick  = function(){ ctl("zoom", document.getElementById("zoomVal").value); };
