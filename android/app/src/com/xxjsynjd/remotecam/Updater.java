@@ -11,6 +11,12 @@ import android.net.Uri;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.method.ScrollingMovementMethod;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import org.json.JSONArray;
@@ -167,14 +173,34 @@ public final class Updater {
         m.append(L.t("currentPrefix") + cur).append("\n");
         m.append(L.t("latestPrefix")).append(tag).append("\n");
         if (notes != null && notes.length() > 0) {
-            String t = notes.trim();
-            if (t.length() > 400) t = t.substring(0, 400) + "…";
-            m.append("\n").append(t).append("\n");
+            /* 不再截断到 400 字：整段塞进可滚动区域，长 Release notes 也能看完 */
+            m.append("\n").append(notes.trim()).append("\n");
         }
 
         AlertDialog.Builder b = new AlertDialog.Builder(act);
         b.setTitle(L.t("availTitle"));
-        b.setMessage(m.toString());
+
+        /* 正文改成滚动文本：外层 ScrollView，内层 TextView 自己也能滚动（长按可选中复制） */
+        float d = act.getResources().getDisplayMetrics().density;
+        TextView tv = new TextView(act);
+        tv.setText(m.toString());
+        tv.setTextSize(13f);
+        tv.setLineSpacing(0f, 1.15f);
+        tv.setTextIsSelectable(true);
+        tv.setMovementMethod(ScrollingMovementMethod.getInstance());
+        int pad = (int) (16 * d);
+        tv.setPadding(pad, pad, pad, pad);
+
+        ScrollView sv = new ScrollView(act);
+        sv.setFillViewport(true);
+        sv.addView(tv, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        /* 短内容按内容高度；长 notes 才锁到 420dp 开始滚，不会顶满全屏 */
+        int h = m.length() > 700 ? (int) (420 * d) : ViewGroup.LayoutParams.WRAP_CONTENT;
+        final LinearLayout box = new LinearLayout(act);
+        box.addView(sv, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, h));
+        b.setView(box);
         if (apk != null && apkName != null) {
             b.setPositiveButton(L.t("download"),
                     new DialogInterface.OnClickListener() {
