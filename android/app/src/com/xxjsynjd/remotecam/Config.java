@@ -34,6 +34,24 @@ public class Config {
     public String rotation() { return sp.getString("rotation", "auto"); }
     public void setRotation(String r) { sp.edit().putString("rotation", r).apply(); }
 
+    /** 画面来源：cam = 摄像头（默认）；dvd = 文件夹里的视频文件（当虚拟摄像头用） */
+    public String source() {
+        String v = sp.getString("source", "cam");
+        return (v == null || v.trim().length() == 0) ? "cam" : v.trim();
+    }
+
+    public void setSource(String v) { sp.edit().putString("source", v == null ? "cam" : v.trim()).apply(); }
+
+    /** DVD 视频来源的文件夹（默认 /sdcard/CamStream/videos） */
+    public String dvdDir() {
+        String d = sp.getString("dvddir", "");
+        return (d == null || d.trim().length() == 0) ? "/sdcard/CamStream/videos" : d.trim();
+    }
+
+    public void setDvdDir(String d) {
+        sp.edit().putString("dvddir", d == null ? "" : d.trim()).apply();
+    }
+
     /** 帧率上限 */
     public int maxFps() { return sp.getInt("maxfps", 15); }
     public void setMaxFps(int f) { sp.edit().putInt("maxfps", f).apply(); }

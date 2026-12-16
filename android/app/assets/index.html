@@ -145,7 +145,13 @@
         <select id="cam">
           <option value="0" data-t="camBack">后摄（id 0）</option>
           <option value="1" data-t="camFront">前摄（id 1）</option>
+          <option value="dvd">DVD 视频（文件夹）</option>
         </select>
+      </div>
+      <div class="row">
+        <label>视频文件夹</label>
+        <input id="dvdDir" type="text" spellcheck="false" style="flex:1;min-width:120px">
+        <button id="dvdPick" style="background:#21262d;margin-left:6px">浏览</button>
       </div>
       <div class="row">
         <label data-t="res">分辨率</label>
@@ -591,7 +597,8 @@ function refresh(){
 
     if(!cfgLoaded){
       ensureCamOption(j.camera);
-      document.getElementById("cam").value = String(j.camera);
+      document.getElementById("cam").value = (j.source === "dvd") ? "dvd" : String(j.camera);
+      if (j.dvddir) document.getElementById("dvdDir").value = j.dvddir;
       document.getElementById("preset").value = j.preset;
       document.getElementById("quality").value = j.quality;
       document.getElementById("port").value = j.port;
@@ -664,8 +671,12 @@ document.getElementById("setWpassBtn").onclick = function(){
 };
 
 function applyCfgSend(){
+  var camSel = document.getElementById("cam").value;
+  var isDvd = camSel === "dvd";
   var q = new URLSearchParams({
-    cam: document.getElementById("cam").value,
+    cam: isDvd ? "" : camSel,
+    source: isDvd ? "dvd" : "cam",
+    dvddir: document.getElementById("dvdDir").value || "",
     preset: document.getElementById("preset").value,
     quality: document.getElementById("quality").value,
     mode: document.getElementById("mode").value,
@@ -791,6 +802,12 @@ document.getElementById("bFreeze").onclick   = function(){ ctl("freeze"); };
 document.getElementById("bUnfreeze").onclick = function(){ ctl("unfreeze"); };
 document.getElementById("bZoomOut").onclick  = function(){ ctl("zoomout", "0.5"); };
 document.getElementById("bZoomIn").onclick   = function(){ ctl("zoomin", "0.5"); };
+document.getElementById("dvdPick").onclick = function(){
+  api("/api/pickfolder").then(function(r){ return r.text(); }).then(function(t){
+    alert(t || "已把文件夹选择器调到平板上，请在设备上选目录");
+  }).catch(function(){ alert("请求失败：服务无响应"); });
+};
+
 document.getElementById("bZoomSet").onclick  = function(){ ctl("zoom", document.getElementById("zoomVal").value); };
 document.getElementById("bShot").onclick     = function(){
   ctl("shot");

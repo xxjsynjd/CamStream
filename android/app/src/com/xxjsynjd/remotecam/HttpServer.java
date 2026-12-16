@@ -55,6 +55,11 @@ public class HttpServer {
         /** 核销一次性令牌（重置口令用） */
         boolean guardConsume(String token);
         String applyConfig(String cam, String preset, String quality, String port,
+                          String mode, String fps, String rot, String source, String dvdDir);
+
+        void pickFolder();
+
+        String applyConfig(String cam, String preset, String quality, String port,
                           String mode, String fps, String rot);
         String logTail(int maxChars);
         boolean requestStop();
@@ -833,6 +838,16 @@ public class HttpServer {
                 String res = host.setCamPass(param(query, "new"),
                         "1".equals(param(query, "clear")));
                 send(s, "application/json; charset=utf-8", res.getBytes("UTF-8"), true);
+            } else if ("/api/pickfolder".equals(route)) {
+                /* 让 APP 弹系统文件夹选择器（选完自己写进 Config，网页点「应用」生效） */
+                if (!CamManifest.declared(manif, null) && !WebAuth.check(webTok) && !host.checkCamPass(camPass)) {
+                    send(s, "application/json; charset=utf-8",
+                            "{\"error\":\"manifest required\"}".getBytes("UTF-8"), true);
+                    return;
+                }
+                host.pickFolder();
+                send(s, "text/plain; charset=utf-8",
+                        "已把文件夹选择器调到平板上，请在设备上选目录".getBytes("UTF-8"), true);
             } else if ("/api/config".equals(route)) {
                 // 通道关：改配置必须「清单声明 + 已配对签名」，两者缺一不可
                 if (!CamManifest.declared(manif, null) && !WebAuth.check(webTok)) {
@@ -865,7 +880,10 @@ public class HttpServer {
                 String mode = param(query, "mode");
                 String fps = param(query, "fps");
                 String rot = param(query, "rot");
-                String res = host.applyConfig(cam, preset, quality, port, mode, fps, rot);
+                String source = param(query, "source");
+                String dvdDir = param(query, "dvddir");
+                String res = host.applyConfig(cam, preset, quality, port, mode, fps, rot,
+                        source, dvdDir);
                 send(s, "application/json; charset=utf-8", res.getBytes("UTF-8"), true);
             } else {
                 send(s, "text/plain; charset=utf-8",

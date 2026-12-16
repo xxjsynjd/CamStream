@@ -235,7 +235,13 @@ public class CameraServerService extends Service implements HttpServer.Host {
         }
     }
 
+    private VideoSource dvd;
+    private volatile long lastDvdAt;
+    private volatile String dvdName = "";
+
     private void startCamera() {
+        if ("dvd".equals(cfg.source())) { startDvd(); return; }
+        if (dvd != null) { dvd.stop(); dvd = null; }
         int[] want = Config.presetSize(cfg.preset());
         int[] size = CameraCore.pickSize(this, cfg.cameraId(), want[0], want[1], cfg.mode());
         DiagLog.log("启动采集 cam=" + cfg.cameraId() + " 请求 " + want[0] + "x" + want[1]
@@ -255,6 +261,29 @@ public class CameraServerService extends Service implements HttpServer.Host {
                         }
                     }
                 });
+    }
+
+    /** 视频文件来源：和摄像头互斥，帧同样进 latest/seq，/video 不用改 */
+    private void startDvd() {
+        if (dvd == null) {
+            dvd = new VideoSource(new VideoSource.Listener() {
+                @Override public void onFrame(byte[] jpeg) {
+                    latest = jpeg;
+                    seq++;
+                    lastDvdAt = System.currentTimeMillis();
+                }
+                @Override public void onFile(String name, int index, int total) {
+                    dvdName = name;
+                    DiagLog.log("DVD 当前文件 (" + (index + 1) + "/" + total + ")：" + name);
+                }
+                @Override public void onError(String why) { DiagLog.log("DVD：" + why); }
+            });
+        }
+        int rot = 0;
+        try { rot = Integer.parseInt(cfg.rotation()); } catch (Exception ignored) { }
+        DiagLog.log("启动 DVD 视频来源 目录 " + cfg.dvdDir() + " 质量 " + cfg.quality()
+                + " 帧率上限 " + cfg.maxFps() + " 旋转 " + rot);
+        dvd.start(cfg.dvdDir(), cfg.quality(), cfg.maxFps(), rot);
     }
 
     private synchronized void restartCamera(String why) {
@@ -282,8 +311,9 @@ public class CameraServerService extends Service implements HttpServer.Host {
                         break;
                     }
                     if (!running || stopping || camera.isUserStopped()) continue;
-                    long last = camera.getLastFrameAt();
+                    long last = "dvd".equals(cfg.source()) ? lastDvdAt : camera.getLastFrameAt();
                     long idle = System.currentTimeMillis() - Math.max(last, startedAt);
+                    if ("dvd".equals(cfg.source()) && lastDvdAt == 0) continue;
                     if (idle > STALL_MS && consecutiveErrors == 0) {
                         DiagLog.log("看门狗：已 " + (idle / 1000) + " 秒无新帧，重开采集");
                         restartCamera("无帧超时");
@@ -382,6 +412,17 @@ public class CameraServerService extends Service implements HttpServer.Host {
         return fpsValue;
     }
 
+    /** 网页点「浏览」→ 把系统文件夹选择器调到平板上 */
+    public void pickFolder() {
+        try {
+            Intent it = new Intent(this, PickFolderActivity.class);
+            it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(it);
+        } catch (Throwable t) {
+            DiagLog.log("打开文件夹选择器失败：" + t);
+        }
+    }
+
     @Override
     public Player player() {
         if (player == null) player = Player.get(this);
@@ -417,6 +458,9 @@ public class CameraServerService extends Service implements HttpServer.Host {
                 + "\"frozen\":" + frozen + ","
                 + "\"recording\":" + recording + ","
                 + "\"holding\":" + camera.isHolding() + ","
+                + "\"source\":\"" + cfg.source() + "\","
+                + "\"dvddir\":\"" + cfg.dvdDir().replace("\\", "").replace("\"", "") + "\","
+                + "\"dvdfile\":\"" + dvdName.replace("\"", "") + "\","
                 + "\"presets\":[\"480p\",\"720p\",\"1080p\",\"max\"]"
                 + "}";
     }
@@ -654,12 +698,27 @@ public class CameraServerService extends Service implements HttpServer.Host {
 
     public String applyConfig(String cam, String preset, String quality, String port,
                               String mode, String fps, String rot) {
+        return applyConfig(cam, preset, quality, port, mode, fps, rot, null, null);
+    }
+
+    public String applyConfig(String cam, String preset, String quality, String port,
+                              String mode, String fps, String rot,
+                              final String source, final String dvdDir) {
         DiagLog.log("改配置 cam=" + cam + " preset=" + preset + " quality=" + quality
-                + " port=" + port + " mode=" + mode + " fps=" + fps + " rot=" + rot);
+                + " port=" + port + " mode=" + mode + " fps=" + fps + " rot=" + rot
+                + " source=" + source + " dvddir=" + dvdDir);
         boolean needRestartCam = false;
         boolean needRestartHttp = false;
 
-        if (cam != null && !cam.isEmpty()) {
+        if (source != null && !source.isEmpty() && !source.equals(cfg.source())) {
+            cfg.setSource(source);
+            needRestartCam = true;
+        }
+        if (dvdDir != null && !dvdDir.isEmpty() && !dvdDir.equals(cfg.dvdDir())) {
+            cfg.setDvdDir(dvdDir);
+            needRestartCam = true;
+        }
+        if (cam != null && !cam.isEmpty() && !"dvd".equals(cfg.source())) {
             int v = Integer.parseInt(cam.trim());
             if (v != cfg.cameraId()) {
                 cfg.setCameraId(v);
@@ -712,7 +771,8 @@ public class CameraServerService extends Service implements HttpServer.Host {
 
         return "{\"ok\":true,\"camera\":" + cfg.cameraId()
                 + ",\"preset\":\"" + cfg.preset() + "\",\"quality\":" + cfg.quality()
-                + ",\"port\":" + cfg.port() + "}";
+                + ",\"port\":" + cfg.port()
+                + ",\"source\":\"" + cfg.source() + "\"" + "}";
     }
 
     // ---------------- 系统锁屏验证（重置口令） ----------------
