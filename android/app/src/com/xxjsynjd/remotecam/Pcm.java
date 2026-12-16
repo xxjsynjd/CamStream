@@ -1,0 +1,323 @@
+package com.xxjsynjd.remotecam;
+
+import android.media.MediaCodec;
+import android.media.MediaExtractor;
+import android.media.MediaFormat;
+import java.io.File;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.ArrayDeque;
+
+/**
+ * PCM 播放引擎：自己解封装 + 解码成 PCM，绝不写 AudioTrack。
+ *
+ * 手机不出声 —— 声音只往 /api/audio 送，由 OBS 那边的插件当音频源放。
+ * 输出统一成 48 kHz / 双声道 / 16 bit 小端交错，插件端不用再重采样。
+ *
+ * 缓冲满了就丢最老的（没人拉流时按 1x 速度往前跑，进度不会卡住）；
+ * 音频线程只看这几个 volatile 字段，seek / 音量 / 暂停都是打标记不抢锁。
+ */
+public class Pcm {
+
+    public static final int RATE = 48000;
+    public static final int CH = 2;
+
+    private static final int MAX_FRAMES = RATE * 3;   /* 3 秒就够，别攒 */
+
+    private final File file;
+
+    private volatile boolean run = true;
+    private volatile boolean paused;
+    private volatile boolean eof;
+    private volatile long posMs;
+    private volatile long durMs;
+    private volatile long seekReq = -1;
+    private volatile float vol = 1f;
+
+    private final ArrayDeque<short[]> q = new ArrayDeque<short[]>();
+    private int qFrames;
+    private long dropFrames;
+
+    private final Runnable onEof;
+    private Thread th;
+
+    public Pcm(File f, Runnable eofCallback) {
+        file = f;
+        onEof = eofCallback;
+    }
+
+    public void start() {
+        th = new Thread(new Runnable() {
+            @Override public void run() { loop(); }
+        }, "pcm-" + file.getName());
+        th.start();
+    }
+
+    public void close() {
+        run = false;
+        Thread t = th;
+        if (t != null) {
+            try { t.join(300); } catch (Throwable ignored) { }
+        }
+        th = null;
+    }
+
+    public void pause(boolean p) { paused = p; }
+    public boolean isPaused() { return paused; }
+    public void setVolume(int v) { vol = Math.max(0, Math.min(100, v)) / 100f; }
+    public void seek(long ms) { seekReq = Math.max(0, ms); }
+    public long posMs() { return posMs; }
+    public long durMs() { return durMs; }
+    public boolean eof() { return eof; }
+    public long dropped() { return dropFrames; }
+
+    /** 扔掉积压：新客户端接进来时先清空，免得一上来先播 3 秒旧数据 */
+    public synchronized void discard() {
+        q.clear();
+        qFrames = 0;
+        notifyAll();
+    }
+
+    /** 取一帧（CH 声道）音频，最多等 waitMs；没数据返回 null */
+    public synchronized short[] take(int frames, int waitMs) {
+        long end = System.currentTimeMillis() + Math.max(0, waitMs);
+        while (qFrames < frames) {
+            if (eof || !run) break;
+            long left = end - System.currentTimeMillis();
+            if (left <= 0) break;
+            try { wait(left); } catch (Throwable ignored) { }
+        }
+        if (qFrames <= 0) return null;
+        int n = Math.min(frames, qFrames);
+        short[] out = new short[n * CH];
+        int got = 0;
+        while (got < n) {
+            short[] head = q.poll();
+            if (head == null) break;
+            int take = Math.min(head.length / CH, n - got);
+            System.arraycopy(head, 0, out, got * CH, take * CH);
+            if (take < head.length / CH) {
+                int rest = head.length - take * CH;
+                short[] tail = new short[rest];
+                System.arraycopy(head, take * CH, tail, 0, rest);
+                q.offerFirst(tail);
+            }
+            got += take;
+        }
+        qFrames -= got;
+        notifyAll();
+        if (got == 0) return null;
+        if (got < n) {
+            short[] trim = new short[got * CH];
+            System.arraycopy(out, 0, trim, 0, got * CH);
+            return trim;
+        }
+        return out;
+    }
+
+    private synchronized void push(short[] buf) {
+        int frames = buf.length / CH;
+        q.offer(buf);
+        qFrames += frames;
+        while (qFrames > MAX_FRAMES && !q.isEmpty()) {
+            short[] old = q.poll();
+            if (old == null) break;
+            qFrames -= old.length / CH;
+            dropFrames += old.length / CH;
+        }
+        notifyAll();
+    }
+
+    /* ---------------- 解码 ---------------- */
+
+    private void loop() {
+        MediaExtractor ex = null;
+        MediaCodec dec = null;
+        try {
+            ex = new MediaExtractor();
+            ex.setDataSource(file.getAbsolutePath());
+            int track = -1;
+            MediaFormat fmt = null;
+            for (int i = 0; i < ex.getTrackCount(); i++) {
+                MediaFormat mf = ex.getTrackFormat(i);
+                String mime = mf.getString(MediaFormat.KEY_MIME);
+                if (mime != null && mime.startsWith("audio/")) {
+                    track = i;
+                    fmt = mf;
+                    break;
+                }
+            }
+            if (track < 0) { DiagLog.log("没有音轨：" + file.getName()); eof = true; fireEof(); return; }
+            ex.selectTrack(track);
+            durMs = fmt.containsKey(MediaFormat.KEY_DURATION)
+                    ? fmt.getLong(MediaFormat.KEY_DURATION) / 1000 : 0;
+
+            String mime = fmt.getString(MediaFormat.KEY_MIME);
+            int srcRate = fmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)
+                    ? fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE) : 44100;
+            int srcCh = fmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)
+                    ? fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT) : CH;
+            dec = MediaCodec.createDecoderByType(mime);
+            dec.configure(fmt, null, null, 0);
+            dec.start();
+            DiagLog.log("解码：" + file.getName() + " " + srcRate + "Hz/" + srcCh + "ch");
+
+            MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+            boolean inDone = false, outDone = false;
+            double carry = 0;                    /* 重采样相位：负值表示跨块 */
+            float[] prev = new float[CH];
+            long framesOut = 0;
+            long wallBase = System.currentTimeMillis();
+
+            while (run && !outDone) {
+                long sk = seekReq;
+                if (sk >= 0) {
+                    seekReq = -1;
+                    try {
+                        ex.seekTo(sk * 1000, MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
+                        dec.flush();
+                    } catch (Throwable t) { DiagLog.log("seek 失败：" + t); }
+                    synchronized (this) { q.clear(); qFrames = 0; }
+                    inDone = false;
+                    carry = 0;
+                    prev[0] = prev[1] = 0;
+                    framesOut = 0;
+                    wallBase = System.currentTimeMillis();
+                    posMs = sk;
+                    DiagLog.log("跳到 " + (sk / 1000) + "s：" + file.getName());
+                }
+
+                if (paused) {
+                    try { Thread.sleep(60); } catch (Throwable ignored) { }
+                    continue;
+                }
+
+                if (!inDone) {
+                    int iq = dec.dequeueInputBuffer(8000);
+                    if (iq >= 0) {
+                        ByteBuffer ib = dec.getInputBuffer(iq);
+                        int sz = ib == null ? -1 : ex.readSampleData(ib, 0);
+                        if (sz < 0) {
+                            dec.queueInputBuffer(iq, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM);
+                            inDone = true;
+                        } else {
+                            dec.queueInputBuffer(iq, 0, sz, ex.getSampleTime(), 0);
+                            ex.advance();
+                        }
+                    }
+                }
+
+                int oi = dec.dequeueOutputBuffer(info, 8000);
+                if (oi >= 0) {
+                    ByteBuffer ob = dec.getOutputBuffer(oi);
+                    if (ob != null && info.size > 0) {
+                        ob.position(info.offset);
+                        ob.limit(info.offset + info.size);
+                        short[] s = toShorts(ob);
+                        int n = s.length / srcCh;
+                        if (n > 0) {
+                            short[] out = resample(s, n, srcCh, srcRate, prev, carry);
+                            /* carry 的更新在 resample 里通过数组回写 */
+                            carry = carryPhase[0];
+                            if (out.length > 0) {
+                                applyVol(out);
+                                push(out);
+                                framesOut += out.length / CH;
+                                posMs = (long) (framesOut * 1000L / RATE);
+                                /* 按 1x 实时速度产出：不然解码器几秒钟就把整首解完，
+                                   缓冲全被丢掉，进度也一路狂跑 */
+                                long due = wallBase + framesOut * 1000L / RATE;
+                                long nap = due - System.currentTimeMillis();
+                                if (nap > 2 && nap < 600) {
+                                    try { Thread.sleep(nap); } catch (Throwable ignored) { }
+                                }
+                            }
+                        }
+                    }
+                    boolean eos = (info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0;
+                    dec.releaseOutputBuffer(oi, false);
+                    if (eos) { outDone = true; }
+                }
+            }
+
+            posMs = durMs > 0 ? durMs : posMs;
+            eof = true;
+            DiagLog.log("播放完：" + file.getName() + "（丢帧 " + dropFrames + "）");
+            fireEof();
+        } catch (Throwable t) {
+            DiagLog.log("解码出错：" + t + " file=" + file.getName());
+            eof = true;
+        } finally {
+            try { if (dec != null) { dec.stop(); dec.release(); } } catch (Throwable ignored) { }
+            try { if (ex != null) ex.release(); } catch (Throwable ignored) { }
+        }
+    }
+
+    private void fireEof() {
+        if (onEof != null) {
+            try { onEof.run(); } catch (Throwable ignored) { }
+        }
+    }
+
+    private static short[] toShorts(ByteBuffer b) {
+        ByteBuffer le = b.duplicate().order(ByteOrder.LITTLE_ENDIAN);
+        short[] s = new short[le.remaining() / 2];
+        le.asShortBuffer().get(s);
+        return s;
+    }
+
+    /* resample 的相位要通过 carryPhase[0] 传回调用处 */
+    private final double[] carryPhase = new double[1];
+
+    /**
+     * 任意采样率 / 声道 → 48 kHz 双声道，线性插值。
+     * prev 存上一块最后两个声道值，carry 是相位（负数表示要借用 prev）。
+     */
+    private short[] resample(short[] src, int n, int ch, int rate,
+                             float[] prev, double carryIn) {
+        if (n <= 0) { carryPhase[0] = carryIn; return new short[0]; }
+        double step = (double) rate / RATE;
+        double p = carryIn;                       /* <0 表示从 prev 起步 */
+        int maxOut = (int) ((n - p) / step) + 2;
+        short[] out = new short[Math.max(0, maxOut) * CH];
+        int o = 0;
+        for (int k = 0; k < maxOut; k++) {
+            int i0 = (int) Math.floor(p);
+            float fr = (float) (p - i0);
+            for (int c = 0; c < CH; c++) {
+                float a, b;
+                if (i0 < 0) { a = prev[c]; b = chSample(src, 0, ch, c); }
+                else if (i0 >= n - 1) { a = chSample(src, n - 1, ch, c); b = a; }
+                else { a = chSample(src, i0, ch, c); b = chSample(src, i0 + 1, ch, c); }
+                out[o++] = (short) (a + (b - a) * fr);
+            }
+            p += step;
+            if (p >= n) break;
+        }
+        /* 记下最后两个真实样本，下一块插值时用；相位换成相对下一块的负数 */
+        if (n >= 1) {
+            for (int c = 0; c < CH; c++) prev[c] = chSample(src, n - 1, ch, c);
+        }
+        carryPhase[0] = p - n;
+        return o == out.length ? out : trim(out, o);
+    }
+
+    private static float chSample(short[] s, int frame, int ch, int c) {
+        if (ch == 1) return s[frame];
+        if (ch == 2) return s[frame * 2 + c];
+        /* 多声道：取前两路，其余忽略 */
+        return s[frame * ch + Math.min(c, ch - 1)];
+    }
+
+    private static short[] trim(short[] a, int n) {
+        short[] r = new short[n];
+        System.arraycopy(a, 0, r, 0, n);
+        return r;
+    }
+
+    private void applyVol(short[] buf) {
+        float v = vol;
+        if (v >= 0.999f) return;
+        for (int i = 0; i < buf.length; i++) buf[i] = (short) (buf[i] * v);
+    }
+}

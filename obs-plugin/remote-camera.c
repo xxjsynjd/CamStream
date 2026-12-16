@@ -149,6 +149,12 @@ struct rc_data {
 	pthread_mutex_t sock_lock;
 	rc_sock_t cur_fd;
 	rc_sock_t cur_log_fd;
+	rc_sock_t cur_audio_fd;
+
+	pthread_t audio_thread;
+	bool audio_thread_valid;
+	volatile bool audio_on;
+	volatile double audio_gain;
 
 	/* 引用计数：源销毁后线程可能还在收尾（getaddrinfo/select 里），
 	   用计数保证 ctx 不会在它们手里被释放，同时销毁路径不必 join 等它们。 */
@@ -233,6 +239,37 @@ static bool rc_untrack_fd(struct rc_data *ctx, rc_sock_t fd, bool is_log)
  * recv 使用的 SOCKET，winsock 会先释放内部结构，recv 侧再访问它就是访问
  * 已释放内存 —— 表现正好是「切摄像头一秒钟 OBS 进程直接消失」。shutdown
  * 已经足够唤醒阻塞的 recv（Linux/Android 上更是只有它才行）。 */
+static void rc_track_audio(struct rc_data *ctx, rc_sock_t fd)
+{
+	pthread_mutex_lock(&ctx->sock_lock);
+	ctx->cur_audio_fd = fd;
+	pthread_mutex_unlock(&ctx->sock_lock);
+}
+
+static bool rc_untrack_audio(struct rc_data *ctx, rc_sock_t fd)
+{
+	bool mine;
+	pthread_mutex_lock(&ctx->sock_lock);
+	mine = (ctx->cur_audio_fd == fd);
+	if (mine)
+		ctx->cur_audio_fd = RC_INVALID_SOCK;
+	pthread_mutex_unlock(&ctx->sock_lock);
+	return mine;
+}
+
+static void rc_kill_audio(struct rc_data *ctx)
+{
+	pthread_mutex_lock(&ctx->sock_lock);
+	if (ctx->cur_audio_fd != RC_INVALID_SOCK) {
+#ifdef _WIN32
+		shutdown(ctx->cur_audio_fd, SD_BOTH);
+#else
+		shutdown(ctx->cur_audio_fd, SHUT_RDWR);
+#endif
+	}
+	pthread_mutex_unlock(&ctx->sock_lock);
+}
+
 static void rc_kill_fd(struct rc_data *ctx, bool is_log)
 {
 	pthread_mutex_lock(&ctx->sock_lock);
@@ -1674,6 +1711,161 @@ static const char *rc_get_name(void *unused)
 	return "Camera Streaming Service";
 }
 
+/* 每块 1024 帧（48k/2ch/16bit = 4096 字节），约 21 ms */
+#define RC_AUDIO_CHUNK 4096
+
+static void rc_audio_push(struct rc_data *ctx, uint8_t *p, int bytes)
+{
+	pthread_mutex_lock(&ctx->lock);
+	obs_source_t *src = ctx->source;
+	pthread_mutex_unlock(&ctx->lock);
+	if (!src)
+		return;
+	int frames = bytes / 4;
+	if (frames <= 0)
+		return;
+
+	short *sm = (short *)p;
+	double g = ctx->audio_gain;
+	if (g <= 0.0)
+		return;
+	if (g != 1.0) {
+		for (int i = 0; i < frames * 2; i++) {
+			double v = sm[i] * g;
+			if (v > 32767.0) v = 32767.0;
+			if (v < -32768.0) v = -32768.0;
+			sm[i] = (short)v;
+		}
+	}
+
+	struct obs_source_audio a;
+	memset(&a, 0, sizeof(a));
+	a.data[0] = p;
+	a.frames = (uint32_t)frames;
+	a.speakers = SPEAKERS_STEREO;
+	a.format = AUDIO_FORMAT_16BIT;
+	a.samples_per_sec = 48000;
+	a.timestamp = os_gettime_ns();
+	obs_source_output_audio(src, &a);
+}
+
+/* 拉 /api/audio 裸 PCM 的常驻线程：audio_on 决定连不连 */
+static void *rc_audio_thread(void *param)
+{
+	struct rc_data *ctx = (struct rc_data *)param;
+	uint8_t *buf = (uint8_t *)malloc(RC_AUDIO_CHUNK * 4);
+	uint8_t *hdr = (uint8_t *)malloc(RC_AUDIO_CHUNK);
+	if (!buf || !hdr) {
+		free(buf);
+		free(hdr);
+		rc_release(ctx);
+		return NULL;
+	}
+
+	while (ctx->running) {
+		if (!ctx->audio_on) {
+			rc_nap_log(ctx, 300);
+			continue;
+		}
+
+		char host[300], path[300];
+		int port = 0;
+		bool is_http = true, tls = false;
+		if (rc_parse_url(ctx->url, &is_http, &tls, host, sizeof(host), &port,
+				 path, sizeof(path)) != 0 || !is_http) {
+			rc_nap_log(ctx, 1000);
+			continue;
+		}
+
+		rc_sock_t fd = rc_connect(ctx, host, port, ctx->timeout_s, false);
+		if (fd == RC_INVALID_SOCK) {
+			rc_nap_log(ctx, 1000);
+			continue;
+		}
+		rc_track_audio(ctx, fd);
+		if (tls && !rc_tls_attach(fd, host)) {
+			rc_untrack_audio(ctx, fd);
+			RC_CLOSE(fd);
+			rc_nap_log(ctx, 2000);
+			continue;
+		}
+
+		char req[8192];
+		int n = snprintf(req, sizeof(req),
+				 "GET /api/audio HTTP/1.0\r\n"
+				 "Host: %s:%d\r\n"
+				 "User-Agent: obs-remote-camera/1.0\r\n"
+				 "Accept: audio/L16\r\n"
+				 "%s%s"
+				 "Connection: close\r\n\r\n",
+				 host, port, rc_manifest_header(), rc_pair_headers("/api/audio"));
+		if (n <= 0 || rc_io_wr(fd, req, (size_t)n) != n) {
+			rc_untrack_audio(ctx, fd);
+			rc_tls_detach(fd);
+			RC_CLOSE(fd);
+			rc_nap_log(ctx, 1000);
+			continue;
+		}
+
+		int hlen = 0, ok = 0;
+		while (ctx->running && ctx->audio_on) {
+			if (hlen >= RC_AUDIO_CHUNK - 1)
+				break;
+			rc_ssize_t r = rc_io_rd(fd, hdr + hlen, RC_AUDIO_CHUNK - 1 - hlen);
+			if (r <= 0)
+				break;
+			hlen += (int)r;
+			hdr[hlen] = 0;
+			if (strstr((char *)hdr, "\r\n\r\n")) {
+				ok = 1;
+				break;
+			}
+		}
+		if (!ok) {
+			rc_untrack_audio(ctx, fd);
+			rc_tls_detach(fd);
+			RC_CLOSE(fd);
+			rc_nap_log(ctx, 1000);
+			continue;
+		}
+		char *body = strstr((char *)hdr, "\r\n\r\n");
+		if (body) {
+			body += 4;
+			int bl = (int)(hlen - (body - (char *)hdr));
+			if (bl >= 4) {
+				int use = bl - (bl % 4);
+				rc_audio_push(ctx, (uint8_t *)body, use);
+			}
+		}
+
+		blog(LOG_INFO, "[remote-camera] 音频流已连上 %s:%d", host, port);
+		int have = 0;
+		uint64_t bytes = 0;
+		while (ctx->running && ctx->audio_on) {
+			rc_ssize_t r = rc_io_rd(fd, buf + have, (size_t)(RC_AUDIO_CHUNK * 4 - have));
+			if (r <= 0)
+				break;
+			have += (int)r;
+			bytes += (size_t)r;
+			while (have >= RC_AUDIO_CHUNK) {
+				rc_audio_push(ctx, buf, RC_AUDIO_CHUNK);
+				memmove(buf, buf + RC_AUDIO_CHUNK, (size_t)(have - RC_AUDIO_CHUNK));
+				have -= RC_AUDIO_CHUNK;
+			}
+		}
+		blog(LOG_INFO, "[remote-camera] 音频流断开（收到 %.1f KB）", bytes / 1024.0);
+
+		rc_untrack_audio(ctx, fd);
+		rc_tls_detach(fd);
+		RC_CLOSE(fd);
+	}
+
+	free(buf);
+	free(hdr);
+	rc_release(ctx);
+	return NULL;
+}
+
 static void *rc_create(obs_data_t *settings, obs_source_t *source)
 {
 	blog(LOG_INFO, "[remote-camera][UI] create 进");
@@ -1685,6 +1877,14 @@ static void *rc_create(obs_data_t *settings, obs_source_t *source)
 	ctx->refs = 1; /* 源自己这一份 */
 	ctx->cur_fd = RC_INVALID_SOCK;
 	ctx->cur_log_fd = RC_INVALID_SOCK;
+	ctx->cur_audio_fd = RC_INVALID_SOCK;
+	ctx->audio_gain = 1.0;
+	ctx->audio_on = obs_data_get_bool(settings, "audio_feed");
+	{
+		double g = obs_data_get_double(settings, "audio_gain");
+		if (g > 0.0)
+			ctx->audio_gain = g;
+	}
 	ctx->scale_denom = 2;
 	ctx->timeout_s = 5;
 
@@ -1712,6 +1912,16 @@ static void *rc_create(obs_data_t *settings, obs_source_t *source)
 		blog(LOG_ERROR, "[remote-camera] 日志线程创建失败");
 	}
 
+	rc_retain(ctx);
+	if (pthread_create(&ctx->audio_thread, NULL, rc_audio_thread, ctx) == 0) {
+		ctx->audio_thread_valid = true;
+		blog(LOG_INFO, "[remote-camera] 音频线程已创建（%s）",
+		     ctx->audio_on ? "开启，去拉 /api/audio" : "待命");
+	} else {
+		rc_release(ctx);
+		blog(LOG_ERROR, "[remote-camera] 音频线程创建失败");
+	}
+
 	obs_source_update(source, settings);
 	blog(LOG_INFO, "[remote-camera][UI] create 出");
 	return ctx;
@@ -1726,10 +1936,12 @@ static void rc_destroy(void *data)
 	   线程若还卡在 getaddrinfo/select 里，它自己会带着引用退场；
 	   最后放完引用的人负责 free —— UI 线程在这里是毫秒级返回的。 */
 	ctx->log_wanted = false;
+	ctx->audio_on = false;
 	ctx->active = false;
 	ctx->running = false;
 	rc_kill_fd(ctx, true);
 	rc_kill_fd(ctx, false);
+	rc_kill_audio(ctx);
 
 	pthread_mutex_lock(&ctx->lock);
 	ctx->doomed = true;
@@ -1781,6 +1993,16 @@ static void rc_update(void *data, obs_data_t *settings)
 
 	ctx->log_err_only = obs_data_get_bool(settings, "log_err_only");
 
+	bool want_audio = obs_data_get_bool(settings, "audio_feed");
+	double gain = obs_data_get_double(settings, "audio_gain");
+	ctx->audio_gain = gain > 0.0 ? gain : 1.0;
+	if (want_audio != ctx->audio_on) {
+		ctx->audio_on = want_audio;
+		rc_kill_audio(ctx);
+		blog(LOG_INFO, "[remote-camera] %s手机音频输出",
+		     want_audio ? "已开启" : "已关闭");
+	}
+
 	bool want_log = obs_data_get_bool(settings, "log_feed");
 	if (want_log != ctx->log_wanted) {
 		ctx->log_wanted = want_log;
@@ -1807,6 +2029,8 @@ static void rc_save(void *data, obs_data_t *settings)
 	obs_data_set_string(settings, "url", ctx->url);
 	obs_data_set_bool(settings, "log_feed", ctx->log_wanted);
 	obs_data_set_bool(settings, "log_err_only", ctx->log_err_only);
+	obs_data_set_bool(settings, "audio_feed", ctx->audio_on);
+	obs_data_set_double(settings, "audio_gain", ctx->audio_gain);
 }
 
 static void rc_get_defaults(obs_data_t *settings)
@@ -1822,6 +2046,8 @@ static void rc_get_defaults(obs_data_t *settings)
 	obs_data_set_default_string(settings, "cfg_rot", "");
 	obs_data_set_default_bool(settings, "log_feed", false);
 	obs_data_set_default_bool(settings, "log_err_only", false);
+	obs_data_set_default_bool(settings, "audio_feed", true);
+	obs_data_set_default_double(settings, "audio_gain", 1.0);
 }
 
 static obs_properties_t *rc_get_properties(void *data)
@@ -1841,6 +2067,13 @@ static obs_properties_t *rc_get_properties(void *data)
 	obs_properties_add_bool(
 		props, "log_err_only",
 		rc_tr("只输出错误（过滤掉状态类日志，只看报错/异常/失败/看门狗）"));
+
+	obs_properties_add_bool(
+		props, "audio_feed",
+		rc_tr("接收手机音频（/api/audio 裸 PCM 48k 立体声）→ 当本源的声音，手机自己不发声"));
+	obs_properties_add_float_slider(
+		props, "audio_gain",
+		rc_tr("音频增益（1.0 原音量，0.0 静音）"), 0.0, 4.0, 0.05);
 
 	obs_property_t *scale = obs_properties_add_list(
 		props, "scale", rc_tr("解码缩放"),
@@ -1958,7 +2191,7 @@ static uint32_t rc_get_height(void *data)
 struct obs_source_info remote_camera_source = {
 	.id = RC_ID,
 	.type = OBS_SOURCE_TYPE_INPUT,
-	.output_flags = OBS_SOURCE_ASYNC_VIDEO,
+	.output_flags = OBS_SOURCE_ASYNC_VIDEO | OBS_SOURCE_AUDIO,
 	.get_name = rc_get_name,
 	.create = rc_create,
 	.destroy = rc_destroy,

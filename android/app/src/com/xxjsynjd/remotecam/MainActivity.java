@@ -120,7 +120,7 @@ public class MainActivity extends Activity {
         /* ---------------- 媒体播放器（主界面播放手机媒体） ---------------- */
         player = Player.get(this);
 
-        TextView plTitle = new TextView(this);
+        final TextView plTitle = new TextView(this);
         plTitle.setText("媒体播放器（" + cfg.playerDir() + "）");
         plTitle.setTextColor(Color.parseColor("#9AA3B2"));
         plTitle.setTextSize(13);
@@ -214,6 +214,39 @@ public class MainActivity extends Activity {
             }
         });
         root.addView(rescanBtn);
+
+        Button dirBtn = new Button(this);
+        dirBtn.setText("曲库文件夹");
+        dirBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                final android.widget.EditText ed = new android.widget.EditText(MainActivity.this);
+                ed.setSingleLine(true);
+                ed.setText(player.dirValue().length() > 0 ? player.dirValue() : cfg.playerDir());
+                ed.setSelection(ed.getText().length());
+                new android.app.AlertDialog.Builder(MainActivity.this)
+                        .setTitle("曲库文件夹")
+                        .setMessage("填目录绝对路径，例如 /sdcard/Music、/sdcard/Download、/storage/emulated/0/我的歌")
+                        .setView(ed)
+                        .setPositiveButton("确定", new android.content.DialogInterface.OnClickListener() {
+                            @Override public void onClick(android.content.DialogInterface d, int w) {
+                                final String path = ed.getText().toString().trim();
+                                player.setDir(path);
+                                new android.os.Handler(android.os.Looper.getMainLooper())
+                                        .postDelayed(new Runnable() {
+                                            @Override public void run() {
+                                                plTitle.setText("媒体播放器（" + player.dirValue()
+                                                        + "，共 " + player.count() + " 首）");
+                                                Toast.makeText(MainActivity.this,
+                                                        "曲库：" + player.count() + " 首", Toast.LENGTH_SHORT).show();
+                                            }
+                                        }, 300);
+                            }
+                        })
+                        .setNegativeButton("取消", null)
+                        .show();
+            }
+        });
+        root.addView(dirBtn);
 
         Button aclBtn = new Button(this);
         aclBtn.setText(L.t("aclManage"));

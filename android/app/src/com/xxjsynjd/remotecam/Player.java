@@ -1,11 +1,11 @@
 package com.xxjsynjd.remotecam;
 
 import android.content.Context;
-import android.media.MediaPlayer;
 import android.os.Handler;
 import android.os.Looper;
 
 import java.io.File;
+import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -13,9 +13,10 @@ import java.util.List;
 /**
  * 手机媒体播放器：APP / 网页 / CLI(camctl) 共用同一套控制面。
  *
- * 曲库＝一个目录里的音频/视频文件（默认 /sdcard/Music，空则退 /sdcard/Download）。
- * 所有对 MediaPlayer 的操作都 post 到主线程，避免 Looper 线程问题；
- * 读取状态只用 volatile 字段 + getCurrentPosition，跨线程安全。
+ * 曲库＝一个目录里的音频/视频文件（目录可自定义，默认 /sdcard/Music，空则退 /sdcard/Download）。
+ *
+ * 声音不出手机扬声器：解码成 PCM 后只往 /api/audio 送（OBS 插件拉走当音频源）。
+ * 没人拉流时按 1x 速度丢弃，进度照走，不会卡住。
  */
 public class Player {
 
@@ -37,12 +38,10 @@ public class Player {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final List<File> tracks = new ArrayList<File>();
 
-    private volatile MediaPlayer mp;
+    private volatile Pcm pcm;
     private volatile int idx = -1;
     private volatile int vol = 100;
     private volatile boolean playing;
-    private volatile boolean wantPlay;
-    private volatile long pendingSeekMs = -1;
     private volatile String dir = "";
 
     private Player(Context c) {
@@ -51,13 +50,15 @@ public class Player {
 
     /* ---------------- 曲库 ---------------- */
 
-    public synchronized void scan() {
-        String d = new Config(ctx).playerDir();
+    private File resolveDir(String d) {
         File f = new File(d);
-        if (!f.isDirectory()) {
-            File alt = new File("/sdcard/Download");
-            if (alt.isDirectory()) f = alt;
-        }
+        if (f.isDirectory()) return f;
+        File alt = new File("/sdcard/Download");
+        return alt.isDirectory() ? alt : f;
+    }
+
+    public synchronized void scan() {
+        File f = resolveDir(new Config(ctx).playerDir());
         dir = f.getAbsolutePath();
         tracks.clear();
         String[] names = f.list();
@@ -75,6 +76,24 @@ public class Player {
         if (idx >= tracks.size()) idx = tracks.isEmpty() ? -1 : 0;
         DiagLog.log("媒体库：" + tracks.size() + " 首 / " + dir);
     }
+
+    /** 换曲库目录（自定义文件夹）：存进配置 + 重扫 + 停掉当前曲 */
+    public void setDir(final String d) {
+        new Config(ctx).setPlayerDir(d == null ? "" : d.trim());
+        ui.post(new Runnable() {
+            @Override public void run() {
+                stop();
+                synchronized (Player.this) {
+                    idx = -1;
+                    dir = "";
+                }
+                scan();
+                DiagLog.log("曲库目录改为：" + dir);
+            }
+        });
+    }
+
+    public String dirValue() { return dir; }
 
     public synchronized int count() { return tracks.size(); }
 
@@ -95,12 +114,10 @@ public class Player {
     }
 
     private void release() {
-        MediaPlayer p = mp;
-        mp = null;
+        Pcm p = pcm;
+        pcm = null;
         playing = false;
-        if (p != null) {
-            try { p.reset(); p.release(); } catch (Throwable ignored) { }
-        }
+        if (p != null) p.close();
     }
 
     /** 起一首：i<0 表示保持当前曲目 */
@@ -113,60 +130,27 @@ public class Player {
                 if (i < 0 || i >= tracks.size()) i = 0;
                 release();
                 idx = i;
-                wantPlay = true;
-                pendingSeekMs = -1;
-                MediaPlayer p = new MediaPlayer();
-                p.setAudioStreamType(android.media.AudioManager.STREAM_MUSIC);
-                p.setOnPreparedListener(new MediaPlayer.OnPreparedListener() {
-                    @Override public void onPrepared(MediaPlayer m) {
-                        applyVolume(m);
-                        if (pendingSeekMs > 0) {
-                            try { m.seekTo((int) pendingSeekMs); } catch (Throwable ignored) { }
-                            pendingSeekMs = -1;
-                        }
-                        if (wantPlay) {
-                            try { m.start(); playing = true; } catch (Throwable t) { DiagLog.log("播放失败：" + t); }
-                        }
+                final Pcm p = new Pcm(tracks.get(i), new Runnable() {
+                    @Override public void run() {
+                        ui.post(new Runnable() {
+                            @Override public void run() { Player.this.next(); }
+                        });
                     }
                 });
-                p.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
-                    @Override public void onCompletion(MediaPlayer m) { next(); }
-                });
-                p.setOnErrorListener(new MediaPlayer.OnErrorListener() {
-                    @Override public boolean onError(MediaPlayer m, int what, int extra) {
-                        DiagLog.log("播放出错 what=" + what + " extra=" + extra + " file=" + trackName(idx));
-                        playing = false;
-                        return true;
-                    }
-                });
-                mp = p;
-                try {
-                    p.setDataSource(trackPath(i));
-                    p.prepareAsync();
-                    DiagLog.log("播放：" + trackName(i) + "（" + (i + 1) + "/" + tracks.size() + "）");
-                } catch (Throwable t) {
-                    DiagLog.log("打不开媒体：" + t);
-                    playing = false;
-                }
+                p.setVolume(vol);
+                pcm = p;
+                playing = true;
+                p.start();
+                DiagLog.log("播放：" + trackName(i) + "（" + (i + 1) + "/" + tracks.size() + "）");
             }
         });
-    }
-
-    private void applyVolume(MediaPlayer p) {
-        try {
-            float v = Math.max(0, Math.min(100, vol)) / 100f;
-            p.setVolume(v, v);
-        } catch (Throwable ignored) { }
     }
 
     public void pause() {
         ui.post(new Runnable() {
             @Override public void run() {
-                wantPlay = false;
-                MediaPlayer p = mp;
-                if (p != null && playing) {
-                    try { p.pause(); } catch (Throwable ignored) { }
-                }
+                Pcm p = pcm;
+                if (p != null) p.pause(true);
                 playing = false;
             }
         });
@@ -175,17 +159,17 @@ public class Player {
     public void resume() {
         ui.post(new Runnable() {
             @Override public void run() {
-                MediaPlayer p = mp;
+                Pcm p = pcm;
                 if (p == null) { play(-1); return; }
-                wantPlay = true;
-                try { p.start(); playing = true; } catch (Throwable ignored) { }
+                p.pause(false);
+                playing = true;
             }
         });
     }
 
     public void stop() {
         ui.post(new Runnable() {
-            @Override public void run() { wantPlay = false; release(); }
+            @Override public void run() { release(); }
         });
     }
 
@@ -212,39 +196,60 @@ public class Player {
     }
 
     public void seek(final long ms) {
-        ui.post(new Runnable() {
-            @Override public void run() {
-                MediaPlayer p = mp;
-                if (p == null) { pendingSeekMs = ms; return; }
-                try { p.seekTo((int) Math.max(0, ms)); } catch (Throwable ignored) { }
-            }
-        });
+        Pcm p = pcm;
+        if (p != null) p.seek(ms);
     }
 
     public void volume(final int v) {
         vol = Math.max(0, Math.min(100, v));
-        ui.post(new Runnable() {
-            @Override public void run() {
-                MediaPlayer p = mp;
-                if (p != null) applyVolume(p);
-            }
-        });
+        Pcm p = pcm;
+        if (p != null) p.setVolume(vol);
     }
 
     public int volumeValue() { return vol; }
 
+    /** PCM 流给 OBS 插件：48k/双声道/16bit LE，分块写出，断开即返回 */
+    public void audioStream(OutputStream out) {
+        boolean started = false;
+        Pcm first = pcm;
+        if (first != null) first.discard();
+        while (true) {
+            Pcm p = pcm;
+            if (p == null) {
+                if (started) break;
+                try { Thread.sleep(150); } catch (Throwable ignored) { }
+                continue;
+            }
+            short[] buf = p.take(Pcm.RATE / 20, 120);   /* 50ms 一块 */
+            if (buf == null) {
+                if (p.eof()) break;
+                continue;
+            }
+            byte[] b = new byte[buf.length * 2];
+            for (int i = 0; i < buf.length; i++) {
+                b[i * 2] = (byte) (buf[i] & 0xff);
+                b[i * 2 + 1] = (byte) ((buf[i] >> 8) & 0xff);
+            }
+            try {
+                out.write(b);
+                out.flush();
+                started = true;
+            } catch (Throwable t) {
+                return;
+            }
+        }
+    }
+
     /* ---------------- 状态 ---------------- */
 
     private long pos() {
-        MediaPlayer p = mp;
-        if (p == null) return 0;
-        try { return Math.max(0, p.getCurrentPosition()); } catch (Throwable t) { return 0; }
+        Pcm p = pcm;
+        return p == null ? 0 : p.posMs();
     }
 
     private long dur() {
-        MediaPlayer p = mp;
-        if (p == null) return 0;
-        try { return Math.max(0, p.getDuration()); } catch (Throwable t) { return 0; }
+        Pcm p = pcm;
+        return p == null ? 0 : p.durMs();
     }
 
     public String statusJson() {
@@ -255,7 +260,7 @@ public class Player {
             name = trackName(i);
             if (dir.length() == 0) scan();
         }
-        StringBuilder sb = new StringBuilder(160);
+        StringBuilder sb = new StringBuilder(170);
         sb.append("{\"ok\":true,\"idx\":").append(i)
           .append(",\"count\":").append(n)
           .append(",\"file\":\"").append(json(name)).append("\"")
@@ -264,6 +269,8 @@ public class Player {
           .append(",\"dur\":").append(dur())
           .append(",\"playing\":").append(playing)
           .append(",\"vol\":").append(vol)
+          .append(",\"rate\":").append(Pcm.RATE)
+          .append(",\"ch\":").append(Pcm.CH)
           .append("}");
         return sb.toString();
     }
@@ -287,7 +294,6 @@ public class Player {
         sb.append("]}");
         return sb.toString();
     }
-
 
     /* 给 APP 主界面定时刷新用的轻量读口 */
     public long posMs() { return pos(); }

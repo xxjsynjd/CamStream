@@ -366,6 +366,27 @@ public class HttpServer {
                 send(s, "text/plain; charset=utf-8",
                         ("token=" + wTok + "\ncert=" + Tls.fingerprint(host.context()) + "\n")
                                 .getBytes("UTF-8"), true);
+            } else if ("/api/audio".equals(route)) {
+                /* PCM 音频流：给 OBS 插件当音频源。48k/双声道/16bit LE，裸流无封装 */
+                boolean aRead = CamManifest.declared(manif, null) || WebAuth.check(webTok)
+                        || "127.0.0.1".equals(ip) || "::1".equals(ip);
+                Player apl = host.player();
+                if (apl == null || !aRead) {
+                    DiagLog.log("音频流被拒（" + (apl == null ? "player null" : "没清单") + "）：" + ip);
+                    send(s, "application/json; charset=utf-8",
+                            "{\"error\":\"manifest required\"}".getBytes("UTF-8"), true);
+                    return;
+                }
+                OutputStream aout = s.getOutputStream();
+                aout.write(("HTTP/1.0 200 OK\r\n"
+                        + "Content-Type: audio/L16;rate=" + Pcm.RATE + ";channels=" + Pcm.CH + "\r\n"
+                        + "Cache-Control: no-store\r\n"
+                        + "Connection: close\r\n\r\n").getBytes("UTF-8"));
+                aout.flush();
+                DiagLog.log("音频流开始 -> " + ip + " " + ua);
+                apl.audioStream(aout);
+                DiagLog.log("音频流结束 -> " + ip);
+                return;
             } else if ("/api/player/status".equals(route)
                     || "/api/player/list".equals(route)
                     || "/api/player/ctl".equals(route)) {
@@ -425,6 +446,7 @@ public class HttpServer {
                 else if ("seek".equals(a) && pms >= 0) pl.seek(pms);
                 else if ("vol".equals(a) && pv != Integer.MIN_VALUE) pl.volume(pv);
                 else if ("scan".equals(a)) pl.scan();
+                else if ("dir".equals(a)) pl.setDir(param(query, "d"));
                 DiagLog.log("播放控制 " + a + " <- " + ip);
                 send(s, "application/json; charset=utf-8",
                         pl.statusJson().getBytes("UTF-8"), true);

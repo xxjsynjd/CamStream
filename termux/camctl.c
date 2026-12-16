@@ -3745,11 +3745,30 @@ static int jstr_find(const char *j, const char *key, char *out, size_t n)
 	return 1;
 }
 
+static void url_enc(const char *in, char *out, size_t n)
+{
+	size_t o = 0;
+	static const char *hex = "0123456789ABCDEF";
+	for (const unsigned char *p = (const unsigned char *)in; *p && o + 4 < n; p++) {
+		unsigned char c = *p;
+		if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+		    || c == '/' || c == '.' || c == '-' || c == '_' || c == '~') {
+			out[o++] = (char)c;
+		} else {
+			out[o++] = '%';
+			out[o++] = hex[c >> 4];
+			out[o++] = hex[c & 15];
+		}
+	}
+	out[o] = 0;
+}
+
 static int cmd_media(int argc, char **argv)
 {
 	if (argc >= 2 && (!strcmp(argv[1], "help") || !strcmp(argv[1], "?"))) {
 		oputs("用法：camctl media                列出曲库（当前曲目标 *）\n"
 		      "      camctl media play <序号>  播放第 N 首（从 1 数）\n"
+		      "      camctl media dir <路径>  换曲库目录（/sdcard/Music、/storage/emulated/0/我的歌 都行）\n"
 		      "      camctl media next|prev|pause|resume|stop|scan|status\n");
 		return 0;
 	}
@@ -3783,6 +3802,17 @@ static int cmd_media(int argc, char **argv)
 			of("%s 第 %d 首\n", OKC("已切到："), k);
 			free(st);
 			return 0;
+		}
+		if (!strcmp(a, "dir")) {
+			if (argc < 3) { of("%s\n", ERC("用法：camctl media dir <目录绝对路径>")); free(st); return 2; }
+			char enc[512], qs2[640];
+			url_enc(argv[2], enc, sizeof enc);
+			snprintf(qs2, sizeof qs2, "a=dir&d=%s", enc);
+			char *r = pctl(qs2);
+			free(r);
+			free(st);
+			usleep(300000);
+			return cmd_media(1, NULL);
 		}
 		if (!strcmp(a, "next")) { char *r = pctl("a=next"); free(r); free(st); return 0; }
 		if (!strcmp(a, "prev")) { char *r = pctl("a=prev"); free(r); free(st); return 0; }
