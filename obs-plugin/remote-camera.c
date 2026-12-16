@@ -30,6 +30,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 #include <setjmp.h>
 #include <jpeglib.h>
 
@@ -2390,10 +2391,52 @@ static uint32_t rc_get_height(void *data)
 	return h;
 }
 
+/* 源列表图标：OBS_ICON_TYPE_CUSTOM 时由前端调这俩取路径，
+ * 深色主题用亮线条版、浅色主题用深线条版，两版都在 data 目录里。 */
+static char *rc_icon_lookup(const char *name)
+{
+	const char *pfx = getenv("PREFIX");
+	const char *home = getenv("HOME");
+	char buf[512];
+
+	/* 1) Termux 安装布局：$PREFIX/share/obs/obs-plugins/remote-camera/ */
+	if (pfx && *pfx) {
+		snprintf(buf, sizeof buf, "%s/share/obs/obs-plugins/remote-camera/%s", pfx, name);
+		if (access(buf, R_OK) == 0)
+			return bstrdup(buf);
+	}
+	/* 2) 用户级插件目录：~/.config/obs-studio/plugins/remote-camera/ */
+	if (home && *home) {
+		snprintf(buf, sizeof buf, "%s/.config/obs-studio/plugins/remote-camera/%s", home, name);
+		if (access(buf, R_OK) == 0)
+			return bstrdup(buf);
+	}
+	/* 3) 兜底写死 Termux 前缀，再退回 OBS 自己解析的模块目录 */
+	snprintf(buf, sizeof buf, "/data/data/com.termux/files/usr/share/obs/obs-plugins/remote-camera/%s", name);
+	if (access(buf, R_OK) == 0)
+		return bstrdup(buf);
+	return obs_module_file(name);
+}
+
+static const char *rc_icon_dark(void *type_data)
+{
+	UNUSED_PARAMETER(type_data);
+	return rc_icon_lookup("icon-dark.svg");
+}
+
+static const char *rc_icon_light(void *type_data)
+{
+	UNUSED_PARAMETER(type_data);
+	return rc_icon_lookup("icon-light.svg");
+}
+
 struct obs_source_info remote_camera_source = {
 	.id = RC_ID,
 	.type = OBS_SOURCE_TYPE_INPUT,
 	.output_flags = OBS_SOURCE_ASYNC_VIDEO | OBS_SOURCE_AUDIO,
+	.icon_type = OBS_ICON_TYPE_CUSTOM,
+	.get_dark_icon = rc_icon_dark,
+	.get_light_icon = rc_icon_light,
 	.get_name = rc_get_name,
 	.create = rc_create,
 	.destroy = rc_destroy,
@@ -2421,6 +2464,15 @@ bool obs_module_load(void)
 #endif
 	obs_register_source(&remote_camera_source);
 	blog(LOG_INFO, "[remote-camera] 插件加载完成，源 ID: %s", RC_ID);
+	{
+		char *d = rc_icon_lookup("icon-dark.svg");
+		char *l = rc_icon_lookup("icon-light.svg");
+		blog(LOG_INFO, "[remote-camera] 图标路径 dark=%s（存在=%d） light=%s（存在=%d）",
+		     d ? d : "(null)", d && access(d, R_OK) == 0,
+		     l ? l : "(null)", l && access(l, R_OK) == 0);
+		bfree(d);
+		bfree(l);
+	}
 	return true;
 }
 

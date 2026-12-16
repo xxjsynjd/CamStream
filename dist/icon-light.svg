@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- CamStream · 浅色主题版（深线条） -->
+  <g fill="none" stroke="#1B2430" stroke-width="4.2" stroke-linejoin="round" stroke-linecap="round">
+    <rect x="3" y="21" width="41" height="30" rx="6.5" fill="rgba(27,36,48,0.10)"/>
+    <path d="M16.5 21v-3.4a4.2 4.2 0 0 1 4.2-4.2h7.6a4.2 4.2 0 0 1 4.2 4.2V21"/>
+    <circle cx="23.5" cy="36" r="9.2"/>
+    <circle cx="23.5" cy="36" r="3.4" fill="#1B2430" stroke="none"/>
+  </g>
+  <g fill="none" stroke="#0A6E9E" stroke-width="3.6" stroke-linecap="round">
+    <path d="M54.2 16.9 A8 8 0 0 1 54.2 29.1"/>
+    <path d="M57.6 13.4 A13 13 0 0 1 57.6 32.6"/>
+  </g>
+</svg>
