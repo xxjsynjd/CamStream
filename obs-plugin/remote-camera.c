@@ -126,6 +126,7 @@ struct rc_data {
 
 	char url[512];
 	char audio_url[512];   /* 音频单独地址；空=跟视频同主机端口 */
+	char pair_code[32];    /* 配对码（临时，用于 rc_pairui 的按钮重配） */
 	bool log_err_only;
 	int scale_denom;
 	int timeout_s;
@@ -162,6 +163,7 @@ struct rc_data {
 	pthread_mutex_t ref_lock;
 	int refs;
 	volatile bool doomed;
+	volatile uint64_t out_frames;
 
 	/* 复用缓冲：每帧 malloc/free 1.5MB RGB + 2MB 帧只会把 CPU 送进墙里 */
 	uint8_t *rgb_buf;
@@ -257,6 +259,9 @@ static bool rc_untrack_audio(struct rc_data *ctx, rc_sock_t fd)
 	pthread_mutex_unlock(&ctx->sock_lock);
 	return mine;
 }
+
+static void rc_pair_apply(struct rc_data *ctx, obs_data_t *settings,
+			  const char *code);
 
 static void rc_kill_audio(struct rc_data *ctx)
 {
@@ -507,16 +512,53 @@ static bool rc_push_jpeg(struct rc_data *ctx, const uint8_t *jpg, size_t len,
 		}
 
 		frame->timestamp = os_gettime_ns();
+		{
+			/* 抽 1/64 像素算平均亮度：区分「服务端给的是黑帧」和「OBS 渲染不出来」 */
+			static uint64_t last_lum = 0;
+			uint64_t lt = os_gettime_ns();
+			if (lt - last_lum > 2000000000ULL) {
+				last_lum = lt;
+				double sum = 0; int cnt = 0;
+				for (int j = 0; j < h; j += 8) {
+					const uint8_t *sp2 = rgb + (size_t)j * w * 3;
+					for (int i = 0; i < w; i += 8) {
+						sum += (sp2[i*3] + sp2[i*3+1] + sp2[i*3+2]) / 3.0;
+						cnt++;
+					}
+				}
+				blog(LOG_INFO, "[remote-camera] 画面亮度 %.1f/255（%dx%d）",
+				     cnt ? sum / cnt : -1.0, w, h);
+			}
+		}
 		/* 锁只用来取指针：绝不能在持锁时调用 obs_source_output_video，
 		   那是要分配帧、等 async 队列的重活，UI 线程改设置时会一起等在这里。 */
+		/* 注意：这里的「能不能输出」必须用独立标志。早前误用了函数返回值 ok，
+		   而 ok 初值是 false、只在函数末尾才置 true —— 结果每一帧都被判成
+		   "不该输出"直接丢掉，插件侧日志看着正常（亮度/STAT 都对），
+		   OBS 画布却永远是黑的。 */
 		pthread_mutex_lock(&ctx->lock);
 		obs_source_t *src = ctx->source;
-		if (!src || ctx->doomed)
-			ok = false;
+		bool can_output = (src && !ctx->doomed);
 		pthread_mutex_unlock(&ctx->lock);
 
-		if (ok)
+		if (can_output) {
 			obs_source_output_video(src, frame);
+			ctx->out_frames++;
+			if ((ctx->out_frames % 200) == 1)
+				blog(LOG_INFO,
+				     "[remote-camera][OUT按帧] 第 %llu 帧已交给 OBS（%dx%d）",
+				     (unsigned long long)ctx->out_frames, w, h);
+		} else {
+			static uint64_t lastskip = 0;
+			uint64_t st = os_gettime_ns();
+			if (st - lastskip > 2000000000ULL) {
+				lastskip = st;
+				blog(LOG_ERROR,
+				     "[remote-camera] 输出被跳过：源=%s 已销毁=%d（累计输出 %llu）",
+				     src ? "有" : "空", (int)ctx->doomed,
+				     (unsigned long long)ctx->out_frames);
+			}
+		}
 		ctx->frames++;
 		if ((ctx->frames % 100) == 1)
 			blog(LOG_INFO,
@@ -1218,6 +1260,11 @@ static void rc_run_http(struct rc_data *ctx, const char *host, int port,
 			     (unsigned long long)(ctx->frames_bad - stat_bad),
 			     (double)fr * 1e9 / (double)(now - stat_t0), dec_ms,
 			     len / 1024);
+			blog(LOG_INFO,
+			     "[remote-camera][OUT] 累计输出 %llu 次，OBS 侧宽高 %u x %u",
+			     (unsigned long long)ctx->out_frames,
+			     (unsigned)obs_source_get_width(ctx->source),
+			     (unsigned)obs_source_get_height(ctx->source));
 			stat_t0 = now;
 			stat_bytes = 0;
 			stat_frames = ctx->frames;
@@ -2112,6 +2159,13 @@ static void rc_update(void *data, obs_data_t *settings)
 			rc_kill_audio(ctx);
 	}
 
+	const char *pc = obs_data_get_string(settings, "pair_code");
+	if (pc && *pc) {
+		snprintf(ctx->pair_code, sizeof ctx->pair_code, "%s", pc);
+		blog(LOG_INFO, "[remote-camera] 收到配对码，开始配对…");
+		rc_pair_apply(ctx, settings, pc);
+		obs_data_set_string(settings, "pair_code", "");
+	}
 	bool want_audio = obs_data_get_bool(settings, "audio_feed");
 	double gain = obs_data_get_double(settings, "audio_gain");
 	ctx->audio_gain = gain > 0.0 ? gain : 1.0;
@@ -2169,6 +2223,22 @@ static void rc_get_defaults(obs_data_t *settings)
 	obs_data_set_default_bool(settings, "audio_feed", true);
 	obs_data_set_default_double(settings, "audio_gain", 1.0);
 	obs_data_set_default_string(settings, "audio_url", "");
+	obs_data_set_default_string(settings, "pair_code", "");
+}
+
+#include "rc_pairui.inc"
+
+static bool rc_on_pair_clicked(obs_properties_t *props, obs_property_t *p,
+			       void *data)
+{
+	UNUSED_PARAMETER(props);
+	UNUSED_PARAMETER(p);
+	struct rc_data *ctx = (struct rc_data *)data;
+	if (!ctx) return false;
+	char msg[512] = {0};
+	rc_pair_do(ctx, ctx->pair_code, msg, sizeof msg);
+	blog(LOG_INFO, "[remote-camera] 按钮配对：%s", msg);
+	return true;
 }
 
 static obs_properties_t *rc_get_properties(void *data)
@@ -2180,6 +2250,13 @@ static obs_properties_t *rc_get_properties(void *data)
 	obs_properties_add_text(props, "url",
 				rc_tr("服务端地址（http://ip:8080/video 或 tcp://ip:9000）"),
 				OBS_TEXT_DEFAULT);
+
+	obs_properties_add_text(props, "pair_code",
+				rc_tr("配对码（手机 APP / 网页控制台里显示的 6 位数字，填好点确定即自动配对）"),
+				OBS_TEXT_DEFAULT);
+	obs_properties_add_button(props, "do_pair",
+				  rc_tr("立即配对（用上面已保存的配对码重配一次）"),
+				  rc_on_pair_clicked);
 
 	obs_properties_add_bool(
 		props, "log_feed",

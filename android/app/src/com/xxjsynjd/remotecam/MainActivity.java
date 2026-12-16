@@ -337,14 +337,34 @@ public class MainActivity extends Activity {
         root.addView(sdBtn);
 
         Button pairBtn = new Button(this);
-        pairBtn.setText("生成权限清单配对码");
+        pairBtn.setText("生成配对码（清单 / OBS 插件 / 网页通用）");
         pairBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                String c = CamPair.gen();
-                Toast.makeText(MainActivity.this,
-                        "配对码 " + c + "\n10 分钟内有效，用一次作废\n客户端取清单：GET /api/manifest?pair=" + c,
-                        Toast.LENGTH_LONG).show();
+                final String c = CamPair.gen();
+                final TextView tv = new TextView(MainActivity.this);
+                tv.setText(c);
+                tv.setTextSize(44);
+                tv.setGravity(android.view.Gravity.CENTER);
+                tv.setTextColor(Color.parseColor("#F0B429"));
+                tv.setPadding(0, pad, 0, pad);
+                tv.setTextIsSelectable(true);
+                new android.app.AlertDialog.Builder(MainActivity.this)
+                        .setTitle("配对码（10 分钟内有效 · 用一次作废）")
+                        .setView(tv)
+                        .setMessage("OBS 插件：源属性里填这个码 → 确定，插件会自动取回密钥和证书指纹\n"
+                                + "浏览器控制台：http://手机IP:8080/api/web/pair?pair=" + c)
+                        .setPositiveButton("复制", new android.content.DialogInterface.OnClickListener() {
+                            @Override
+                            public void onClick(android.content.DialogInterface d, int w) {
+                                android.content.ClipboardManager cm =
+                                        (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                                cm.setPrimaryClip(android.content.ClipData.newPlainText("pair", c));
+                                Toast.makeText(MainActivity.this, "已复制 " + c, Toast.LENGTH_SHORT).show();
+                            }
+                        })
+                        .setNegativeButton("关闭", null)
+                        .show();
             }
         });
         root.addView(pairBtn);
@@ -395,7 +415,13 @@ public class MainActivity extends Activity {
         hint.setTextSize(12);
         root.addView(hint);
 
-        setContentView(root);
+        // 控件太多，一屏放不下：套一层滚动容器，否则后面的按钮（配对码/导出/导入）
+        // 会被直接裁到屏幕外，看着就像"按钮不见了"
+        android.widget.ScrollView sv = new android.widget.ScrollView(this);
+        sv.setBackgroundColor(Color.parseColor("#111318"));
+        sv.setFillViewport(true);
+        sv.addView(root);
+        setContentView(sv);
     }
 
     private void startCamService() {
