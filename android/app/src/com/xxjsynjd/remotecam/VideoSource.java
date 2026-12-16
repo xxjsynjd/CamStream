@@ -25,6 +25,11 @@ import java.util.List;
  */
 public class VideoSource {
 
+    /** 音轨出口：每换一个文件就给一个新的 Pcm，由宿主接到 /api/audio */
+    public interface AudioSink {
+        void onAudio(Pcm pcm);
+    }
+
     public interface Listener {
         void onFrame(byte[] jpeg);
         void onFile(String name, int index, int total);
@@ -37,6 +42,8 @@ public class VideoSource {
     };
 
     private final Listener cb;
+    private final AudioSink audio;
+    private Pcm pcm;
     private volatile boolean run = true;
     private Thread th;
     private volatile String cur = "";
@@ -46,7 +53,9 @@ public class VideoSource {
     private int rot = 0;
     private volatile long lastFrameAt;
 
-    public VideoSource(Listener l) { cb = l; }
+    public VideoSource(Listener l) { this(l, null); }
+
+    public VideoSource(Listener l, AudioSink a) { cb = l; audio = a; }
 
     public String current() { return cur; }
     public String folder() { return dir; }
@@ -116,6 +125,7 @@ public class VideoSource {
 
     /** 放一个文件直到放完／被叫停 */
     private void playOne(File f) throws Exception {
+        startAudio(f);
         MediaExtractor ex = new MediaExtractor();
         MediaCodec dec = null;
         Image img = null;
@@ -199,6 +209,30 @@ public class VideoSource {
                 try { dec.release(); } catch (Throwable ignored) { }
             }
             try { ex.release(); } catch (Throwable ignored) { }
+            stopAudio();
+        }
+    }
+
+    /** 音轨：和画面并行解同一个文件，解出 48k/双声道/16bit 直接给 /api/audio */
+    private void startAudio(File f) {
+        stopAudio();
+        if (audio == null) return;
+        try {
+            pcm = new Pcm(f, null);
+            pcm.start();
+            audio.onAudio(pcm);
+            DiagLog.log("DVD 音轨接入：" + f.getName());
+        } catch (Throwable t) {
+            DiagLog.log("DVD 音轨失败（无音轨或格式不支持）：" + f.getName() + " " + t);
+            pcm = null;
+        }
+    }
+
+    private void stopAudio() {
+        Pcm p = pcm;
+        pcm = null;
+        if (p != null) {
+            try { p.close(); } catch (Throwable ignored) { }
         }
     }
 

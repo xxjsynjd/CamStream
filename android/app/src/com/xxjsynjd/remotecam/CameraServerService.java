@@ -242,6 +242,8 @@ public class CameraServerService extends Service implements HttpServer.Host {
     private void startCamera() {
         if ("dvd".equals(cfg.source())) { startDvd(); return; }
         if (dvd != null) { dvd.stop(); dvd = null; }
+        Player pl = player();
+        if (pl != null) pl.setExternalPcm(null);
         int[] want = Config.presetSize(cfg.preset());
         int[] size = CameraCore.pickSize(this, cfg.cameraId(), want[0], want[1], cfg.mode());
         DiagLog.log("启动采集 cam=" + cfg.cameraId() + " 请求 " + want[0] + "x" + want[1]
@@ -277,6 +279,11 @@ public class CameraServerService extends Service implements HttpServer.Host {
                     DiagLog.log("DVD 当前文件 (" + (index + 1) + "/" + total + ")：" + name);
                 }
                 @Override public void onError(String why) { DiagLog.log("DVD：" + why); }
+            }, new VideoSource.AudioSink() {
+                @Override public void onAudio(Pcm pcm) {
+                    Player pl = player();
+                    if (pl != null) pl.setExternalPcm(pcm);
+                }
             });
         }
         int rot = 0;

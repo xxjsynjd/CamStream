@@ -39,6 +39,8 @@ public class Player {
     private final List<File> tracks = new ArrayList<File>();
 
     private volatile Pcm pcm;
+    /** DVD 视频音轨：由 VideoSource 挂上来，优先于播放列表当 /api/audio 的源 */
+    private volatile Pcm extPcm;
     private volatile int idx = -1;
     private volatile int vol = 100;
     private volatile boolean playing;
@@ -242,12 +244,14 @@ public class Player {
     public int volumeValue() { return vol; }
 
     /** PCM 流给 OBS 插件：48k/双声道/16bit LE，分块写出，断开即返回 */
+    public void setExternalPcm(Pcm p) { extPcm = p; }
+
     public void audioStream(OutputStream out) {
         boolean started = false;
-        Pcm first = pcm;
+        Pcm first = pcm != null ? pcm : extPcm;
         if (first != null) first.discard();
         while (true) {
-            Pcm p = pcm;
+            Pcm p = extPcm != null ? extPcm : pcm;
             if (p == null) {
                 if (started) break;
                 try { Thread.sleep(150); } catch (Throwable ignored) { }
@@ -255,7 +259,13 @@ public class Player {
             }
             short[] buf = p.take(Pcm.RATE / 20, 120);   /* 50ms 一块 */
             if (buf == null) {
-                if (p.eof()) break;
+                if (p.eof()) {
+                    if (extPcm != null) {           /* DVD 连播：等下一集的音轨，不掐断 OBS 那条流 */
+                        try { Thread.sleep(60); } catch (Throwable ignored) { }
+                        continue;
+                    }
+                    break;
+                }
                 continue;
             }
             byte[] b = new byte[buf.length * 2];
