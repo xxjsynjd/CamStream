@@ -27,6 +27,7 @@ public class Pcm {
     private final File file;
 
     private volatile boolean run = true;
+    private volatile boolean ownerClosed;   /* 被 Player 主动关掉：不算自然播完，别触发连播 */
     private volatile boolean paused;
     private volatile boolean eof;
     private volatile long posMs;
@@ -54,6 +55,7 @@ public class Pcm {
     }
 
     public void close() {
+        ownerClosed = true;
         run = false;
         Thread t = th;
         if (t != null) {
@@ -168,6 +170,7 @@ public class Pcm {
             float[] prev = new float[CH];
             long framesOut = 0;
             long wallBase = System.currentTimeMillis();
+            int dbgIn = 0, dbgOut = 0;
 
             while (run && !outDone) {
                 long sk = seekReq;
@@ -196,7 +199,12 @@ public class Pcm {
                     int iq = dec.dequeueInputBuffer(8000);
                     if (iq >= 0) {
                         ByteBuffer ib = dec.getInputBuffer(iq);
+                        if (ib != null) ib.clear();
                         int sz = ib == null ? -1 : ex.readSampleData(ib, 0);
+                        if (dbgIn++ < 4) {
+                            DiagLog.log("IN iq=" + iq + " sz=" + sz + " track="
+                                    + ex.getSampleTrackIndex() + " t=" + ex.getSampleTime());
+                        }
                         if (sz < 0) {
                             dec.queueInputBuffer(iq, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM);
                             inDone = true;
@@ -208,7 +216,19 @@ public class Pcm {
                 }
 
                 int oi = dec.dequeueOutputBuffer(info, 8000);
+                if (oi == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                    MediaFormat of = dec.getOutputFormat();
+                    if (of.containsKey(MediaFormat.KEY_SAMPLE_RATE))
+                        srcRate = of.getInteger(MediaFormat.KEY_SAMPLE_RATE);
+                    if (of.containsKey(MediaFormat.KEY_CHANNEL_COUNT))
+                        srcCh = of.getInteger(MediaFormat.KEY_CHANNEL_COUNT);
+                    DiagLog.log("解码输出格式： " + srcRate + "Hz/" + srcCh + "ch");
+                }
                 if (oi >= 0) {
+                    if (dbgOut++ < 4) {
+                        DiagLog.log("OUT oi=" + oi + " size=" + info.size + " flags="
+                                + info.flags + " rate=" + srcRate + " ch=" + srcCh);
+                    }
                     ByteBuffer ob = dec.getOutputBuffer(oi);
                     if (ob != null && info.size > 0) {
                         ob.position(info.offset);
@@ -240,10 +260,14 @@ public class Pcm {
                 }
             }
 
-            posMs = durMs > 0 ? durMs : posMs;
             eof = true;
-            DiagLog.log("播放完：" + file.getName() + "（丢帧 " + dropFrames + "）");
-            fireEof();
+            if (ownerClosed) {
+                DiagLog.log("停止：" + file.getName() + "（被切歌打断，不解码到底）");
+            } else {
+                posMs = durMs > 0 ? durMs : posMs;
+                DiagLog.log("播放完：" + file.getName() + "（丢帧 " + dropFrames + "）");
+                fireEof();
+            }
         } catch (Throwable t) {
             DiagLog.log("解码出错：" + t + " file=" + file.getName());
             eof = true;

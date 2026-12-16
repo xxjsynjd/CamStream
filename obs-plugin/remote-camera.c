@@ -125,6 +125,7 @@ struct rc_data {
 	pthread_mutex_t lock;
 
 	char url[512];
+	char audio_url[512];   /* 音频单独地址；空=跟视频同主机端口 */
 	bool log_err_only;
 	int scale_denom;
 	int timeout_s;
@@ -1771,7 +1772,8 @@ static void *rc_audio_thread(void *param)
 		char host[300], path[300];
 		int port = 0;
 		bool is_http = true, tls = false;
-		if (rc_parse_url(ctx->url, &is_http, &tls, host, sizeof(host), &port,
+		const char *src = ctx->audio_url[0] ? ctx->audio_url : ctx->url;
+		if (rc_parse_url(src, &is_http, &tls, host, sizeof(host), &port,
 				 path, sizeof(path)) != 0 || !is_http) {
 			rc_nap_log(ctx, 1000);
 			continue;
@@ -1868,7 +1870,7 @@ static void *rc_audio_thread(void *param)
 
 static void *rc_create(obs_data_t *settings, obs_source_t *source)
 {
-	blog(LOG_INFO, "[remote-camera][UI] create 进");
+	blog(LOG_INFO, "[remote-camera][UI] create 进 (build=1.6.70-audio2)");
 	struct rc_data *ctx = (struct rc_data *)bzalloc(sizeof(*ctx));
 	ctx->source = source;
 	pthread_mutex_init(&ctx->lock, NULL);
@@ -1893,6 +1895,9 @@ static void *rc_create(obs_data_t *settings, obs_source_t *source)
 	const char *u0 = obs_data_get_string(settings, "url");
 	if (u0)
 		snprintf(ctx->url, sizeof(ctx->url), "%s", u0);
+	const char *au0 = obs_data_get_string(settings, "audio_url");
+	if (au0)
+		snprintf(ctx->audio_url, sizeof(ctx->audio_url), "%s", au0);
 	/* create 阶段 update 是空转的，开关必须在这里先读一次 */
 	ctx->log_err_only = obs_data_get_bool(settings, "log_err_only");
 	blog(LOG_INFO, "[remote-camera] create 诊断: url=%s log_feed=%d",
@@ -1993,6 +1998,18 @@ static void rc_update(void *data, obs_data_t *settings)
 
 	ctx->log_err_only = obs_data_get_bool(settings, "log_err_only");
 
+	{
+		const char *au = obs_data_get_string(settings, "audio_url");
+		char olda[512];
+		pthread_mutex_lock(&ctx->lock);
+		snprintf(olda, sizeof(olda), "%s", ctx->audio_url);
+		snprintf(ctx->audio_url, sizeof(ctx->audio_url), "%s", au ? au : "");
+		bool a_changed = strcmp(olda, ctx->audio_url) != 0;
+		pthread_mutex_unlock(&ctx->lock);
+		if (a_changed)
+			rc_kill_audio(ctx);
+	}
+
 	bool want_audio = obs_data_get_bool(settings, "audio_feed");
 	double gain = obs_data_get_double(settings, "audio_gain");
 	ctx->audio_gain = gain > 0.0 ? gain : 1.0;
@@ -2030,6 +2047,7 @@ static void rc_save(void *data, obs_data_t *settings)
 	obs_data_set_bool(settings, "log_feed", ctx->log_wanted);
 	obs_data_set_bool(settings, "log_err_only", ctx->log_err_only);
 	obs_data_set_bool(settings, "audio_feed", ctx->audio_on);
+	obs_data_set_string(settings, "audio_url", ctx->audio_url);
 	obs_data_set_double(settings, "audio_gain", ctx->audio_gain);
 }
 
@@ -2048,6 +2066,7 @@ static void rc_get_defaults(obs_data_t *settings)
 	obs_data_set_default_bool(settings, "log_err_only", false);
 	obs_data_set_default_bool(settings, "audio_feed", true);
 	obs_data_set_default_double(settings, "audio_gain", 1.0);
+	obs_data_set_default_string(settings, "audio_url", "");
 }
 
 static obs_properties_t *rc_get_properties(void *data)
@@ -2067,6 +2086,10 @@ static obs_properties_t *rc_get_properties(void *data)
 	obs_properties_add_bool(
 		props, "log_err_only",
 		rc_tr("只输出错误（过滤掉状态类日志，只看报错/异常/失败/看门狗）"));
+
+	obs_properties_add_text(props, "audio_url",
+				rc_tr("音频服务地址（http(s)://ip:端口，可指向另一台手机；留空则跟上面视频同地址）"),
+				OBS_TEXT_DEFAULT);
 
 	obs_properties_add_bool(
 		props, "audio_feed",

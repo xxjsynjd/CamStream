@@ -211,7 +211,10 @@ public class HttpServer {
             if (manif == null) manif = queryValue(query, "m");
 
             // 远程配置模式闸门：只拦 /api/*，不碰 /video /snapshot（OBS 本机拉流照旧）
-            if (route.startsWith("/api/")) {
+            // /api/audio 是只读音频流、跟 /video 同性质（仍要清单），私网直连时放行，
+            // 免得为了听手机上播的歌还得把整台机的远程配置打开
+            boolean audioStreamRoute = "/api/audio".equals(route);
+            if (route.startsWith("/api/") && !(audioStreamRoute && isPrivateIp(ip))) {
                 boolean loop = "127.0.0.1".equals(ip) || "::1".equals(ip)
                         || "0:0:0:0:0:0:0:1".equals(ip);
                 String rmode = host.remoteMode();

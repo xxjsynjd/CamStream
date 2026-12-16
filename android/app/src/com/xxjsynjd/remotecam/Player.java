@@ -130,13 +130,19 @@ public class Player {
                 if (i < 0 || i >= tracks.size()) i = 0;
                 release();
                 idx = i;
+                final Pcm[] ref = new Pcm[1];
                 final Pcm p = new Pcm(tracks.get(i), new Runnable() {
                     @Override public void run() {
                         ui.post(new Runnable() {
-                            @Override public void run() { Player.this.next(); }
+                            @Override public void run() {
+                                /* 只有它还占着 pcm 才连播，防止被切歌后旧实例的
+                                   回调把新歌再推一跳（会变成连环跳） */
+                                if (pcm == ref[0]) Player.this.next();
+                            }
                         });
                     }
                 });
+                ref[0] = p;
                 p.setVolume(vol);
                 pcm = p;
                 playing = true;
