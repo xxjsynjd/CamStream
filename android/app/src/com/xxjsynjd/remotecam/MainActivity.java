@@ -12,6 +12,7 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.SeekBar;
 import android.widget.Toast;
 
 public class MainActivity extends Activity {
@@ -21,6 +22,20 @@ public class MainActivity extends Activity {
     private Button toggle;
     private Config cfg;
     private static final int REQ_PERM = 100;
+
+    /* 媒体播放器卡片 */
+    private Player player;
+    private TextView nowPlaying;
+    private TextView playTime;
+    private SeekBar posBar;
+    private SeekBar volBar;
+    private Button playBtn;
+    private final android.os.Handler ticker = new android.os.Handler(android.os.Looper.getMainLooper());
+    private boolean tickOn;
+    private boolean userSeeking;
+    private long lastDur;
+    private boolean playerPlaying;
+    private boolean playerHasTrack;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -101,6 +116,104 @@ public class MainActivity extends Activity {
             }
         });
         root.addView(update);
+
+        /* ---------------- 媒体播放器（主界面播放手机媒体） ---------------- */
+        player = Player.get(this);
+
+        TextView plTitle = new TextView(this);
+        plTitle.setText("媒体播放器（" + cfg.playerDir() + "）");
+        plTitle.setTextColor(Color.parseColor("#9AA3B2"));
+        plTitle.setTextSize(13);
+        plTitle.setPadding(0, pad, 0, pad / 2);
+        root.addView(plTitle);
+
+        nowPlaying = new TextView(this);
+        nowPlaying.setTextColor(Color.WHITE);
+        nowPlaying.setTextSize(16);
+        nowPlaying.setText("未在播放");
+        root.addView(nowPlaying);
+
+        playTime = new TextView(this);
+        playTime.setTextColor(Color.parseColor("#9AA3B2"));
+        playTime.setTextSize(12);
+        playTime.setText("00:00 / 00:00");
+        root.addView(playTime);
+
+        posBar = new SeekBar(this);
+        posBar.setMax(1000);
+        posBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar bar, int p, boolean fromUser) {
+                if (!fromUser) return;
+                int dur = (int) Math.max(0, lastDur);
+                if (dur > 0) playTime.setText(mmss((long) p * dur / 1000) + " / " + mmss(dur));
+            }
+            @Override public void onStartTrackingTouch(SeekBar bar) { userSeeking = true; }
+            @Override public void onStopTrackingTouch(SeekBar bar) {
+                userSeeking = false;
+                if (lastDur > 0) player.seek((long) bar.getProgress() * lastDur / 1000);
+            }
+        });
+        root.addView(posBar);
+
+        LinearLayout plRow = new LinearLayout(this);
+        plRow.setOrientation(LinearLayout.HORIZONTAL);
+
+        Button prevBtn = new Button(this);
+        prevBtn.setText("◀ 上一曲");
+        prevBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { player.prev(); }
+        });
+        plRow.addView(prevBtn, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        playBtn = new Button(this);
+        playBtn.setText("▶ 播放");
+        playBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                if (playerPlaying) player.pause();
+                else if (playerHasTrack) player.resume();
+                else player.play(-1);
+            }
+        });
+        plRow.addView(playBtn, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1.2f));
+
+        Button nextBtn = new Button(this);
+        nextBtn.setText("下一曲 ▶");
+        nextBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { player.next(); }
+        });
+        plRow.addView(nextBtn, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        root.addView(plRow);
+
+        TextView volLabel = new TextView(this);
+        volLabel.setTextColor(Color.parseColor("#9AA3B2"));
+        volLabel.setTextSize(12);
+        volLabel.setText("音量");
+        root.addView(volLabel);
+
+        volBar = new SeekBar(this);
+        volBar.setMax(100);
+        volBar.setProgress(player.volumeValue());
+        volBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar bar, int p, boolean fromUser) {
+                if (fromUser) player.volume(p);
+            }
+            @Override public void onStartTrackingTouch(SeekBar bar) { }
+            @Override public void onStopTrackingTouch(SeekBar bar) { }
+        });
+        root.addView(volBar);
+
+        Button rescanBtn = new Button(this);
+        rescanBtn.setText("重新扫描曲库");
+        rescanBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                player.scan();
+                Toast.makeText(MainActivity.this, "曲库：" + player.count() + " 首", Toast.LENGTH_SHORT).show();
+            }
+        });
+        root.addView(rescanBtn);
 
         Button aclBtn = new Button(this);
         aclBtn.setText(L.t("aclManage"));
@@ -294,11 +407,54 @@ public class MainActivity extends Activity {
         }
     }
 
+    private static String mmss(long ms) {
+        if (ms < 0) ms = 0;
+        long t = ms / 1000;
+        return String.format(java.util.Locale.US, "%02d:%02d", t / 60, t % 60);
+    }
+
+    private final Runnable tick = new Runnable() {
+        @Override public void run() {
+            try {
+                long pos = playerPos();
+                long dur = playerDur();
+                lastDur = dur;
+                playerPlaying = playerRunning();
+                playerHasTrack = dur > 0 || player.count() > 0;
+                if (!userSeeking && dur > 0) posBar.setProgress((int) (pos * 1000 / dur));
+                if (playTime != null) playTime.setText(mmss(pos) + " / " + mmss(dur));
+                if (nowPlaying != null) {
+                    String n = playerNowName();
+                    nowPlaying.setText(n.isEmpty() ? "曲库为空（" + cfg.playerDir() + "）" : n);
+                }
+                if (playBtn != null) {
+                    playBtn.setText(playerPlaying ? "⏸ 暂停" : (playerHasTrack ? "▶ 播放" : "▶ 播放"));
+                }
+                if (volBar != null && volBar.getProgress() != player.volumeValue()
+                        && !volBar.isPressed()) volBar.setProgress(player.volumeValue());
+            } catch (Throwable ignored) { }
+            if (tickOn) ticker.postDelayed(this, 500);
+        }
+    };
+
+    private long playerPos() { return player == null ? 0 : player.posMs(); }
+    private long playerDur() { return player == null ? 0 : player.durMs(); }
+    private boolean playerRunning() { return player != null && player.isPlayingNow(); }
+    private String playerNowName() { return player == null ? "" : player.nowName(); }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        tickOn = false;
+        ticker.removeCallbacksAndMessages(null);
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
         DiagLog.init(this);
         updateUi();
+        if (!tickOn) { tickOn = true; ticker.post(tick); }
         if (sdStatusView != null) {
             boolean ok = DiagLog.canWriteSd();
             sdStatusView.setText((ok ? L.t("sdOk")

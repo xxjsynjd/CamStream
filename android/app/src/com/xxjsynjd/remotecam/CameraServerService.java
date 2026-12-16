@@ -27,6 +27,7 @@ public class CameraServerService extends Service implements HttpServer.Host {
     public static volatile boolean running = false;
 
     private CameraCore camera;
+    private Player player;
     private HttpServer http;
     private Config cfg;
     private PowerManager.WakeLock wakeLock;
@@ -59,6 +60,14 @@ public class CameraServerService extends Service implements HttpServer.Host {
         CamManifest.init(this);
         Acl.init(this);
         Rules.init(this);
+        player = Player.get(this);
+        java.util.concurrent.ExecutorService ex = java.util.concurrent.Executors.newSingleThreadExecutor();
+        ex.execute(new Runnable() {
+            @Override public void run() {
+                try { player.scan(); } catch (Throwable t) { DiagLog.log("媒体库扫描失败：" + t); }
+            }
+        });
+        ex.shutdown();
         DiagLog.log("服务创建");
         /* 探一次：APP 能不能借 Termux 的外部执行通道列目录 */
         new Thread(new Runnable() {
@@ -362,6 +371,11 @@ public class CameraServerService extends Service implements HttpServer.Host {
     }
 
     @Override
+    public Player player() {
+        if (player == null) player = Player.get(this);
+        return player;
+    }
+
     public String statusJson() {
         long up = (System.currentTimeMillis() - startedAt) / 1000;
         int w = camera.getWidth(), h = camera.getHeight();

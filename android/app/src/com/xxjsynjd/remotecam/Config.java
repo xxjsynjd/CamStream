@@ -46,6 +46,16 @@ public class Config {
 
     public void setDevName(String n) { sp.edit().putString("devname", n == null ? "" : n.trim()).apply(); }
 
+    /** 播放器曲库目录（默认 /sdcard/Music） */
+    public String playerDir() {
+        String d = sp.getString("playerdir", "");
+        return (d == null || d.trim().length() == 0) ? "/sdcard/Music" : d.trim();
+    }
+
+    public void setPlayerDir(String d) {
+        sp.edit().putString("playerdir", d == null ? "" : d.trim()).apply();
+    }
+
     /** 远程配置模式：off=只回环；https=私网浏览器可用；ssh=只认 SSH 隧道 */
     public String remoteMode() { return sp.getString("remote", "off"); }
 

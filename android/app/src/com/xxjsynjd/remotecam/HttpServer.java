@@ -62,6 +62,8 @@ public class HttpServer {
         String camerasJson();
         /** 控制命令：freeze/unfreeze/zoom/zoomin/zoomout/shot/record_start/record_stop/state */
         String control(String op, String arg);
+        /** 手机媒体播放器（APP / 网页 / CLI 共用） */
+        Player player();
         Context context();
     }
 
@@ -364,6 +366,69 @@ public class HttpServer {
                 send(s, "text/plain; charset=utf-8",
                         ("token=" + wTok + "\ncert=" + Tls.fingerprint(host.context()) + "\n")
                                 .getBytes("UTF-8"), true);
+            } else if ("/api/player/status".equals(route)
+                    || "/api/player/list".equals(route)
+                    || "/api/player/ctl".equals(route)) {
+                /* 播放器：读要清单/网页 token；写还要配对签名或配置口令 */
+                boolean pRead = CamManifest.declared(manif, null) || WebAuth.check(webTok);
+                Player pl = host.player();
+                if (pl == null) {
+                    send(s, "application/json; charset=utf-8",
+                            "{\"error\":\"player not ready\"}".getBytes("UTF-8"), true);
+                    return;
+                }
+                if ("/api/player/list".equals(route)) {
+                    if (!pRead) {
+                        send(s, "application/json; charset=utf-8",
+                                "{\"error\":\"manifest required\"}".getBytes("UTF-8"), true);
+                        return;
+                    }
+                    send(s, "application/json; charset=utf-8",
+                            pl.listJson().getBytes("UTF-8"), false);
+                    return;
+                }
+                if ("/api/player/status".equals(route)) {
+                    if (!pRead) {
+                        send(s, "application/json; charset=utf-8",
+                                "{\"error\":\"manifest required\"}".getBytes("UTF-8"), true);
+                        return;
+                    }
+                    send(s, "application/json; charset=utf-8",
+                            pl.statusJson().getBytes("UTF-8"), true);
+                    return;
+                }
+                /* ctl：写操作 */
+                String pTag = AppId.tag(appId);
+                int pSc = SigCheck.verify(pTag, path, sigHeader);
+                boolean pPassOk = host.checkCamPass(camPass);
+                if ((!PairStore.paired(pTag) || pSc != SigCheck.OK)
+                        && !WebAuth.check(webTok) && !pPassOk) {
+                    DiagLog.log("播放控制被拒（" + SigCheck.reason(pSc) + " 且口令不对）：" + ip);
+                    send(s, "application/json; charset=utf-8",
+                            "{\"error\":\"pass or signature required\"}".getBytes("UTF-8"), true);
+                    return;
+                }
+                String a = param(query, "a");
+                if (a == null) a = "status";
+                int pi = -1;
+                try { pi = Integer.parseInt(param(query, "i")); } catch (Throwable ignored) { }
+                long pms = -1;
+                try { pms = Long.parseLong(param(query, "ms")); } catch (Throwable ignored) { }
+                int pv = Integer.MIN_VALUE;
+                try { pv = Integer.parseInt(param(query, "v")); } catch (Throwable ignored) { }
+                if ("play".equals(a)) pl.play(pi);
+                else if ("pause".equals(a)) pl.pause();
+                else if ("resume".equals(a)) pl.resume();
+                else if ("stop".equals(a)) pl.stop();
+                else if ("next".equals(a)) pl.next();
+                else if ("prev".equals(a)) pl.prev();
+                else if ("seek".equals(a) && pms >= 0) pl.seek(pms);
+                else if ("vol".equals(a) && pv != Integer.MIN_VALUE) pl.volume(pv);
+                else if ("scan".equals(a)) pl.scan();
+                DiagLog.log("播放控制 " + a + " <- " + ip);
+                send(s, "application/json; charset=utf-8",
+                        pl.statusJson().getBytes("UTF-8"), true);
+                return;
             } else if ("/api/name".equals(route)) {
                 /* 设备标识：读走清单/网页 token；写和改配置同一套关卡（口令/配对签名） */
                 if (!CamManifest.declared(manif, null) && !WebAuth.check(webTok)) {

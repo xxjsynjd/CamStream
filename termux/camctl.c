@@ -15,6 +15,7 @@
 #include <stdint.h>
 #include <unistd.h>
 #include <termios.h>
+#include <poll.h>
 #include <errno.h>
 #include <ctype.h>
 #include <time.h>
@@ -3237,6 +3238,8 @@ static const char *CMD_HELP =
 "camctl " VERSION " — Camera Streaming Service 控制台（C 二进制）\n"
 "\n"
 "  status                      看运行状态\n"
+"  media                       看手机曲库（当前曲目标 *）；media play <序号> 选曲\n"
+"  player                      播放控制台：←→ 进度 ±10s  ↑↓ 音量 ±5  回车 下一曲  空格 播放/暂停\n"
 "  url                         打印 OBS / 快照 / 网页地址\n"
 "  startservice                无头拉起 APP 摄像头服务（不用点界面）\n"
 "  stopservice                 停止该服务\n"
@@ -3658,6 +3661,273 @@ static int cmd_fingerpoint(int argc, char **argv)
 	return 0;
 }
 
+/* ---- 手机媒体播放器：CLI 两个入口（media = 曲库/选曲，player = 播放控制台） ---- */
+
+/* 读接口：带清单头就够（camctl_sig_headers 自动带） */
+static char *pget(const char *route, const char *qs)
+{
+	char path[600];
+	if (qs && *qs) snprintf(path, sizeof path, "%s?%s", route, qs);
+	else snprintf(path, sizeof path, "%s", route);
+	char *b = NULL; size_t n = 0;
+	int code = http_req("GET", path, NULL, &b, &n, 6000);
+	if (code == 200 && b && !strstr(b, "\"error\"")) return b;
+	free(b);
+	return NULL;
+}
+
+/* 写接口：被关卡挡了就补一次配置口令，再重试 */
+static char *pctl(const char *qs)
+{
+	char *b = pget("/api/player/ctl", qs);
+	if (b) return b;
+	if (ensure_cam_pass() < 1) return NULL;
+	return pget("/api/player/ctl", qs);
+}
+
+static void ms2str(long long ms, char *out, size_t n)
+{
+	if (ms < 0) ms = 0;
+	long long s = ms / 1000;
+	snprintf(out, n, "%02lld:%02lld", s / 60, s % 60);
+}
+
+/* 从 list JSON 里取第 k 个条目名字（1 起） */
+static int pl_name_at(const char *j, int k, char *out, size_t n)
+{
+	const char *p = j;
+	for (int i = 1; i <= k; i++) {
+		p = strstr(p, "\"name\"");
+		if (!p) return 0;
+		p += 6;
+		while (*p == ' ' || *p == '\t') p++;
+		if (*p != ':') return 0;
+		p++;
+		while (*p == ' ' || *p == '\t') p++;
+		if (*p != '"') return 0;
+		p++;
+		if (i < k) {                      /* 不是最后一条：跳过本条名字到下一对引号 */
+			p = strchr(p, '"');
+			if (!p) return 0;
+			p++;
+		}
+	}
+	size_t o = 0;
+	while (*p && *p != '"' && o + 1 < n) {
+		if (*p == '\\' && p[1]) p++;
+		out[o++] = *p++;
+	}
+	out[o] = 0;
+	return 1;
+}
+
+/* 宽容解析：找 "key" 后跳过空格冒号，取带引号的字符串（服务端/第三方 JSON 都可能带空格） */
+static int jstr_find(const char *j, const char *key, char *out, size_t n)
+{
+	if (!j) return 0;
+	char pat[64];
+	snprintf(pat, sizeof pat, "\"%s\"", key);
+	const char *p = strstr(j, pat);
+	if (!p) return 0;
+	p += strlen(pat);
+	while (*p == ' ' || *p == '\t') p++;
+	if (*p != ':') return 0;
+	p++;
+	while (*p == ' ' || *p == '\t') p++;
+	if (*p != '"') return 0;
+	p++;
+	size_t o = 0;
+	while (*p && *p != '"' && o + 1 < n) {
+		if (*p == '\\' && p[1]) p++;
+		out[o++] = *p++;
+	}
+	out[o] = 0;
+	return 1;
+}
+
+static int cmd_media(int argc, char **argv)
+{
+	if (argc >= 2 && (!strcmp(argv[1], "help") || !strcmp(argv[1], "?"))) {
+		oputs("用法：camctl media                列出曲库（当前曲目标 *）\n"
+		      "      camctl media play <序号>  播放第 N 首（从 1 数）\n"
+		      "      camctl media next|prev|pause|resume|stop|scan|status\n");
+		return 0;
+	}
+
+	char *st = pget("/api/player/status", NULL);
+	if (!st) { of("%s\n", ERC("取不到播放状态：服务没启动或清单不对")); return 1; }
+	int idx = (int)json_num(st, "idx", -1);
+	int count = (int)json_num(st, "count", 0);
+	double pos = json_num(st, "pos", 0), dur = json_num(st, "dur", 0);
+	int vol = (int)json_num(st, "vol", 100);
+	int playing = json_bool(st, "playing", 0);
+	char file[256] = "";
+	jstr_find(st, "file", file, sizeof file);
+	char d1[16], d2[16];
+	ms2str((long long)pos, d1, sizeof d1);
+	ms2str((long long)dur, d2, sizeof d2);
+	of("%s %s  [%d/%d]  %s\n", BDC("当前："), file[0] ? file : "(无)", idx + 1, count,
+	   playing ? OKC("播放中") : DMC("已暂停"));
+	of("%s %s / %s   音量 %d%%\n", BDC("进度："), d1, d2, vol);
+
+	if (argc >= 2) {
+		const char *a = argv[1];
+		char qs[128];
+		if (!strcmp(a, "play")) {
+			if (argc < 3) { of("%s\n", ERC("用法：camctl media play <序号>")); return 2; }
+			int k = atoi(argv[2]);
+			if (k < 1 || k > count) { of("%s 序号要 1-%d\n", ERC("越界："), count); return 2; }
+			snprintf(qs, sizeof qs, "a=play&i=%d", k - 1);
+			char *r = pctl(qs);
+			free(r);
+			of("%s 第 %d 首\n", OKC("已切到："), k);
+			free(st);
+			return 0;
+		}
+		if (!strcmp(a, "next")) { char *r = pctl("a=next"); free(r); free(st); return 0; }
+		if (!strcmp(a, "prev")) { char *r = pctl("a=prev"); free(r); free(st); return 0; }
+		if (!strcmp(a, "pause")) { char *r = pctl("a=pause"); free(r); free(st); return 0; }
+		if (!strcmp(a, "resume")) { char *r = pctl("a=resume"); free(r); free(st); return 0; }
+		if (!strcmp(a, "stop")) { char *r = pctl("a=stop"); free(r); free(st); return 0; }
+		if (!strcmp(a, "scan")) {
+			if (!pctl("a=scan")) { free(st); return 1; }
+			free(st);
+			return cmd_media(1, NULL);
+		}
+		if (!strcmp(a, "status")) { free(st); return 0; }
+		of("%s camctl media | media play <序号> | next | prev | pause | resume | stop | scan\n", ERC("不认识："));
+		free(st);
+		return 2;
+	}
+
+	free(st);
+	char *li = pget("/api/player/list", NULL);
+	if (!li) { of("%s\n", ERC("取不到曲库")); return 1; }
+	char dir[256] = "";
+	jstr_find(li, "dir", dir, sizeof dir);
+	of("%s %s（%d 首）\n", BDC("曲库："), dir, count);
+	for (int k = 1; k <= count; k++) {
+		char nm[256];
+		if (!pl_name_at(li, k, nm, sizeof nm)) break;
+		of("  %s%3d  %s\n", (k - 1 == idx ? OKC("*") : " "), k, nm);
+	}
+	if (count == 0)
+		of("%s\n", DMC("曲库是空的：把文件放进该目录，再 camctl media scan"));
+	of("%s\n", DMC("选曲：camctl media play <序号>；遥控：camctl player"));
+	free(li);
+	return 0;
+}
+
+/* 播放控制台：进度条 + 左右键改进度 / 上下键改音量 / 回车下一曲 */
+static void draw_player(const char *file, long long pos, long long dur, int vol, int playing,
+			int idx, int count, int first)
+{
+	const int W = 40;
+	int fill = 0;
+	if (dur > 0) fill = (int)((pos * W) / dur);
+	if (fill < 0) fill = 0;
+	if (fill > W) fill = W;
+	char pb[W + 8];
+	for (int i = 0; i < W; i++) pb[i] = (i < fill) ? '#' : '-';
+	pb[W] = 0;
+	char t1[16], t2[16];
+	ms2str(pos, t1, sizeof t1);
+	ms2str(dur, t2, sizeof t2);
+
+	if (first) oputs("\n\n\n\n\n");
+	oputs("\033[5A");
+	of("\033[K%s %s\n", BDC("媒体播放"), playing ? OKC("播放中") : DMC("已暂停"));
+	of("\033[K%s [%d/%d] %s\n", BDC("曲目"), idx + 1, count, file && file[0] ? file : "(无)");
+	of("\033[K%s %s [%s] %s\n", BDC("进度"), t1, pb, t2);
+	of("\033[K%s %d%%\n", BDC("音量"), vol);
+	of("\033[K%s\n", DMC("←→ 进度 ±10s   ↑↓ 音量 ±5   回车 下一曲   空格 播放/暂停   q 退出"));
+	fflush(stdout);
+}
+
+static int cmd_player(int argc, char **argv)
+{
+	(void)argc; (void)argv;
+	char *st = pget("/api/player/status", NULL);
+	if (!st) { of("%s\n", ERC("取不到播放状态：服务没启动或清单不对")); return 1; }
+	free(st);
+
+	if (!isatty(0)) { of("%s\n", ERC("播放控制台需要交互终端")); return 1; }
+	con_intr_on();
+	con_raw_on();
+
+	long long pos = 0, dur = 0;
+	int vol = 100, playing = 0, idx = -1, count = 0;
+	char file[256] = "";
+	int first = 1, dead = 0;
+
+	while (!dead) {
+		/* 刷新一次状态 */
+		char *s2 = pget("/api/player/status", NULL);
+		if (s2) {
+			pos = (long long)json_num(s2, "pos", 0);
+			dur = (long long)json_num(s2, "dur", 0);
+			vol = (int)json_num(s2, "vol", 100);
+			playing = json_bool(s2, "playing", 0);
+			idx = (int)json_num(s2, "idx", -1);
+			count = (int)json_num(s2, "count", 0);
+			file[0] = 0;
+			jstr_find(s2, "file", file, sizeof file);
+			free(s2);
+		}
+		draw_player(file, pos, dur, vol, playing, idx, count, first);
+		first = 0;
+
+		struct pollfd pfd = { 0, POLLIN, 0 };
+		int pr = poll(&pfd, 1, 500);
+		if (pr <= 0) continue;
+
+		int c = con_getc();
+		if (c == EOF) break;
+		if (c == 'q' || c == 27) {                       /* q / ESC：等下区分方向键 */
+			if (c == 27) {
+				int a = con_getc();
+				if (a != '[' && a != 'O') continue;
+				int b = con_getc();
+				char qs[96];
+				if (b == 'C') {                          /* → 前进 10 秒 */
+					if (dur > 0) { long long t = pos + 10000; if (t > dur) t = dur;
+						snprintf(qs, sizeof qs, "a=seek&ms=%lld", t); char *r = pctl(qs); free(r); }
+				} else if (b == 'D') {                   /* ← 后退 10 秒 */
+					long long t = pos - 10000; if (t < 0) t = 0;
+					snprintf(qs, sizeof qs, "a=seek&ms=%lld", t); char *r = pctl(qs); free(r);
+				} else if (b == 'A') {                   /* ↑ 音量 +5 */
+					int v = vol + 5; if (v > 100) v = 100;
+					snprintf(qs, sizeof qs, "a=vol&v=%d", v); char *r = pctl(qs); free(r);
+				} else if (b == 'B') {                   /* ↓ 音量 -5 */
+					int v = vol - 5; if (v < 0) v = 0;
+					snprintf(qs, sizeof qs, "a=vol&v=%d", v); char *r = pctl(qs); free(r);
+				}
+				continue;
+			}
+			break;
+		}
+		if (c == '\n' || c == '\r') {                    /* 回车：下一曲 */
+			char *r = pctl("a=next");
+			if (!r) { dead = 1; break; }
+			free(r);
+			first = 1;                                   /* 换曲后重画整块 */
+			oputs("\033[5A\033[K\n\033[K\n\033[K\n\033[K\n\033[K\n");
+			continue;
+		}
+		if (c == ' ') {                                  /* 空格：播放/暂停 */
+			vol = vol;
+			char *r = pctl(playing ? "a=pause" : "a=resume");
+			if (!r) { dead = 1; break; }
+			free(r);
+			continue;
+		}
+	}
+	con_raw_off();
+	con_intr_off();
+	oputs("\n");
+	return dead ? 1 : 0;
+}
+
 /* ------------------------------------------------------------------ 分发 */
 static int run_cmd(int argc, char **argv)
 {
@@ -3708,6 +3978,8 @@ static int run_cmd(int argc, char **argv)
 		nanosleep(&ts, NULL);
 		return cmd_service_start();
 	}
+	if (!strcmp(c, "media") || !strcmp(c, "songs") || !strcmp(c, "tracks")) return cmd_media(argc, argv);
+	if (!strcmp(c, "player") || !strcmp(c, "play")) return cmd_player(argc, argv);
 	if (!strcmp(c, "web")) return cmd_web(argc, argv);
 	of("%s\n", ERC("不认识的命令，输入 help"));
 	return 2;
