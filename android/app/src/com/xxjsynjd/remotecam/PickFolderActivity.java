@@ -19,16 +19,21 @@ public class PickFolderActivity extends Activity {
 
     private static final int REQ = 0x51;
 
+    /** dvd = 视频文件夹；player = 播放器曲库 */
+    private String target = "dvd";
+
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
-        DiagLog.log("电源/设置：打开文件夹选择器");
+        String t = getIntent() == null ? null : getIntent().getStringExtra("target");
+        if ("player".equals(t)) target = "player";
+        DiagLog.log("打开文件夹选择器（" + target + "）");
         try {
             Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
             i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
                     | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
             startActivityForResult(i, REQ);
-        } catch (Throwable t) {
-            Toast.makeText(this, "打不开文件夹选择器：" + t, Toast.LENGTH_LONG).show();
+        } catch (Throwable err) {
+            Toast.makeText(this, "打不开文件夹选择器：" + err, Toast.LENGTH_LONG).show();
             finish();
         }
     }
@@ -50,10 +55,18 @@ public class PickFolderActivity extends Activity {
             return;
         }
         Config c = new Config(this);
-        c.setDvdDir(path);
-        c.setSource("dvd");
-        DiagLog.log("DVD 目录已设为 " + path);
-        Toast.makeText(this, "视频文件夹：" + path + "\n网页上点「应用」生效", Toast.LENGTH_LONG).show();
+        if ("player".equals(target)) {
+            c.setPlayerDir(path);
+            Player pl = Player.get(this);
+            if (pl != null) pl.setDir(path);
+            DiagLog.log("曲库目录已设为 " + path);
+            Toast.makeText(this, "曲库文件夹：" + path, Toast.LENGTH_LONG).show();
+        } else {
+            c.setDvdDir(path);
+            c.setSource("dvd");
+            DiagLog.log("DVD 目录已设为 " + path);
+            Toast.makeText(this, "视频文件夹：" + path + "\n网页上点「应用」生效", Toast.LENGTH_LONG).show();
+        }
         finish();
     }
 

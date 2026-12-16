@@ -387,6 +387,21 @@ public class MainActivity extends Activity {
                                         }, 300);
                             }
                         })
+                        .setNeutralButton("浏览…", new android.content.DialogInterface.OnClickListener() {
+                            @Override public void onClick(android.content.DialogInterface d, int w) {
+                                /* 走系统文件夹选择器，选完直接写进曲库目录并重新扫描 */
+                                Intent it = new Intent(MainActivity.this, PickFolderActivity.class);
+                                it.putExtra("target", "player");
+                                startActivity(it);
+                                new android.os.Handler(android.os.Looper.getMainLooper())
+                                        .postDelayed(new Runnable() {
+                                            @Override public void run() {
+                                                plTitle.setText("媒体播放器（" + player.dirValue()
+                                                        + "，共 " + player.count() + " 首）");
+                                            }
+                                        }, 1500);
+                            }
+                        })
                         .setNegativeButton("取消", null)
                         .show();
             }
