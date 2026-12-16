@@ -277,6 +277,20 @@ def latest_ver(timeout=12):
     return m.group(1) if m else ""
 
 
+def apk_asset_url(tag):
+    """按 tag 从 releases/expanded_assets 里找出真实的 APK 资产名。
+    以前写死 releases/latest/download/CameraStreamingService.apk，可资产名带版本号，
+    那个地址直接 404（正文只有 9 字节 "Not Found"），下载出来就是 0 KB。"""
+    page = GH + "/releases/expanded_assets/" + tag
+    req = urllib.request.Request(page, headers={"User-Agent": "camctl/1.0"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        html = r.read().decode("utf-8", "replace")
+    m = re.search(r'(/xxjsynjd/CamStream/releases/download/%s/[^"]+\.apk)' % re.escape(tag), html)
+    if m:
+        return "https://github.com" + m.group(1)
+    return None
+
+
 def ver_num(s):
     return [int(x) for x in re.findall(r"\d+", s or "")][:4]
 
@@ -307,9 +321,17 @@ def cmd_update_app(args):
     if not os.path.isdir(dl):
         dl = "/sdcard/Download"
     dst = os.path.join(dl, "CameraStreamingService-%s.apk" % tag)
-    print(dim("下载 %s" % APK_ASSET))
     try:
-        req = urllib.request.Request(APK_ASSET, headers={"User-Agent": "camctl/1.0"})
+        asset = apk_asset_url(tag)
+    except Exception as e:
+        print(err("解析资产地址失败：%s" % e))
+        return 1
+    if not asset:
+        print(err("这个版本里没找到 APK 资产：%s" % tag))
+        return 1
+    print(dim("下载 %s" % asset))
+    try:
+        req = urllib.request.Request(asset, headers={"User-Agent": "camctl/1.0"})
         with urllib.request.urlopen(req, timeout=90) as r, open(dst, "wb") as f:
             total = 0
             while True:
@@ -326,7 +348,21 @@ def cmd_update_app(args):
     except Exception as e:
         print(err("下载失败：%s" % e))
         return 1
-    print(ok("已下载 ") + "%s（%.0f KB）" % (dst, os.path.getsize(dst) / 1024))
+    size = os.path.getsize(dst)
+    head = b""
+    try:
+        with open(dst, "rb") as f:
+            head = f.read(4)
+    except Exception:
+        pass
+    if size < 50 * 1024 or head[:2] != b"PK":
+        print(err("下载到的不是 APK（%d 字节，开头 %r），已删除" % (size, head)))
+        try:
+            os.remove(dst)
+        except Exception:
+            pass
+        return 1
+    print(ok("已下载 ") + "%s（%.0f KB）" % (dst, size / 1024))
     save_ver(tag)
     try:
         subprocess.run(["termux-open", dst], check=False, timeout=10)

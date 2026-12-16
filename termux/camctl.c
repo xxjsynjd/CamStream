@@ -35,7 +35,7 @@
 
 #include "page_html.h"   /* unsigned char page_html[]; unsigned int page_html_len; */
 
-#define VERSION "1.6.85"
+#define VERSION "1.6.89"
 
 static int g_app_port = 12569;
 /* 本机 camctl 要连的那台设备：默认本机回环，可用 config --local 指到另一台手机/平板 */
@@ -2733,16 +2733,40 @@ static int cmd_update_app(int argc, char **argv)
 	if (stat(dir, &st) != 0) snprintf(dir, sizeof dir, "/sdcard/Download");
 	char dst[700];
 	snprintf(dst, sizeof dst, "%s/CameraStreamingService-%s.apk", dir, tag);
-	const char *dl = "https://github.com/xxjsynjd/CamStream/releases/latest/download/"
-			 "CameraStreamingService.apk";
+	/* 资产名带版本号，写死 /latest/download/CameraStreamingService.apk 只会拿到 404 正文
+	   （9 字节 "Not Found"），下下来就是 0 KB。这里按 tag 从 expanded_assets 找出真名。 */
+	char esc[1200], page[700], apk[256] = "";
+	const char *base = "https://github.com/xxjsynjd/CamStream";
+	snprintf(page, sizeof page, "%s/releases/expanded_assets/%s", base, tag);
 	of("%s\n", DMC("下载中，可能需要半分钟…"));
-	snprintf(cmd, sizeof cmd, "curl -L -m 120 -o '%s' '%s' 2>&1", dst, dl);
+	snprintf(esc, sizeof esc,
+		 "curl -sL -m 40 '%s' | grep -o '/xxjsynjd/CamStream/releases/download/%s/[^\"]*\\.apk' | head -1",
+		 page, tag);
+	char found[512];
+	if (sh_capture(esc, found, sizeof found) == 0 && found[0]) {
+		char *nl = strpbrk(found, " \r\n");
+		if (nl) *nl = 0;
+		snprintf(apk, sizeof apk, "https://github.com%s", found);
+	}
+	if (!apk[0]) {
+		/* 退路：按版本号猜一次 */
+		snprintf(apk, sizeof apk,
+			 "https://github.com/xxjsynjd/CamStream/releases/download/%s/CameraStreamingService-%s.apk",
+			 tag, tag);
+	}
+	snprintf(cmd, sizeof cmd, "curl -L -m 180 -o '%s' '%s' 2>&1", dst, apk);
 	char res[1024];
 	int rc = sh_capture(cmd, res, sizeof res);
 	long sz = file_size(dst);
-	if (rc != 0 || sz <= 0) {
-		of("%s\n", ERC("下载失败"));
-		of("%s\n", DMC(res));
+	int pk = 0;
+	if (sz > 0) {
+		FILE *f = fopen(dst, "rb");
+		if (f) { int c = fgetc(f); pk = (c == 'P'); fclose(f); }
+	}
+	if (rc != 0 || sz < 50 * 1024L || !pk) {
+		of("%s\n", ERC("下载失败（不是有效的 APK）"));
+		if (sz > 0) of("%s\n", DMC(res));
+		unlink(dst);
 		return 1;
 	}
 	of("%s %s（%.0f KB）\n", OKC("已下载"), dst, sz / 1024.0);
