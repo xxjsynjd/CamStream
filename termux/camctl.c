@@ -35,7 +35,7 @@
 
 #include "page_html.h"   /* unsigned char page_html[]; unsigned int page_html_len; */
 
-#define VERSION "1.6.89"
+#define VERSION "1.6.90"
 
 static int g_app_port = 12569;
 /* 本机 camctl 要连的那台设备：默认本机回环，可用 config --local 指到另一台手机/平板 */
@@ -2749,10 +2749,29 @@ static int cmd_update_app(int argc, char **argv)
 		snprintf(apk, sizeof apk, "https://github.com%s", found);
 	}
 	if (!apk[0]) {
+		/* 兜底一：这个 tag 只发了 CLI（比如 1.6.89 只挂 camctl/camctl.py），
+		   顺着 /releases 列表找最近一个真带 .apk 的版本 */
+		snprintf(esc, sizeof esc,
+			 "curl -sL -m 40 'https://api.github.com/repos/xxjsynjd/CamStream/releases?per_page=30'"
+			 " | grep -o 'https://github.com/xxjsynjd/CamStream/releases/download/[^\"]*\\.apk' | head -1");
+		char any[512] = "";
+		if (sh_capture(esc, any, sizeof any) == 0 && any[0]) {
+			char *nl = strpbrk(any, " \r\n");
+			if (nl) *nl = 0;
+			snprintf(apk, sizeof apk, "%s", any);
+			of("%s\n", WNC("这个版本没挂 APK，改用更早发布的安装包"));
+		}
+	}
+	if (!apk[0]) {
 		/* 退路：按版本号猜一次 */
 		snprintf(apk, sizeof apk,
 			 "https://github.com/xxjsynjd/CamStream/releases/download/%s/CameraStreamingService-%s.apk",
 			 tag, tag);
+	}
+	if (apk[0]) {
+		const char *bn = strrchr(apk, '/');
+		snprintf(dst, sizeof dst, "%s/%s", dir,
+			 bn && bn[1] ? bn + 1 : "CameraStreamingService.apk");
 	}
 	snprintf(cmd, sizeof cmd, "curl -L -m 180 -o '%s' '%s' 2>&1", dst, apk);
 	char res[1024];

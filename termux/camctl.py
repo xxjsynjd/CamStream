@@ -277,6 +277,26 @@ def latest_ver(timeout=12):
     return m.group(1) if m else ""
 
 
+def apk_asset_any(timeout=20):
+    """兜底：最新那个 tag 只发了 CLI 时（比如 1.6.89 只带 camctl/camctl.py），
+    就顺着 /releases 列表往前翻，找到最近一个真正带 .apk 资产的版本。"""
+    req = urllib.request.Request(GH + "/releases?per_page=30",
+                                 headers={"User-Agent": "camctl/1.0",
+                                          "Accept": "application/vnd.github+json"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        data = json.loads(r.read().decode("utf-8", "replace"))
+    for rel in data:
+        if rel.get("draft") or rel.get("prerelease"):
+            continue
+        tag = rel.get("tag_name") or ""
+        for a in rel.get("assets") or []:
+            name = a.get("name") or ""
+            if name.lower().endswith(".apk"):
+                return tag, (a.get("browser_download_url") or
+                             "https://github.com/xxjsynjd/CamStream/releases/download/%s/%s" % (tag, name))
+    return None, None
+
+
 def apk_asset_url(tag):
     """按 tag 从 releases/expanded_assets 里找出真实的 APK 资产名。
     以前写死 releases/latest/download/CameraStreamingService.apk，可资产名带版本号，
@@ -327,8 +347,12 @@ def cmd_update_app(args):
         print(err("解析资产地址失败：%s" % e))
         return 1
     if not asset:
-        print(err("这个版本里没找到 APK 资产：%s" % tag))
-        return 1
+        # 这个 tag 只发了 CLI（没挂 APK）→ 往前翻最近一个带 APK 的版本
+        atag, asset = apk_asset_any()
+        if not asset:
+            print(err("这个版本里没找到 APK 资产：%s（往前翻了 30 个版本也没有）" % tag))
+            return 1
+        print(warn("%s 只发了 CLI，改用最近挂 APK 的 %s" % (tag, atag)))
     print(dim("下载 %s" % asset))
     try:
         req = urllib.request.Request(asset, headers={"User-Agent": "camctl/1.0"})
