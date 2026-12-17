@@ -1079,10 +1079,13 @@ public class HttpServer {
         // 安全头：不让浏览器嗅探 MIME、不让别的站嵌进来点
         sb.append("X-Content-Type-Options: nosniff\r\n");
         sb.append("X-Frame-Options: SAMEORIGIN\r\n");
-        // 只对 HTML 下 CSP：脚本仍是内联的（页面自带），所以放 unsafe-inline，
+        // 只对 HTML 下 CSP：脚本和样式仍是内联的（页面自带 <style> 与大量 style="" 属性），
+        // 所以 script-src / style-src 都要放 unsafe-inline——漏掉 style-src 会让它回落到
+        // default-src 'self'，整页 CSS 被拦掉（1.6.81~1.6.90 的「白纸黑字」就是这么来的）；
         // 但 object/base 全禁掉，避免被塞 base 或外部对象改写解析基准
         if (type != null && type.startsWith("text/html")) {
             sb.append("Content-Security-Policy: default-src 'self'; img-src 'self' data: blob:; "
+                    + "style-src 'self' 'unsafe-inline'; "
                     + "script-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'\r\n");
         }
         sb.append("Access-Control-Allow-Origin: *\r\n");

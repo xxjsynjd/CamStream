@@ -3361,6 +3361,7 @@ static void resp(int fd, int code, const char *ctype, const char *body, size_t l
 	char h[512];
 	const char *csp = (ctype && strstr(ctype, "text/html"))
 		? "Content-Security-Policy: default-src 'self'; img-src 'self' data: blob:; "
+		  "style-src 'self' 'unsafe-inline'; "
 		  "script-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'\r\n"
 		: "";
 	int n = snprintf(h, sizeof h,
