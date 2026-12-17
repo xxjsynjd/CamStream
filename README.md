@@ -174,6 +174,10 @@ curl -sk https://192.168.1.20:12569/api/fingerprint
 - 单机位；多机位就装多台设备、各开一个端口。
 - 帧率上限受设备 HAL 与 JPEG 编码能力约束，不是设多高就能跑多高。
 
+## 换签名后覆盖安装
+
+换了 `.keystore`（或用了别人打的包）会报「签名不一致」，覆盖安装被拒。首选是找回原钥重签；找不回来又想保住配置，用 `pm uninstall -k` 只卸 APK 留数据目录，再装新包。命令、报错对照、分身/工作资料的处理都在 [`docs/keep-data-reinstall.md`](docs/keep-data-reinstall.md)。
+
 ## 许可
 
 GPL-2.0。插件动态链接 libobs（GPL-2.0），整体按同一许可发布。
