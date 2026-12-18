@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>	/* strncasecmp */
 #include <stdarg.h>
 #include <stdint.h>
 #include <unistd.h>
@@ -35,7 +36,7 @@
 
 #include "page_html.h"   /* unsigned char page_html[]; unsigned int page_html_len; */
 
-#define VERSION "1.6.90"
+#define VERSION "1.6.93"
 
 static int g_app_port = 12569;
 /* 本机 camctl 要连的那台设备：默认本机回环，可用 config --local 指到另一台手机/平板 */
@@ -962,35 +963,237 @@ static int con_getc(void)
 	return EOF;
 }
 
-static void con_paint(const char *prompt, const char *buf)
+/* ---------------- 行编辑：左右移动光标 + Tab 补全（仿华为交换机） ---------------- */
+
+/* 补全表：命令 + 子命令。华为那种做法——候选唯一就直接补上并加空格，
+   候选多个就先把公共前缀补齐，再把候选项另起一行列出来，然后把这一行原样重画。 */
+typedef struct { const char *name; const char *sub[14]; } comp_item;
+
+static const comp_item COMP_USER[] = {
+	{"display", {"status", "current-configuration", "network", NULL}},
+	{"ident", {"show", NULL}},
+	{"local", {"show", NULL}},
+	{"history", {"clear", NULL}},
+	{"system-view", {NULL}},
+	{"sys", {NULL}},
+	{"help", {NULL}},
+	{"quit", {NULL}},
+	{NULL, {NULL}}
+};
+
+static const comp_item COMP_CFG[] = {
+	{"camera", {"0", "1", NULL}},
+	{"preset", {"480p", "720p", "1080p", NULL}},
+	{"quality", {NULL}},
+	{"mode", {"jpeg", "raw", NULL}},
+	{"fps", {NULL}},
+	{"rot", {"0", "90", "180", "270", NULL}},
+	{"port", {NULL}},
+	{"ident", {"name", "reset", NULL}},
+	{"local", {"address", "clear", NULL}},
+	{"network", {NULL}},
+	{"remote", {"https", "ssh", "off", NULL}},
+	{"save", {"config", NULL}},
+	{"reload", {NULL}},
+	{"reset", {"password", NULL}},
+	{"export", {NULL}},
+	{"import", {NULL}},
+	{"history", {"clear", NULL}},
+	{"return", {NULL}},
+	{"ret", {NULL}},
+	{"quit", {NULL}},
+	{NULL, {NULL}}
+};
+
+static const comp_item COMP_NET[] = {
+	{"list", {"in", "out", NULL}},
+	{"add", {"in", "out", NULL}},
+	{"del", {NULL}},
+	{"enable", {NULL}},
+	{"disable", {NULL}},
+	{"clear", {"in", "out", "all", NULL}},
+	{"history", {"clear", NULL}},
+	{"back", {NULL}},
+	{"exit", {NULL}},
+	{NULL, {NULL}}
+};
+
+static int g_comp_ctx;          /* 0 用户视图 / 1 配置视图 / 2 network 子菜单 */
+
+static const comp_item *comp_table(void)
+{
+	return g_comp_ctx == 2 ? COMP_NET : (g_comp_ctx == 1 ? COMP_CFG : COMP_USER);
+}
+
+/* 粗略显示宽度：三字节以上的 UTF-8 当两列（中文），其余一列 */
+static size_t dispw(const char *s, size_t n)
+{
+	size_t w = 0, i = 0;
+	while (i < n) {
+		unsigned char c = (unsigned char)s[i];
+		int bytes = (c < 0x80) ? 1 : ((c >> 5) == 6 ? 2 : ((c >> 4) == 14 ? 3 : 4));
+		w += (bytes >= 3) ? 2 : 1;
+		i += (size_t)bytes;
+	}
+	return w;
+}
+
+static size_t u8_prev(const char *s, size_t cur)
+{
+	if (cur == 0) return 0;
+	size_t i = cur - 1;
+	while (i > 0 && ((unsigned char)s[i] & 0xC0) == 0x80) i--;
+	return i;
+}
+
+static size_t u8_next(const char *s, size_t len, size_t cur)
+{
+	if (cur >= len) return len;
+	size_t i = cur + 1;
+	while (i < len && ((unsigned char)s[i] & 0xC0) == 0x80) i++;
+	return i;
+}
+
+/* 原样重画这一行，并把光标摆回编辑位置 */
+static void con_paint2(const char *prompt, const char *buf, size_t len, size_t cur)
 {
 	fputc('\r', stdout);
 	fputs("\033[K", stdout);
 	oputs(prompt);
-	fputs(buf, stdout);
+	if (len) fwrite(buf, 1, len, stdout);
+	size_t back = (cur < len) ? dispw(buf + cur, len - cur) : 0;
+	if (back) fprintf(stdout, "\033[%zuD", back);
 	fflush(stdout);
 }
 
-/* 返回行长；-1 = EOF / 主动退出；按下 Ctrl+C 只丢这一行，继续等下一条 */
+/* 把 [ws,cur) 换成 s；addspace 时补一个空格 */
+static int repl_range(char *buf, size_t cap, size_t *plen, size_t *pcur,
+		      size_t ws, size_t cur, const char *s, int addspace)
+{
+	size_t sl = strlen(s), len = *plen;
+	size_t ins = sl + (addspace ? 1u : 0u);
+	size_t add = ins - (cur - ws);
+	if (len + add + 1 > cap) return 0;
+	memmove(buf + ws + ins, buf + cur, len - cur);
+	memcpy(buf + ws, s, sl);
+	if (addspace) buf[ws + sl] = ' ';
+	*plen = len + add;
+	buf[*plen] = 0;
+	*pcur = ws + ins;
+	return 1;
+}
+
+/* Tab：补全光标所在的那个词 */
+static void comp_apply(char *buf, size_t cap, size_t *plen, size_t *pcur)
+{
+	size_t len = *plen, cur = *pcur;
+	if (cur > len) cur = len;
+	size_t ws = cur;
+	while (ws > 0 && buf[ws - 1] != ' ' && buf[ws - 1] != '\t') ws--;
+
+	char w[128];
+	size_t wl = cur - ws;
+	if (wl >= sizeof w) wl = sizeof w - 1;
+	memcpy(w, buf + ws, wl);
+	w[wl] = 0;
+
+	/* 数一下当前词前面还有几个完整词，0 个=补命令，1 个=补子命令 */
+	int ntok = 0;
+	size_t firstEnd = 0;
+	for (size_t i = 0; i < ws; i++) {
+		int sep = (i == 0) || buf[i - 1] == ' ' || buf[i - 1] == '\t';
+		if (sep && buf[i] != ' ' && buf[i] != '\t') {
+			if (ntok == 0) {
+				size_t j = i;
+				while (j < ws && buf[j] != ' ' && buf[j] != '\t') j++;
+				firstEnd = j;
+			}
+			ntok++;
+		}
+	}
+
+	const comp_item *tb = comp_table();
+	const char *cand[64];
+	int nc = 0;
+	if (ntok == 0) {
+		for (int i = 0; tb[i].name && nc < 64; i++) cand[nc++] = tb[i].name;
+	} else {
+		char fw[64];
+		size_t fl = firstEnd;
+		if (fl >= sizeof fw) fl = sizeof fw - 1;
+		memcpy(fw, buf, fl);
+		fw[fl] = 0;
+		for (int i = 0; tb[i].name; i++) {
+			if (!strcmp(tb[i].name, fw)) {
+				for (int j = 0; tb[i].sub[j] && nc < 64; j++) cand[nc++] = tb[i].sub[j];
+				break;
+			}
+		}
+	}
+	if (!nc) { fputc('\a', stdout); fflush(stdout); return; }
+
+	const char *hit[64];
+	int nh = 0;
+	for (int i = 0; i < nc; i++)
+		if (!strncasecmp(cand[i], w, wl)) hit[nh++] = cand[i];
+	if (!nh) { fputc('\a', stdout); fflush(stdout); return; }
+
+	if (nh == 1) {
+		repl_range(buf, cap, plen, pcur, ws, cur, hit[0], 1);
+		return;
+	}
+
+	/* 多个候选：先补公共前缀，再把候选另起一行列出来 */
+	char lcp[128];
+	size_t l = 0;
+	while (l + 1 < sizeof lcp) {
+		char c0 = hit[0][l];
+		if (!c0) break;
+		int same = 1;
+		for (int i = 1; i < nh; i++)
+			if (hit[i][l] != c0) { same = 0; break; }
+		if (!same) break;
+		lcp[l++] = c0;
+	}
+	lcp[l] = 0;
+	if (l > wl) repl_range(buf, cap, plen, pcur, ws, cur, lcp, 0);
+	else *pcur = cur;
+
+	fputc('\n', stdout);
+	int col = 0;
+	for (int i = 0; i < nh; i++) {
+		fprintf(stdout, "  %-24s", hit[i]);
+		if (++col % 3 == 0) fputc('\n', stdout);
+	}
+	if (col % 3) fputc('\n', stdout);
+	fflush(stdout);
+}
+
+/* 返回行长；-1 = EOF / 主动退出；Ctrl+C 只丢这一行 */
 static int con_readline(const char *prompt, char *buf, size_t cap)
 {
 	con_raw_on();
 	char editing[512] = "";
-	size_t len = 0;
-	int hv = -1;                     /* -1 表示没在翻历史，正在编辑自己这一行 */
+	size_t len = 0, cur = 0;
+	int hv = -1;                     /* -1 表示没在翻历史 */
 	buf[0] = 0;
-	con_paint(prompt, buf);
+	con_paint2(prompt, buf, len, cur);
 	while (1) {
 		int c = con_getc();
 		if (c == EOF) { con_raw_off(); buf[0] = 0; return -1; }
-		if (c == 3) {                                          /* Ctrl+C */
+		if (c == 3) {                                          /* Ctrl+C：只清这一行 */
 			fputs("^C\n", stdout);
-			len = 0; buf[0] = 0; hv = -1;
-			con_paint(prompt, buf);
+			len = cur = 0; buf[0] = 0; hv = -1;
+			con_paint2(prompt, buf, len, cur);
 			continue;
 		}
-		if (c == 4) {                                          /* Ctrl+D */
+		if (c == 4) {                                          /* Ctrl+D：空行时退出 */
 			if (len == 0) { fputc('\n', stdout); con_raw_off(); return -1; }
+			if (cur < len) {
+				memmove(buf + cur, buf + cur + 1, len - cur - 1);
+				len--; buf[len] = 0;
+				con_paint2(prompt, buf, len, cur);
+			}
 			continue;
 		}
 		if (c == '\r' || c == '\n') {
@@ -1000,35 +1203,95 @@ static int con_readline(const char *prompt, char *buf, size_t cap)
 			hist_add(buf);
 			return (int)len;
 		}
-		if (c == 127 || c == 8) {                              /* 退格 */
-			if (len) { len--; buf[len] = 0; con_paint(prompt, buf); }
+		if (c == 127 || c == 8) {                              /* 退格：删光标前一个字符 */
+			if (cur > 0) {
+				size_t p = u8_prev(buf, cur);
+				memmove(buf + p, buf + cur, len - cur);
+				len -= cur - p; cur = p; buf[len] = 0;
+				con_paint2(prompt, buf, len, cur);
+			}
 			continue;
 		}
-		if (c == 0x1b) {                                       /* 方向键 ESC [ A/B */
+		if (c == 1) { cur = 0; con_paint2(prompt, buf, len, cur); continue; }        /* Ctrl+A 行首 */
+		if (c == 5) { cur = len; con_paint2(prompt, buf, len, cur); continue; }      /* Ctrl+E 行尾 */
+		if (c == 11) { len = cur; buf[len] = 0; con_paint2(prompt, buf, len, cur); continue; }  /* Ctrl+K */
+		if (c == 21) {                                          /* Ctrl+U 删到行首 */
+			memmove(buf, buf + cur, len - cur);
+			len -= cur; cur = 0; buf[len] = 0;
+			con_paint2(prompt, buf, len, cur);
+			continue;
+		}
+		if (c == 23) {                                          /* Ctrl+W 删前一个词 */
+			size_t p = cur;
+			while (p > 0 && buf[p - 1] == ' ') p--;
+			while (p > 0 && buf[p - 1] != ' ' && buf[p - 1] != '\t') p = u8_prev(buf, p);
+			if (p < cur) {
+				memmove(buf + p, buf + cur, len - cur);
+				len -= cur - p; cur = p; buf[len] = 0;
+				con_paint2(prompt, buf, len, cur);
+			}
+			continue;
+		}
+		if (c == 12) { fputs("\033[2J\033[H", stdout); con_paint2(prompt, buf, len, cur); continue; }
+		if (c == '\t') {                                        /* Tab 补全 */
+			comp_apply(buf, cap, &len, &cur);
+			con_paint2(prompt, buf, len, cur);
+			continue;
+		}
+		if (c == 0x1b) {                                       /* 方向键 / Home / End / Delete */
 			int a = con_getc();
-			if (a == '[' || a == 'O') {
-				int b = con_getc();
+			if (a != '[' && a != 'O') continue;
+			int b = con_getc();
+			if (b == 'A' || b == 'B') {
+				if (!g_hist_n) continue;
 				if (b == 'A') {
-					if (!g_hist_n) continue;
 					if (hv < 0) { snprintf(editing, sizeof editing, "%s", buf); hv = g_hist_n; }
 					if (hv > 0) hv--;
 					snprintf(buf, cap, "%s", g_hist[hv]);
-					len = strlen(buf);
-					con_paint(prompt, buf);
-				} else if (b == 'B') {
+				} else {
 					if (hv < 0) continue;
 					hv++;
 					if (hv >= g_hist_n) { hv = -1; snprintf(buf, cap, "%s", editing); }
 					else snprintf(buf, cap, "%s", g_hist[hv]);
-					len = strlen(buf);
-					con_paint(prompt, buf);
 				}
+				len = strlen(buf); cur = len;
+				con_paint2(prompt, buf, len, cur);
+				continue;
+			}
+			if (b == 'C') {                                    /* → */
+				cur = u8_next(buf, len, cur);
+				con_paint2(prompt, buf, len, cur);
+				continue;
+			}
+			if (b == 'D') {                                    /* ← */
+				cur = u8_prev(buf, cur);
+				con_paint2(prompt, buf, len, cur);
+				continue;
+			}
+			if (b == 'H') { cur = 0; con_paint2(prompt, buf, len, cur); continue; }
+			if (b == 'F') { cur = len; con_paint2(prompt, buf, len, cur); continue; }
+			if (b == '1' || b == '3' || b == '4') {             /* 1~ 3~ 4~ */
+				int d = con_getc();
+				if (d != '~') continue;
+				if (b == '1') { cur = 0; con_paint2(prompt, buf, len, cur); }
+				else if (b == '4') { cur = len; con_paint2(prompt, buf, len, cur); }
+				else if (b == '3' && cur < len) {              /* Delete */
+					size_t n = u8_next(buf, len, cur);
+					memmove(buf + cur, buf + n, len - n);
+					len -= n - cur; buf[len] = 0;
+					con_paint2(prompt, buf, len, cur);
+				}
+				continue;
 			}
 			continue;
 		}
-		if (c >= 32 && c != 127) {
-			if (len + 1 < cap) { buf[len++] = (char)c; buf[len] = 0; }
-			con_paint(prompt, buf);
+		if (c >= 32 && c != 127) {                             /* 普通字符：插在光标处 */
+			if (len + 1 < cap) {
+				memmove(buf + cur + 1, buf + cur, len - cur);
+				buf[cur] = (char)c;
+				len++; cur++; buf[len] = 0;
+				con_paint2(prompt, buf, len, cur);
+			}
 		}
 	}
 }
@@ -1040,6 +1303,7 @@ static int net_console(void)
 	of("%s\n", DMC("输入 help 看用法，back 退出"));
 	con_intr_on();
 	hist_load();
+	g_comp_ctx = 2;
 	while (1) {
 		char line[512];
 		if (con_readline("net> ", line, sizeof line) < 0) { oputs("\n"); break; }
@@ -1923,7 +2187,8 @@ static void cfg_console_help(int mode)
 		of("  %-26s %s\n", "history [clear]", "本会话历史（↑/↓ 翻，clear 清空）");
 		of("  %-26s %s\n", "system-view", "输配置口令进配置视图（简写 sys）");
 		of("  %-26s %s\n", "quit", "退出控制台（Ctrl+D 同效；Ctrl+C 只清行）");
-		of("%s\n", DMC("改任何配置都要先 system-view"));
+		of("%s\n", DMC("行编辑：←/→ 移光标，Home/End 行首行尾，Tab 补全（多候选另起一行列出），Ctrl+A/E/U/K/W 见常用快捷键"));
+	of("%s\n", DMC("改任何配置都要先 system-view"));
 		return;
 	}
 	of("%s\n", BDC("配置视图（可写）"));
@@ -1955,7 +2220,7 @@ static int cfg_console(void)
 		of("%s\n", ERC("没登录上控制台，已退出"));
 		return 1;
 	}
-	oputs(DMC("CamStream 配置控制台 —— ? 看帮助，quit 退出，Ctrl+C 只清行\n"));
+	oputs(DMC("CamStream 配置控制台 —— ? 看帮助，quit 退出，Ctrl+C 只清行，Tab 补全，←/→ 移光标\n"));
 	con_intr_on();
 	hist_load();
 	dev_fetch_name();
@@ -1967,6 +2232,7 @@ static int cfg_console(void)
 
 	while (1) {
 		char pr[160];
+		g_comp_ctx = mode ? 1 : 0;
 		if (con_readline(prompt_for(mode, pr, sizeof pr), line, sizeof line) < 0) {
 			oputs("\n");
 			break;
@@ -2344,6 +2610,7 @@ static int ident_console(void)
 	hist_load();
 	while (1) {
 		char line[512];
+		g_comp_ctx = 1;
 		if (con_readline("ident> ", line, sizeof line) < 0) { oputs("\n"); break; }
 		char *argv[8] = {0};
 		int argc = 0;
