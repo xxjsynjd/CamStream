@@ -36,6 +36,9 @@ public class HttpServer {
     public interface Host {
         byte[] latestFrame();
         long frameSeq();
+        /** 双采集第二路的帧（没有第二路时为 null） */
+        byte[] latestFrame2();
+        long frameSeq2();
         String statusJson();
         boolean checkCamPass(String given);
         boolean hasConsolePass();
@@ -55,7 +58,8 @@ public class HttpServer {
         /** 核销一次性令牌（重置口令用） */
         boolean guardConsume(String token);
         String applyConfig(String cam, String preset, String quality, String port,
-                          String mode, String fps, String rot, String source, String dvdDir);
+                          String mode, String fps, String rot, String source, String dvdDir,
+                          String dual, String cam2, String rot2);
 
         void pickFolder();
 
@@ -70,6 +74,12 @@ public class HttpServer {
         /** 手机媒体播放器（APP / 网页 / CLI 共用） */
         Player player();
         Context context();
+        /** 账号库：登录、建号、每账号摄像头配置 */
+        Users users();
+        /** 登录成功后把该账号的摄像头配置应用到设备 */
+        void applyUserProfile(String name);
+        /** 把设备当前生效的摄像头参数写回该账号 */
+        void captureUserProfile(String name);
     }
 
     private final Host host;
@@ -186,6 +196,7 @@ public class HttpServer {
             String webTok = null;
             String appId = null;
             String sigHeader = null;
+            String token = null;
             String h;
             while ((h = r.readLine()) != null && h.length() > 0) {
                 int ci = h.indexOf(':');
@@ -198,6 +209,7 @@ public class HttpServer {
                 else if (SigCheck.HEADER.equalsIgnoreCase(name)) sigHeader = value;
                 else if ("x-cam-pass".equalsIgnoreCase(name)) camPass = value;
                 else if (WebAuth.HEADER.equalsIgnoreCase(name)) webTok = value;
+                else if ("x-cam-token".equalsIgnoreCase(name)) token = value;
             }
             String ip = "?";
             try {
@@ -214,6 +226,13 @@ public class HttpServer {
             }
             String manif = manifHeader;
             if (manif == null) manif = queryValue(query, "m");
+            if (token == null) token = queryValue(query, "tk");
+
+            /* 账号令牌：这次请求是谁 */
+            Users users = host.users();
+            String cfgUser = users == null ? null : users.userOf(token);
+            boolean loopback = "127.0.0.1".equals(ip) || "::1".equals(ip)
+                    || "0:0:0:0:0:0:0:1".equals(ip);
 
             // 远程配置模式闸门：只拦 /api/*，不碰 /video /snapshot（OBS 本机拉流照旧）
             // /api/audio 是只读音频流、跟 /video 同性质（仍要清单），私网直连时放行，
@@ -287,6 +306,50 @@ public class HttpServer {
                     if (streamDenied(s, ip, ua)) streamMjpeg(s);
                 } else {
                     streamMjpeg(s);
+                }
+            } else if ("/video2".equals(route) || "/stream2".equals(route)) {
+                /* 双采集第二路：鉴权与主路完全一致，别开旁门 */
+                boolean webOk2 = WebAuth.check(webTok) || WebAuth.check(queryValue(query, "wt"));
+                if (!CamManifest.declared(manif, "stream") && !webOk2) {
+                    DiagLog.log("未带 manifest/未声明 stream（第二路）：" + ip);
+                    streamNoSignal(s, ip, ua, manifestReason(manif));
+                    return;
+                }
+                String aTag2 = AppId.tag(appId);
+                if (PairStore.paired(aTag2)) {
+                    int sc3 = SigCheck.verify(aTag2, path, sigHeader);
+                    if (sc3 != SigCheck.OK) {
+                        DiagLog.log("签名校验失败（第二路）：" + ip + " app=" + aTag2);
+                        streamNoSignal(s, ip, ua, "signature required");
+                        return;
+                    }
+                }
+                int rule3 = Rules.evaluate(Rules.IN, ip, s.getLocalPort(), ua);
+                if (rule3 == Rules.DENY) {
+                    if (streamDenied(s, ip, ua)) streamMjpeg(s, true);
+                    return;
+                }
+                if (rule3 == Rules.ALLOW) {
+                    streamMjpeg(s, true);
+                    return;
+                }
+                if (AuthPrompt.decide(host.context(), ip, ua, appId) != Acl.ALLOW) {
+                    if (streamDenied(s, ip, ua)) streamMjpeg(s, true);
+                } else {
+                    streamMjpeg(s, true);
+                }
+            } else if ("/snapshot2".equals(route)) {
+                /* 与主路快照同一条闸门：manifest 声明 snapshot 或网页令牌 */
+                if (!CamManifest.declared(manif, "snapshot")
+                        && !WebAuth.check(webTok) && !WebAuth.check(queryValue(query, "wt"))) {
+                    send(s, "image/jpeg", NoSignalFrame.jpeg(ip, ua, manifestReason(manif)), true);
+                    return;
+                }
+                byte[] f2 = host.latestFrame2();
+                if (f2 == null) {
+                    send(s, "text/plain", "no second camera".getBytes("UTF-8"), false);
+                } else {
+                    send(s, "image/jpeg", f2, true);
                 }
             } else if ("/snapshot".equals(route) || "/shot.jpg".equals(route)) {
                 if (!CamManifest.declared(manif, "snapshot")
@@ -748,6 +811,106 @@ public class HttpServer {
                 if (arg == null) arg = param(query, "value");
                 send(s, "application/json; charset=utf-8",
                         host.control(op, arg).getBytes("UTF-8"), true);
+            } else if ("/api/login".equals(route)) {
+                /* 账号登录：账号+密码换令牌。只有 APP 能建号，这里只认已存在的账号。 */
+                String lu = param(query, "user");
+                if (lu == null) lu = param(query, "u");
+                if (lu == null) lu = param(query, "account");
+                String lp = param(query, "pass");
+                if (lp == null) lp = param(query, "p");
+                if (lp == null) lp = param(query, "pw");
+                if (lu == null || lp == null) {
+                    send(s, "application/json; charset=utf-8",
+                            "{\"error\":\"user and pass required\"}".getBytes("UTF-8"), true);
+                    return;
+                }
+                String tk = users == null ? null : users.login(lu.trim(), lp);
+                if (tk == null) {
+                    DiagLog.log("登录失败：" + lu + " 来自 " + ip);
+                    send(s, "application/json; charset=utf-8",
+                            "{\"error\":\"bad user or password\"}".getBytes("UTF-8"), true);
+                    return;
+                }
+                /* 登录即切换到该账号自己的摄像头配置（有差异才重启采集） */
+                try {
+                    host.applyUserProfile(lu.trim());
+                } catch (Throwable t) {
+                    DiagLog.log("应用账号配置异常：" + t);
+                }
+                String role = users.isAdmin(lu.trim()) ? "admin" : "user";
+                send(s, "application/json; charset=utf-8",
+                        ("{\"ok\":true,\"token\":\"" + tk + "\",\"user\":\"" + lu.trim()
+                                + "\",\"role\":\"" + role + "\"}").getBytes("UTF-8"), true);
+            } else if ("/api/logout".equals(route)) {
+                if (users != null) users.logout(token);
+                send(s, "application/json; charset=utf-8",
+                        "{\"ok\":true}".getBytes("UTF-8"), true);
+            } else if ("/api/whoami".equals(route)) {
+                if (cfgUser == null) {
+                    send(s, "application/json; charset=utf-8",
+                            "{\"error\":\"login required\"}".getBytes("UTF-8"), true);
+                    return;
+                }
+                send(s, "application/json; charset=utf-8",
+                        ("{\"ok\":true,\"user\":\"" + cfgUser + "\",\"role\":\""
+                                + (users.isAdmin(cfgUser) ? "admin" : "user")
+                                + "\",\"profile\":" + users.profile(cfgUser).toString() + "}")
+                                .getBytes("UTF-8"), true);
+            } else if ("/api/users".equals(route)) {
+                /* 账号管理：建号只允许本机（APP 自己）或管理员；远端普通账号只能看自己 */
+                if (users == null) {
+                    send(s, "application/json; charset=utf-8",
+                            "{\"error\":\"unavailable\"}".getBytes("UTF-8"), true);
+                    return;
+                }
+                String op = param(query, "op");
+                String nm = param(query, "name");
+                String np = param(query, "pass");
+                boolean adm = loopback || (cfgUser != null && users.isAdmin(cfgUser));
+                if (op == null || op.length() == 0 || "list".equals(op)) {
+                    if (!adm && cfgUser == null) {
+                        send(s, "application/json; charset=utf-8",
+                                "{\"error\":\"login required\"}".getBytes("UTF-8"), true);
+                        return;
+                    }
+                    send(s, "application/json; charset=utf-8",
+                            users.list().toString().getBytes("UTF-8"), true);
+                    return;
+                }
+                if (!adm) {
+                    DiagLog.log("账号管理被拒（非管理员/非本机）：" + ip + " user=" + cfgUser);
+                    send(s, "application/json; charset=utf-8",
+                            "{\"error\":\"admin required\"}".getBytes("UTF-8"), true);
+                    return;
+                }
+                /* 建号 / 删号 / 改别人的密码：只认 APP 本机（回环）。
+                   远端就算管理员也只能看列表、改自己的密码——注册权限不出设备。 */
+                boolean manage = "add".equals(op) || "del".equals(op)
+                        || "delete".equals(op) || "rm".equals(op)
+                        || "passwd".equals(op) || "reset".equals(op);
+                if (manage && !loopback) {
+                    DiagLog.log("远端试图管账号（已拒）：" + ip + " op=" + op + " user=" + cfgUser);
+                    send(s, "application/json; charset=utf-8",
+                            "{\"error\":\"only the app on this device can create or delete accounts\"}"
+                                    .getBytes("UTF-8"), true);
+                    return;
+                }
+                String ures;
+                if ("add".equals(op)) {
+                    boolean asAdmin = "1".equals(param(query, "admin"));
+                    ures = users.add(nm, np, asAdmin);
+                } else if ("del".equals(op) || "delete".equals(op) || "rm".equals(op)) {
+                    ures = users.remove(nm);
+                } else if ("passwd".equals(op) || "reset".equals(op)) {
+                    ures = users.passwd(nm, np);
+                } else if ("selfpass".equals(op)) {
+                    String who = cfgUser != null ? cfgUser : nm;
+                    ures = users.passwd(who, np);
+                } else {
+                    ures = "{\"ok\":false,\"error\":\"unknown op\"}";
+                }
+                DiagLog.log("账号管理 op=" + op + " name=" + nm + " → " + ures);
+                send(s, "application/json; charset=utf-8", ures.getBytes("UTF-8"), true);
             } else if ("/api/fingerprint".equals(route)
                     || "/api/cert".equals(route)) {
                 /* 只回证书 SHA-256：证书本身是公开信息，这不降低安全性；
@@ -757,7 +920,8 @@ public class HttpServer {
                         (fpTxt == null ? "unavailable\n" : fpTxt + "\n").getBytes("UTF-8"), true);
             } else if ("/api/status".equals(route)) {
                 // 通道关：状态也是信息，没清单不告诉你是谁、跑了多久
-                if (!CamManifest.declared(manif, null) && !WebAuth.check(webTok)) {
+                if (!CamManifest.declared(manif, null) && !WebAuth.check(webTok)
+                        && cfgUser == null) {
                     DiagLog.log("未带 manifest 读状态：" + ip);
                     send(s, "application/json; charset=utf-8",
                             "{\"error\":\"manifest required\"}".getBytes("UTF-8"), true);
@@ -767,8 +931,23 @@ public class HttpServer {
                         host.statusJson().getBytes("UTF-8"), true);
             } else if ("/cameras".equals(route) || "/api/cameras".equals(route)) {
                 // 设备下拉：内置前后摄 + USB 外接（LENS_FACING_EXTERNAL）
+                // 账号模式：远端必须先登录；本机 APP 与已配对签名客户端照旧
+                if (cfgUser == null && !loopback) {
+                    String cTag0 = AppId.tag(appId);
+                    int cSc0 = SigCheck.verify(cTag0, path, sigHeader);
+                    if (!PairStore.paired(cTag0) || cSc0 != SigCheck.OK) {
+                        DiagLog.log("取设备列表被拒（未登录）：" + ip);
+                        send(s, "application/json; charset=utf-8",
+                                "{\"error\":\"login required\"}".getBytes("UTF-8"), true);
+                        return;
+                    }
+                }
                 send(s, "application/json; charset=utf-8",
                         host.camerasJson().getBytes("UTF-8"), true);
+            } else if ("/api/camcaps".equals(route)) {
+                /* 这台机器到底能不能前后同开：给 getConcurrentCameraIds 的结果 */
+                send(s, "application/json; charset=utf-8",
+                        CameraDevices.concurrentJson(host.context()).getBytes("UTF-8"), true);
             } else if ("/api/stop".equals(route)) {
                 // 供 camctl stopservice 用：让服务自己走 stopEverything + stopSelf
                 boolean want = host.requestStop();
@@ -849,28 +1028,11 @@ public class HttpServer {
                 send(s, "text/plain; charset=utf-8",
                         "已把文件夹选择器调到平板上，请在设备上选目录".getBytes("UTF-8"), true);
             } else if ("/api/config".equals(route)) {
-                // 通道关：改配置必须「清单声明 + 已配对签名」，两者缺一不可
-                if (!CamManifest.declared(manif, null) && !WebAuth.check(webTok)) {
-                    DiagLog.log("未带 manifest 改配置：" + ip);
+                /* 账号模式：改配置必须带登录令牌；本机（APP 自己走回环 + 自带签名）放行。 */
+                if (cfgUser == null && !loopback) {
+                    DiagLog.log("改配置被拒（未登录）：" + ip);
                     send(s, "application/json; charset=utf-8",
-                            "{\"error\":\"manifest required\"}".getBytes("UTF-8"), true);
-                    return;
-                }
-                String cTag = AppId.tag(appId);
-                int cSc = SigCheck.verify(cTag, path, sigHeader);
-                // 口令正确本身就证明是本人：浏览器没有配对 token 时，用口令当写授权
-                boolean cPassOk = host.checkCamPass(camPass);
-                if ((!PairStore.paired(cTag) || cSc != SigCheck.OK) && !WebAuth.check(webTok) && !cPassOk) {
-                    DiagLog.log("改配置被拒（" + SigCheck.reason(cSc) + " 且口令不对）：" + ip + " app=" + cTag);
-                    send(s, "application/json; charset=utf-8",
-                            "{\"error\":\"pass or signature required\"}".getBytes("UTF-8"), true);
-                    return;
-                }
-                // 第二关：口令（若 APP 里设了）
-                if (!cPassOk) {
-                    DiagLog.log("改配置口令错误：" + ip + " app=" + cTag);
-                    send(s, "application/json; charset=utf-8",
-                            "{\"error\":\"pass required\"}".getBytes("UTF-8"), true);
+                            "{\"error\":\"login required\"}".getBytes("UTF-8"), true);
                     return;
                 }
                 String cam = param(query, "cam");
@@ -882,8 +1044,25 @@ public class HttpServer {
                 String rot = param(query, "rot");
                 String source = param(query, "source");
                 String dvdDir = param(query, "dvddir");
+                String dual = param(query, "dual");
+                String cam2 = param(query, "cam2");
+                String rot2 = param(query, "rot2");
                 String res = host.applyConfig(cam, preset, quality, port, mode, fps, rot,
-                        source, dvdDir);
+                        source, dvdDir, dual, cam2, rot2);
+                /* 谁的登录态改的，就记到谁头上（管理员可以带 ?user= 改别人的） */
+                String owner = cfgUser;
+                if (owner == null) owner = Users.ADMIN;   // 本机 APP 的改动记到管理员
+                String want = param(query, "user");
+                if (want != null && want.length() > 0 && users != null
+                        && cfgUser != null && users.isAdmin(cfgUser)
+                        && users.has(want)) {
+                    owner = want;
+                }
+                try {
+                    host.captureUserProfile(owner);
+                } catch (Throwable t) {
+                    DiagLog.log("回写账号配置异常：" + t);
+                }
                 send(s, "application/json; charset=utf-8", res.getBytes("UTF-8"), true);
             } else {
                 send(s, "text/plain; charset=utf-8",
@@ -977,6 +1156,11 @@ public class HttpServer {
     }
 
     private void streamMjpeg(Socket s) throws Exception {
+        streamMjpeg(s, false);
+    }
+
+    /** second=true 时推双采集的第二路；两路各自独立的连接与序号 */
+    private void streamMjpeg(Socket s, boolean second) throws Exception {
         OutputStream out = s.getOutputStream();
         out.write(("HTTP/1.0 200 OK\r\n"
                 + "Content-Type: multipart/x-mixed-replace; boundary=frame\r\n"
@@ -986,8 +1170,8 @@ public class HttpServer {
 
         long lastSeq = -1;
         while (running && !s.isClosed()) {
-            byte[] frame = host.latestFrame();
-            long seq = host.frameSeq();
+            byte[] frame = second ? host.latestFrame2() : host.latestFrame();
+            long seq = second ? host.frameSeq2() : host.frameSeq();
             if (frame == null || seq == lastSeq) {
                 Thread.sleep(5);
                 continue;

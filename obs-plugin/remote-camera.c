@@ -114,6 +114,10 @@ static void rc_set_recv_timeout(rc_sock_t fd, int sec)
 #include "rc_tls.inc"
 
 static const char *rc_tr(const char *zh);
+static const char *rc_pass_header(void);
+static const char *rc_tok_header(void);
+static void rc_tok_clear(void);
+static void rc_ensure_login(const char *host, int port, bool tls);
 
 #define RC_ID "remote_camera_source"
 #define RC_MAX_BUF (8 * 1024 * 1024)
@@ -128,6 +132,9 @@ struct rc_data {
 	char url[512];
 	char audio_url[512];   /* 音频单独地址；空=跟视频同主机端口 */
 	char pair_code[32];    /* 配对码（临时，用于 rc_pairui 的按钮重配） */
+	char cfg_pass[128];    /* 旧版口令（留着兼容老场景，但已不再参与鉴权） */
+	char cfg_user[64];     /* 服务端账号：登录后才能改配置 / 取设备列表 */
+	char cfg_pwd[160];     /* 服务端密码 */
 	bool log_err_only;
 	int scale_denom;
 	int timeout_s;
@@ -169,6 +176,8 @@ struct rc_data {
 	/* 复用缓冲：每帧 malloc/free 1.5MB RGB + 2MB 帧只会把 CPU 送进墙里 */
 	uint8_t *rgb_buf;
 	size_t rgb_cap;
+	uint8_t *rgb_rot;      /* EXIF 方向旋转用的第二块缓冲 */
+	size_t rgb_rot_cap;
 	struct obs_source_frame frame;
 	uint32_t frame_w, frame_h;
 
@@ -202,6 +211,7 @@ static void rc_release(struct rc_data *ctx)
 	if (left > 0)
 		return;
 	free(ctx->rgb_buf);
+	free(ctx->rgb_rot);
 	obs_source_frame_free(&ctx->frame);
 	pthread_mutex_destroy(&ctx->sock_lock);
 	pthread_mutex_destroy(&ctx->ref_lock);
@@ -403,6 +413,69 @@ static void rc_jpeg_error_exit(j_common_ptr cinfo)
 	longjmp(err->jump, 1);
 }
 
+/* 从 APP1(Exif) 里读 Orientation(0x0112)。
+ * 服务端 jpeg 模式下"画面方向"只写进这个标签（像素不转），解码端不吃它，
+ * 方向设置就永远是白改 —— 网页端靠浏览器吃 EXIF 正常，插件端必须自己转。 */
+static int rc_exif_orient(struct jpeg_decompress_struct *c)
+{
+	jpeg_saved_marker_ptr m;
+
+	for (m = c->marker_list; m; m = m->next) {
+		const uint8_t *t, *d;
+		bool le;
+		uint32_t ifd;
+		uint16_t cnt, i;
+		int avail;
+
+		if (m->marker != JPEG_APP0 + 1 || m->data_length < 14)
+			continue;
+		if (memcmp(m->data, "Exif\0\0", 6) != 0)
+			continue;
+
+		t = (const uint8_t *)m->data + 6;
+		avail = (int)m->data_length - 6;
+		if (t[0] == 'I' && t[1] == 'I')
+			le = true;
+		else if (t[0] == 'M' && t[1] == 'M')
+			le = false;
+		else
+			continue;
+
+#define RC_RD16(q)                                                       \
+	(le ? (uint16_t)((q)[0] | ((q)[1] << 8))                         \
+	    : (uint16_t)(((q)[0] << 8) | (q)[1]))
+#define RC_RD32(q)                                                       \
+	(le ? (uint32_t)((q)[0] | ((q)[1] << 8) | ((q)[2] << 16) |       \
+			 ((uint32_t)(q)[3] << 24))                       \
+	    : (uint32_t)(((uint32_t)(q)[0] << 24) | ((q)[1] << 16) |     \
+			 ((q)[2] << 8) | (q)[3]))
+
+		ifd = RC_RD32(t + 4);
+		if (ifd + 2 > (uint32_t)avail)
+			continue;
+		d = t + ifd;
+		cnt = RC_RD16(d);
+		for (i = 0; i < cnt; i++) {
+			const uint8_t *e = d + 2 + (size_t)i * 12;
+			if (e + 12 > t + avail)
+				break;
+			if (RC_RD16(e) != 0x0112)
+				continue;
+			{
+				uint16_t v = RC_RD16(e + 8);
+				if (v >= 1 && v <= 8) {
+#undef RC_RD16
+#undef RC_RD32
+					return (int)v;
+				}
+			}
+		}
+#undef RC_RD16
+#undef RC_RD32
+	}
+	return 0;
+}
+
 /* 把一张 JPEG 解码并作为异步视频帧送进 OBS */
 static bool rc_push_jpeg(struct rc_data *ctx, const uint8_t *jpg, size_t len,
 			 int scale_denom)
@@ -413,6 +486,7 @@ static bool rc_push_jpeg(struct rc_data *ctx, const uint8_t *jpg, size_t len,
 	bool ok = false;
 	uint64_t dec_t0 = os_gettime_ns();
 	int w = 0, h = 0;
+	int orient = 0;
 
 	/* 源已经隐藏/正在销毁就别再往 OBS 输出帧了 */
 	if (!ctx->running || ctx->doomed)
@@ -444,7 +518,10 @@ static bool rc_push_jpeg(struct rc_data *ctx, const uint8_t *jpg, size_t len,
 
 	jpeg_create_decompress(&cinfo);
 	jpeg_mem_src(&cinfo, jpg, (unsigned long)len);
+	/* 留一份 APP1，后面读 EXIF 方向 */
+	jpeg_save_markers(&cinfo, JPEG_APP0 + 1, 0xFFFF);
 	jpeg_read_header(&cinfo, TRUE);
+	orient = rc_exif_orient(&cinfo);
 	cinfo.out_color_space = JCS_RGB;
 
 	if (scale_denom == 2 || scale_denom == 4 || scale_denom == 8) {
@@ -483,6 +560,57 @@ static bool rc_push_jpeg(struct rc_data *ctx, const uint8_t *jpg, size_t len,
 
 	jpeg_finish_decompress(&cinfo);
 	jpeg_destroy_decompress(&cinfo);
+
+	/* EXIF 方向落到像素上：3=180°，6=顺时针 90°，8=逆时针 90°。
+	   8 号（含镜像的 2/4/5/7）少见，遇到就按不转处理。 */
+	if (orient == 3 || orient == 6 || orient == 8) {
+		int nw = (orient == 3) ? w : h;
+		int nh = (orient == 3) ? h : w;
+		size_t need2 = (size_t)nw * nh * 3;
+
+		if (ctx->rgb_rot_cap < need2) {
+			uint8_t *nb2 = (uint8_t *)realloc(ctx->rgb_rot, need2);
+			if (nb2) {
+				ctx->rgb_rot = nb2;
+				ctx->rgb_rot_cap = need2;
+			}
+		}
+		if (ctx->rgb_rot && ctx->rgb_rot_cap >= need2) {
+			int y, x;
+			for (y = 0; y < h; y++) {
+				const uint8_t *srow = rgb + (size_t)y * w * 3;
+				for (x = 0; x < w; x++) {
+					int dx, dy;
+					uint8_t *dp2;
+					if (orient == 3) {
+						dx = w - 1 - x;
+						dy = h - 1 - y;
+					} else if (orient == 6) {
+						dx = h - 1 - y;
+						dy = x;
+					} else {
+						dx = y;
+						dy = w - 1 - x;
+					}
+					dp2 = ctx->rgb_rot +
+					      ((size_t)dy * nw + dx) * 3;
+					memcpy(dp2, srow + (size_t)x * 3, 3);
+				}
+			}
+			rgb = ctx->rgb_rot;
+			w = nw;
+			h = nh;
+			{
+				static int logged = 0;
+				if (logged != orient) {
+					logged = orient;
+					blog(LOG_INFO,
+					     "[remote-camera] 按 EXIF 方向 %d 旋转画面 → %dx%d",
+					     orient, w, h);
+				}
+			}
+		}
+	}
 
 	pthread_mutex_lock(&ctx->lock);
 	ctx->width = (uint32_t)w;
@@ -830,13 +958,18 @@ static void *rc_cfg_thread(void *param)
 	}
 
 	char req[8192];
+	/* 账号模式：没有令牌就先登录（同一台服务端、同一线程里做，失败也不阻塞 UI） */
+	rc_ensure_login(r->host, r->port, r->tls);
+	const char *tok_hdr = rc_tok_header();
+	blog(LOG_INFO, "[remote-camera] 配置下发 %s（令牌 %s）", r->path,
+	     tok_hdr[0] ? "已带" : "缺失");
 	int n = snprintf(req, sizeof(req),
 			 "GET %s HTTP/1.0\r\nHost: %s:%d\r\n"
 			 "User-Agent: obs-remote-camera/1.0\r\n"
-			 "%s%s"
+			 "%s%s%s%s"
 			 "Connection: close\r\n\r\n",
 			 r->path, r->host, r->port, rc_manifest_header(),
-			 rc_pair_headers(r->path));
+			 tok_hdr, rc_pass_header(), rc_pair_headers(r->path));
 	if (n > 0 && rc_io_wr(fd, req, (size_t)n) == n) {
 		char resp[1024];
 		rc_ssize_t got = rc_io_rd(fd, resp, sizeof(resp) - 1);
@@ -846,6 +979,12 @@ static void *rc_cfg_thread(void *param)
 			body = body ? body + 4 : resp;
 			blog(LOG_INFO, "[remote-camera] 已下发 %s → %s",
 			     r->path, body);
+			if (strstr(body, "login required") ||
+			    strstr(body, "bad user or password")) {
+				rc_tok_clear();
+				blog(LOG_WARNING,
+				     "[remote-camera] 服务端要求登录（或账号密码不对），令牌已清除，下次请求重新登录");
+			}
 		} else {
 			blog(LOG_WARNING, "[remote-camera] 下发 %s 无响应", r->path);
 		}
@@ -935,6 +1074,8 @@ static bool rc_on_cfg_modified(obs_properties_t *props, obs_property_t *p,
 		key = "fps";
 	else if (strcmp(name, "cfg_rot") == 0)
 		key = "rot";
+	else if (strcmp(name, "cfg_dual") == 0)
+		key = "dual";
 
 	if (key)
 		rc_post_config(settings, key, val);
@@ -957,111 +1098,429 @@ static obs_property_t *rc_add_cfg_list(obs_properties_t *props, const char *name
 
 /* 同步拉服务端 /cameras，把内置前后摄和 USB 外接相机填进下拉。
    解析失败（旧版服务端没有这个端点）就退回前后摄两项。 */
+/* ---- 改配置口令 ----
+ * APP 里设了"改配置口令"之后，所有 /api/config 请求必须带 X-Cam-Pass，
+ * 否则服务端统一回 {"error":"pass or signature required"}。
+ * 以前插件没有这个头，所以分辨率/质量/模式/方向 全都在服务端被拒，
+ * 界面看着改了，画面一点没变。 */
+static pthread_mutex_t g_pass_lock = PTHREAD_MUTEX_INITIALIZER;
+static char g_cfg_pass[128] = "";
+
+static void rc_pass_store(const char *pass)
+{
+	pthread_mutex_lock(&g_pass_lock);
+	snprintf(g_cfg_pass, sizeof(g_cfg_pass), "%s", pass ? pass : "");
+	pthread_mutex_unlock(&g_pass_lock);
+}
+
+/* 返回 "X-Cam-Pass: xxx\r\n" 或空串 */
+static const char *rc_pass_header(void)
+{
+	static char hdr[192];
+	bool has;
+
+	pthread_mutex_lock(&g_pass_lock);
+	has = g_cfg_pass[0] != '\0';
+	if (has)
+		snprintf(hdr, sizeof(hdr), "X-Cam-Pass: %s\r\n", g_cfg_pass);
+	else
+		hdr[0] = '\0';
+	pthread_mutex_unlock(&g_pass_lock);
+	return hdr;
+}
+
+/* ---- 账号登录 ----
+ * 服务端改成多用户后，改配置与取设备列表都只认登录令牌：
+ *   GET /api/login?user=<账号>&pass=<密码>  →  {"ok":true,"token":"..."}
+ * 之后所有请求带 X-Cam-Token。令牌 12 小时，超时服务端会回 login required，
+ * 这里看到就把令牌清掉，下一次请求重新登录。
+ */
+static pthread_mutex_t g_tok_lock = PTHREAD_MUTEX_INITIALIZER;
+static char g_cam_user[64] = "";
+static char g_cam_pwd[160] = "";
+static char g_cam_tok[128] = "";
+
+static void rc_cred_store(const char *user, const char *pwd)
+{
+	pthread_mutex_lock(&g_tok_lock);
+	snprintf(g_cam_user, sizeof(g_cam_user), "%s", user ? user : "");
+	snprintf(g_cam_pwd, sizeof(g_cam_pwd), "%s", pwd ? pwd : "");
+	g_cam_tok[0] = '\0';
+	pthread_mutex_unlock(&g_tok_lock);
+}
+
+static void rc_tok_clear(void)
+{
+	pthread_mutex_lock(&g_tok_lock);
+	g_cam_tok[0] = '\0';
+	pthread_mutex_unlock(&g_tok_lock);
+}
+
+/* 返回 "X-Cam-Token: xxx\r\n" 或空串 */
+static const char *rc_tok_header(void)
+{
+	static char hdr[192];
+
+	pthread_mutex_lock(&g_tok_lock);
+	if (g_cam_tok[0])
+		snprintf(hdr, sizeof(hdr), "X-Cam-Token: %s\r\n", g_cam_tok);
+	else
+		hdr[0] = '\0';
+	pthread_mutex_unlock(&g_tok_lock);
+	return hdr;
+}
+
+/* URL 编码：账号密码可能带 @ : / 等字符 */
+static void rc_urlenc(const char *in, char *out, size_t cap)
+{
+	static const char *hex = "0123456789ABCDEF";
+	size_t o = 0;
+
+	for (; in && *in && o + 4 < cap; in++) {
+		unsigned char c = (unsigned char)*in;
+		if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+		    (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' ||
+		    c == '~') {
+			out[o++] = (char)c;
+		} else {
+			out[o++] = '%';
+			out[o++] = hex[c >> 4];
+			out[o++] = hex[c & 0x0f];
+		}
+	}
+	if (cap) out[o < cap ? o : cap - 1] = '\0';
+}
+
+/* 拿一次令牌：成功返回 true。必须在后台线程里调（会阻塞）。 */
+static bool rc_login(const char *host, int port, bool tls)
+{
+	char user[64], pwd[160], eu[256], ep[640];
+	char req[1400], resp[2048];
+	rc_sock_t fd;
+	size_t total = 0;
+	bool ok = false;
+
+	pthread_mutex_lock(&g_tok_lock);
+	snprintf(user, sizeof(user), "%s", g_cam_user);
+	snprintf(pwd, sizeof(pwd), "%s", g_cam_pwd);
+	pthread_mutex_unlock(&g_tok_lock);
+
+	if (!user[0]) {
+		blog(LOG_WARNING,
+		     "[remote-camera] 服务端账号没填：改配置/取设备列表会被拒（login required）");
+		return false;
+	}
+
+	rc_urlenc(user, eu, sizeof(eu));
+	rc_urlenc(pwd, ep, sizeof(ep));
+
+	fd = rc_connect(NULL, host, port, 3, false);
+	if (fd == RC_INVALID_SOCK)
+		return false;
+	if (tls && !rc_tls_attach(fd, host)) {
+		RC_CLOSE(fd);
+		return false;
+	}
+
+	int n = snprintf(req, sizeof(req),
+			 "GET /api/login?user=%s&pass=%s HTTP/1.0\r\n"
+			 "Host: %s:%d\r\n"
+			 "User-Agent: obs-remote-camera/1.0\r\n"
+			 "Connection: close\r\n\r\n",
+			 eu, ep, host, port);
+	if (n > 0 && n < (int)sizeof(req) && rc_io_wr(fd, req, (size_t)n) == n) {
+		while (total < sizeof(resp) - 1) {
+			rc_ssize_t got = rc_io_rd(fd, resp + total,
+						  sizeof(resp) - 1 - total);
+			if (got <= 0)
+				break;
+			total += (size_t)got;
+		}
+		resp[total] = '\0';
+		char *tk = strstr(resp, "\"token\":\"");
+		if (tk) {
+			tk += 9;
+			char tmp[128];
+			size_t i = 0;
+			while (*tk && *tk != '"' && i < sizeof(tmp) - 1)
+				tmp[i++] = *tk++;
+			tmp[i] = '\0';
+			if (i > 0) {
+				pthread_mutex_lock(&g_tok_lock);
+				snprintf(g_cam_tok, sizeof(g_cam_tok), "%s", tmp);
+				pthread_mutex_unlock(&g_tok_lock);
+				blog(LOG_INFO,
+				     "[remote-camera] 已登录服务端账号 %s（令牌 %d 位）",
+				     user, (int)i);
+				ok = true;
+			}
+		} else {
+			char *body = strstr(resp, "\r\n\r\n");
+			blog(LOG_WARNING,
+			     "[remote-camera] 登录失败 %s → %s", user,
+			     body ? body + 4 : "no response");
+		}
+	}
+	rc_tls_detach(fd);
+	RC_CLOSE(fd);
+	return ok;
+}
+
+/* 有令牌就直接用；没有就登录一次 */
+static void rc_ensure_login(const char *host, int port, bool tls)
+{
+	bool has;
+	pthread_mutex_lock(&g_tok_lock);
+	has = g_cam_tok[0] != '\0';
+	pthread_mutex_unlock(&g_tok_lock);
+	if (!has)
+		rc_login(host, port, tls);
+}
+
+/* ---- 设备列表缓存：属性页绝不在 UI 线程上做网络 I/O ----
+ *
+ * rc_get_properties 跑在 OBS 的 Qt 主线程里。以前这里同步 connect + TLS
+ * 握手 + 读 /cameras，链路一旦半死就把整个界面冻在属性页里：窗口空白、
+ * 日志只剩 "get_properties 进"、连关都关不掉。现在 UI 只读内存缓存，
+ * 真正抓取丢给后台线程；缓存没有就先拿前后摄顶上，属性页永远秒开。
+ */
+#define RC_CAM_MAX 16
+
+static pthread_mutex_t g_cam_lock = PTHREAD_MUTEX_INITIALIZER;
+static char g_cam_names[RC_CAM_MAX][96];
+static char g_cam_ids[RC_CAM_MAX][32];
+static int g_cam_n = 0;
+static char g_cam_url[512] = "";
+static uint64_t g_cam_ts = 0;
+static bool g_cam_busy = false;
+
+struct rc_cam_job {
+	char url[512];
+};
+
+/* 一次 /cameras 抓取。返回解析到的条目数（0 = 失败/空）。
+ * tls=false 时走明文口，用于 HTTPS 会话读不到字节时的兜底。 */
+static int rc_cam_try(const char *host, int port, bool tls,
+		      char names[][96], char ids[][32], int max_n)
+{
+	rc_sock_t fd = rc_connect(NULL, host, port, 2, false);
+	char req[2048];
+	int len, n = 0;
+
+	if (fd == RC_INVALID_SOCK)
+		return 0;
+
+	if (tls && !rc_tls_attach(fd, host)) {
+		RC_CLOSE(fd);
+		return 0;
+	}
+
+	rc_ensure_login(host, port, tls);
+	len = snprintf(req, sizeof(req),
+		       "GET /cameras HTTP/1.0\r\nHost: %s:%d\r\n"
+		       "User-Agent: obs-remote-camera/1.0\r\n"
+		       "%s%s%s%s"
+		       "Connection: close\r\n\r\n",
+		       host, port, rc_manifest_header(),
+		       rc_tok_header(), rc_pass_header(),
+		       rc_pair_headers("/cameras"));
+	if (len > 0 && len < (int)sizeof(req) &&
+	    rc_io_wr(fd, req, (size_t)len) == len) {
+		char resp[8192];
+		size_t total = 0;
+		while (total < sizeof(resp) - 1) {
+			rc_ssize_t got = rc_io_rd(fd, resp + total,
+						  sizeof(resp) - 1 - total);
+			if (got <= 0)
+				break;
+			total += (size_t)got;
+		}
+		resp[total] = '\0';
+
+		char *body = strstr(resp, "\r\n\r\n");
+		body = body ? body + 4 : resp;
+
+		if (strstr(body, "login required") ||
+		    strstr(body, "bad user or password")) {
+			rc_tok_clear();
+			blog(LOG_WARNING,
+			     "[remote-camera] 取设备列表被要求登录，令牌已清除");
+			rc_tls_detach(fd);
+			RC_CLOSE(fd);
+			return 0;
+		}
+
+		/* [{"id":"0","facing":"back",...,"label":"后置摄像头"},...] */
+		char *q = body;
+		while (n < max_n && (q = strstr(q, "\"id\":\"")) != NULL) {
+			q += 6;
+			char idbuf[32];
+			size_t il = 0;
+			while (*q && *q != '"' && il < sizeof(idbuf) - 1)
+				idbuf[il++] = *q++;
+			idbuf[il] = '\0';
+			if (!il)
+				break;
+
+			char lbuf[96];
+			lbuf[0] = '\0';
+			char *l = strstr(q, "\"label\":\"");
+			char *brace = strchr(q, '}');
+			if (l && brace && l < brace) {
+				l += 9;
+				size_t ll = 0;
+				while (*l && *l != '"' &&
+				       ll < sizeof(lbuf) - 1)
+					lbuf[ll++] = *l++;
+				lbuf[ll] = '\0';
+			}
+			snprintf(ids[n], 32, "%s", idbuf);
+			snprintf(names[n], 96, "%s", lbuf);
+			n++;
+		}
+	}
+
+	rc_tls_detach(fd);
+	RC_CLOSE(fd);
+	return n;
+}
+
+static void *rc_cam_fetch_thr(void *arg)
+{
+	struct rc_cam_job *job = (struct rc_cam_job *)arg;
+	char host[128] = "?";
+	char path[512];
+	int port = 0;
+	bool is_http = true;
+	bool tls = false;
+	char names[RC_CAM_MAX][96];
+	char ids[RC_CAM_MAX][32];
+	int n = 0;
+
+	memset(names, 0, sizeof(names));
+	memset(ids, 0, sizeof(ids));
+
+	if (rc_parse_url(job->url, &is_http, &tls, host, sizeof(host), &port,
+			 path, sizeof(path)) == 0 &&
+	    is_http) {
+		n = rc_cam_try(host, port, tls, names, ids, RC_CAM_MAX);
+		if (n == 0 && tls) {
+			/* HTTPS 会话在这个服务端上偶尔读不到任何字节（握手成功、
+			   请求也写了，但 12569 那边不吐数据）。设备列表只是元数据，
+			   同一台机器的明文兼容口 12568 能立刻返回，就拿来兜底。 */
+			blog(LOG_WARNING,
+			     "[remote-camera] HTTPS 读不到设备列表，改用明文口 %d 兜底",
+			     port == 12569 ? 12568 : port - 1);
+			n = rc_cam_try(host, port == 12569 ? 12568 : port - 1,
+				       false, names, ids, RC_CAM_MAX);
+		}
+	}
+
+	pthread_mutex_lock(&g_cam_lock);
+	if (n > 0) {
+		memcpy(g_cam_names, names, sizeof(g_cam_names));
+		memcpy(g_cam_ids, ids, sizeof(g_cam_ids));
+		g_cam_n = n;
+		snprintf(g_cam_url, sizeof(g_cam_url), "%s", job->url);
+		g_cam_ts = os_gettime_ns();
+	}
+	g_cam_busy = false;
+	pthread_mutex_unlock(&g_cam_lock);
+
+	blog(LOG_INFO, "[remote-camera] 服务端设备列表：%s:%d 共 %d 个（后台缓存）",
+	     host, port, n);
+	bfree(job);
+	return NULL;
+}
+
+/* 后台刷新：force=false 时 10s 内不重复；同一时刻只跑一个 */
+static void rc_cam_kick(const char *url, bool force)
+{
+	struct rc_cam_job *job;
+	pthread_t th;
+
+	if (!url || !*url)
+		return;
+
+	pthread_mutex_lock(&g_cam_lock);
+	if (g_cam_busy) {
+		pthread_mutex_unlock(&g_cam_lock);
+		return;
+	}
+	if (!force && g_cam_ts && strcmp(g_cam_url, url) == 0 &&
+	    os_gettime_ns() - g_cam_ts < 10000000000ULL) {
+		pthread_mutex_unlock(&g_cam_lock);
+		return;
+	}
+	g_cam_busy = true;
+	pthread_mutex_unlock(&g_cam_lock);
+
+	job = bzalloc(sizeof(*job));
+	snprintf(job->url, sizeof(job->url), "%s", url);
+	if (pthread_create(&th, NULL, rc_cam_fetch_thr, job) != 0) {
+		bfree(job);
+		pthread_mutex_lock(&g_cam_lock);
+		g_cam_busy = false;
+		pthread_mutex_unlock(&g_cam_lock);
+		return;
+	}
+	pthread_detach(th);
+}
+
 static void rc_fill_cam_list(const char *url, obs_property_t *cam, int timeout_s)
 {
+	char names[RC_CAM_MAX][96];
+	char ids[RC_CAM_MAX][32];
+	int n = 0, i;
+
+	UNUSED_PARAMETER(timeout_s);
+
 	if (!cam)
 		return;
 
 	obs_property_list_clear(cam);
 	obs_property_list_add_string(cam, rc_tr("保持不变"), "");
 
-	int added = 0;
-	char host[128], path[512];
-	int port = 0;
-	bool is_http = true;
-	bool tls = false;
-
-	if (url && *url &&
-	    rc_parse_url(url, &is_http, &tls, host, sizeof(host), &port, path,
-			 sizeof(path)) == 0 && is_http) {
-		rc_sock_t fd = rc_connect(NULL, host, port, timeout_s, false);
-		if (fd != RC_INVALID_SOCK && tls && !rc_tls_attach(fd, host)) {
-			RC_CLOSE(fd);
-		} else if (fd != RC_INVALID_SOCK) {
-			char req[1024];
-			int n = snprintf(req, sizeof(req),
-					 "GET /cameras HTTP/1.0\r\nHost: %s:%d\r\n"
-					 "User-Agent: obs-remote-camera/1.0\r\n"
-					 "%s%s"
-					 "Connection: close\r\n\r\n",
-					 host, port, rc_manifest_header(), rc_pair_headers("/cameras"));
-			if (n > 0 && rc_io_wr(fd, req, (size_t)n) == n) {
-				char resp[8192];
-				size_t total = 0;
-				while (total < sizeof(resp) - 1) {
-					rc_ssize_t got = rc_io_rd(fd, resp + total,
-							      sizeof(resp) - 1 - total);
-					if (got <= 0)
-						break;
-					total += (size_t)got;
-				}
-				resp[total] = '\0';
-
-				char *body = strstr(resp, "\r\n\r\n");
-				body = body ? body + 4 : resp;
-
-				/* [{"id":"0","facing":"back",...,"label":"后置摄像头"},...] */
-				char *p = body;
-				while ((p = strstr(p, "\"id\":\"")) != NULL) {
-					p += 6;
-					char idbuf[32];
-					size_t il = 0;
-					while (*p && *p != '"' &&
-					       il < sizeof(idbuf) - 1)
-						idbuf[il++] = *p++;
-					idbuf[il] = '\0';
-					if (!il)
-						break;
-
-					char lbuf[128];
-					lbuf[0] = '\0';
-					char *l = strstr(p, "\"label\":\"");
-					char *brace = strchr(p, '}');
-					if (l && brace && l < brace) {
-						l += 9;
-						size_t ll = 0;
-						while (*l && *l != '"' &&
-						       ll < sizeof(lbuf) - 1)
-							lbuf[ll++] = *l++;
-						lbuf[ll] = '\0';
-					}
-
-					char disp[192];
-					if (lbuf[0])
-						snprintf(disp, sizeof(disp),
-							 "%s（id %s）", lbuf, idbuf);
-					else
-						snprintf(disp, sizeof(disp),
-							 "id %s", idbuf);
-					obs_property_list_add_string(cam, disp, idbuf);
-					added++;
-				}
-			}
-			rc_tls_detach(fd);
-			RC_CLOSE(fd);
-			blog(LOG_INFO, "[remote-camera] 服务端设备列表：%s:%d 共 %d 个",
-			     host, port, added);
-		} else {
-			blog(LOG_WARNING,
-			     "[remote-camera] 读取设备列表失败：连不上 %s:%d",
-			     host, port);
-		}
+	pthread_mutex_lock(&g_cam_lock);
+	if (url && *url && g_cam_n > 0 && strcmp(g_cam_url, url) == 0) {
+		n = g_cam_n;
+		memcpy(names, g_cam_names, sizeof(names));
+		memcpy(ids, g_cam_ids, sizeof(ids));
 	}
+	pthread_mutex_unlock(&g_cam_lock);
 
-	if (added == 0) {
+	if (n == 0) {
+		/* 缓存空（刚启动 / 换了地址）：先用前后摄顶上，完整列表由后台取 */
 		obs_property_list_add_string(cam, rc_tr("后摄（id 0）"), "0");
 		obs_property_list_add_string(cam, rc_tr("前摄（id 1）"), "1");
+		rc_cam_kick(url, false);
+		return;
 	}
+
+	for (i = 0; i < n; i++) {
+		char disp[192];
+		if (names[i][0])
+			snprintf(disp, sizeof(disp), "%s（id %s）", names[i],
+				 ids[i]);
+		else
+			snprintf(disp, sizeof(disp), "id %s", ids[i]);
+		obs_property_list_add_string(cam, disp, ids[i]);
+	}
+	rc_cam_kick(url, false);
 }
 
 static bool rc_on_refresh_cam(obs_properties_t *props, obs_property_t *prop,
 			      void *data)
 {
 	UNUSED_PARAMETER(prop);
+	UNUSED_PARAMETER(props);
 	struct rc_data *ctx = (struct rc_data *)data;
-	obs_property_t *cam = obs_properties_get(props, "cfg_cam");
-	rc_fill_cam_list(ctx ? ctx->url : "", cam, 2);
-	return true; /* 通知 OBS 重绘属性页 */
+	/* 刷新走后台；这里必须返回 false —— 返回 true 会让 OBS 重建整个
+	   属性页，滚动条会一路弹回顶部（点一次跳一次，很难用）。
+	   列表在后台刷新完成后，关掉重开设置即可看到最新结果。 */
+	rc_cam_kick(ctx ? ctx->url : "", true);
+	blog(LOG_INFO, "[remote-camera] 已提交后台刷新设备列表（不重建属性页）");
+	return false;
 }
 
 
@@ -2047,6 +2506,14 @@ static void *rc_create(obs_data_t *settings, obs_source_t *source)
 		snprintf(ctx->audio_url, sizeof(ctx->audio_url), "%s", au0);
 	/* create 阶段 update 是空转的，开关必须在这里先读一次 */
 	ctx->log_err_only = obs_data_get_bool(settings, "log_err_only");
+	snprintf(ctx->cfg_pass, sizeof(ctx->cfg_pass), "%s",
+		 obs_data_get_string(settings, "cfg_pass"));
+	rc_pass_store(ctx->cfg_pass);
+	snprintf(ctx->cfg_user, sizeof(ctx->cfg_user), "%.63s",
+		 obs_data_get_string(settings, "cfg_user"));
+	snprintf(ctx->cfg_pwd, sizeof(ctx->cfg_pwd), "%.159s",
+		 obs_data_get_string(settings, "cfg_pwd"));
+	rc_cred_store(ctx->cfg_user, ctx->cfg_pwd);
 	blog(LOG_INFO, "[remote-camera] create 诊断: url=%s log_feed=%d",
 	     ctx->url, (int)obs_data_get_bool(settings, "log_feed"));
 	/* 两个线程都在这里一次性创建、常驻到 destroy；是否真正连流由
@@ -2205,6 +2672,9 @@ static void rc_save(void *data, obs_data_t *settings)
 	obs_data_set_bool(settings, "log_err_only", ctx->log_err_only);
 	obs_data_set_bool(settings, "audio_feed", ctx->audio_on);
 	obs_data_set_string(settings, "audio_url", ctx->audio_url);
+	obs_data_set_string(settings, "cfg_pass", ctx->cfg_pass);
+	obs_data_set_string(settings, "cfg_user", ctx->cfg_user);
+	obs_data_set_string(settings, "cfg_pwd", ctx->cfg_pwd);
 	obs_data_set_double(settings, "audio_gain", ctx->audio_gain);
 }
 
@@ -2219,6 +2689,10 @@ static void rc_get_defaults(obs_data_t *settings)
 	obs_data_set_default_string(settings, "cfg_mode", "");
 	obs_data_set_default_string(settings, "cfg_fps", "");
 	obs_data_set_default_string(settings, "cfg_rot", "");
+	obs_data_set_default_string(settings, "cfg_dual", "");
+	obs_data_set_default_string(settings, "cfg_pass", "");
+	obs_data_set_default_string(settings, "cfg_user", "");
+	obs_data_set_default_string(settings, "cfg_pwd", "");
 	obs_data_set_default_bool(settings, "log_feed", false);
 	obs_data_set_default_bool(settings, "log_err_only", false);
 	obs_data_set_default_bool(settings, "audio_feed", true);
@@ -2289,6 +2763,15 @@ static obs_properties_t *rc_get_properties(void *data)
 
 	obs_properties_add_int(props, "timeout", rc_tr("读超时（秒）"), 1, 30, 1);
 
+	obs_properties_add_text(
+		props, "cfg_user",
+		rc_tr("服务端账号（APP 里建的账号；不登录服务端会拒绝改配置/取设备列表）"),
+		OBS_TEXT_DEFAULT);
+	obs_properties_add_text(
+		props, "cfg_pwd",
+		rc_tr("服务端密码（登录成功后本会话内有效，12 小时）"),
+		OBS_TEXT_PASSWORD);
+
 	obs_property_t *cam = rc_add_cfg_list(props, "cfg_cam",
 					      rc_tr("服务端：摄像头"));
 	/* 打开属性页时按当前地址同步读一次设备列表（含 USB 外接相机） */
@@ -2333,6 +2816,11 @@ static obs_properties_t *rc_get_properties(void *data)
 	obs_property_list_add_string(rot, rc_tr("90° 顺时针"), "90");
 	obs_property_list_add_string(rot, "180°", "180");
 	obs_property_list_add_string(rot, rc_tr("270° 顺时针"), "270");
+
+	obs_property_t *dual = rc_add_cfg_list(props, "cfg_dual",
+					       rc_tr("服务端：双采集（前后同开）"));
+	obs_property_list_add_string(dual, rc_tr("开启：第二路走 /video2"), "1");
+	obs_property_list_add_string(dual, rc_tr("关闭"), "0");
 
 	obs_properties_add_text(
 		props, "about_author",

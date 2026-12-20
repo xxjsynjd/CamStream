@@ -596,6 +596,16 @@ public class MainActivity extends Activity {
         });
         root.addView(pairBtn);
 
+        Button usersBtn = new Button(this);
+        usersBtn.setText(L.t("usersBtn"));
+        usersBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openUsers();
+            }
+        });
+        root.addView(usersBtn);
+
         Button exportBtn = new Button(this);
         exportBtn.setText(L.t("exportCfg"));
         exportBtn.setOnClickListener(new View.OnClickListener() {
@@ -1190,6 +1200,131 @@ public class MainActivity extends Activity {
         } finally {
             if (c != null) c.disconnect();
         }
+    }
+
+    /** ---------------- 账号管理（多用户） ---------------- */
+
+    private Users usersApi() {
+        CameraServerService svc = CameraServerService.inst();
+        if (svc != null) return svc.users();
+        return new Users(this);
+    }
+
+    private void openUsers() {
+        final Users us = usersApi();
+        org.json.JSONArray arr = us.list();
+        final String[] names = new String[arr.length()];
+        final String[] labels = new String[arr.length()];
+        for (int i = 0; i < arr.length(); i++) {
+            org.json.JSONObject o = arr.optJSONObject(i);
+            String n = o == null ? "" : o.optString("n");
+            String r = o == null ? "user" : o.optString("r", "user");
+            names[i] = n;
+            labels[i] = n + "  ·  " + ("admin".equals(r) ? L.t("roleAdmin") : L.t("roleUser"));
+        }
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(L.t("usersTitle"))
+                .setItems(labels, new android.content.DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(android.content.DialogInterface d, int which) {
+                        userOps(us, names[which]);
+                    }
+                })
+                .setPositiveButton(L.t("usersAdd"), new android.content.DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(android.content.DialogInterface d, int w) {
+                        addUserDialog(us);
+                    }
+                })
+                .setNegativeButton(L.t("close"), null)
+                .show();
+    }
+
+    private void userOps(final Users us, final String name) {
+        final String[] ops = {L.t("usersReset"), L.t("usersDel")};
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(name)
+                .setItems(ops, new android.content.DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(android.content.DialogInterface d, int which) {
+                        if (which == 0) {
+                            askText(L.t("usersPass"), "", new TextCb() {
+                                @Override
+                                public void onText(String v) {
+                                    if (v == null || v.trim().length() < 4) {
+                                        Toast.makeText(MainActivity.this, L.t("usersPass"),
+                                                Toast.LENGTH_SHORT).show();
+                                        return;
+                                    }
+                                    String r = us.passwd(name, v.trim());
+                                    Toast.makeText(MainActivity.this,
+                                            r.contains("\"ok\":true") ? L.t("usersPassOk") : L.t("usersFail") + r,
+                                            Toast.LENGTH_LONG).show();
+                                }
+                            });
+                        } else {
+                            new android.app.AlertDialog.Builder(MainActivity.this)
+                                    .setTitle(L.t("usersDel"))
+                                    .setMessage(name)
+                                    .setPositiveButton(L.t("ok"), new android.content.DialogInterface.OnClickListener() {
+                                        @Override
+                                        public void onClick(android.content.DialogInterface d, int w) {
+                                            String r = us.remove(name);
+                                            Toast.makeText(MainActivity.this,
+                                                    r.contains("\"ok\":true") ? L.t("usersDeleted") + name : L.t("usersFail") + r,
+                                                    Toast.LENGTH_LONG).show();
+                                            openUsers();
+                                        }
+                                    })
+                                    .setNegativeButton(L.t("cancel"), null)
+                                    .show();
+                        }
+                    }
+                })
+                .setNegativeButton(L.t("cancel"), null)
+                .show();
+    }
+
+    private void addUserDialog(final Users us) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int p = (int) (12 * getResources().getDisplayMetrics().density);
+        box.setPadding(p, p, p, p);
+        final EditText nameEd = new EditText(this);
+        nameEd.setHint(L.t("usersName"));
+        nameEd.setSingleLine(true);
+        final EditText passEd = new EditText(this);
+        passEd.setHint(L.t("usersPass"));
+        passEd.setSingleLine(true);
+        passEd.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        final android.widget.CheckBox adminChk = new android.widget.CheckBox(this);
+        adminChk.setText(L.t("usersIsAdmin"));
+        box.addView(nameEd);
+        box.addView(passEd);
+        box.addView(adminChk);
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(L.t("usersAdd"))
+                .setView(box)
+                .setPositiveButton(L.t("ok"), new android.content.DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(android.content.DialogInterface d, int w) {
+                        String n = nameEd.getText().toString().trim();
+                        String pw = passEd.getText().toString();
+                        if (n.length() == 0 || pw.length() < 4) {
+                            Toast.makeText(MainActivity.this, L.t("usersNeedName"),
+                                    Toast.LENGTH_SHORT).show();
+                            return;
+                        }
+                        String r = us.add(n, pw, adminChk.isChecked());
+                        Toast.makeText(MainActivity.this,
+                                r.contains("\"ok\":true") ? L.t("usersCreated") + n : L.t("usersFail") + r,
+                                Toast.LENGTH_LONG).show();
+                        openUsers();
+                    }
+                })
+                .setNegativeButton(L.t("cancel"), null)
+                .show();
     }
 
     @Override

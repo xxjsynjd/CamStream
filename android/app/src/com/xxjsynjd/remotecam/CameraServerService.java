@@ -27,10 +27,18 @@ public class CameraServerService extends Service implements HttpServer.Host {
     public static volatile boolean running = false;
 
     private CameraCore camera;
+    private CameraCore camera2;          /* 双采集：第二路（前+后同开） */
+    private volatile byte[] latest2;
+    private volatile long seq2;
+    private volatile String dualState = "off";
+    private int dualRetry;
+    private volatile long dualStartAt;
+    private volatile long lastDualAt;
     private OverlayKeepAlive overlay;
     private Player player;
     private HttpServer http;
     private Config cfg;
+    private Users users;
     private PowerManager.WakeLock wakeLock;
     private Thread watchdog;
     private volatile boolean watchRun;
@@ -50,10 +58,15 @@ public class CameraServerService extends Service implements HttpServer.Host {
     private volatile String recordPath;
     private volatile long recordStart;
 
+    /** 当前在跑的服务实例：APP 界面里的账号管理要用同一份账号库 */
+    private static volatile CameraServerService INST;
+    public static CameraServerService inst() { return INST; }
+
 
     @Override
     public void onCreate() {
         super.onCreate();
+        INST = this;
         cfg = new Config(this);
         overlay = new OverlayKeepAlive();
         if (overlay != null) overlay.start(this);
@@ -61,6 +74,8 @@ public class CameraServerService extends Service implements HttpServer.Host {
             Mic.get().start(this);
         }
         camera = new CameraCore(this);
+        camera2 = new CameraCore(this);
+        users = new Users(this);
         http = new HttpServer(this);
         DiagLog.init(this);
         CamManifest.init(this);
@@ -245,6 +260,10 @@ public class CameraServerService extends Service implements HttpServer.Host {
         Player pl = player();
         if (pl != null) pl.setExternalPcm(null);
         int[] want = Config.presetSize(cfg.preset());
+        if (cfg.dual()) {           /* 并发会话上限：两路都别超过 720p，否则第二路会被顶掉 */
+            if (want[0] > 1280 || want[1] > 720) { want = new int[]{1280, 720};
+                DiagLog.log("双采集开启：主路封顶 720p（并发会话上限）"); }
+        }
         int[] size = CameraCore.pickSize(this, cfg.cameraId(), want[0], want[1], cfg.mode());
         DiagLog.log("启动采集 cam=" + cfg.cameraId() + " 请求 " + want[0] + "x" + want[1]
                 + " → 实际 " + size[0] + "x" + size[1]
@@ -263,6 +282,91 @@ public class CameraServerService extends Service implements HttpServer.Host {
                         }
                     }
                 });
+        if (cfg.dual()) startCamera2Later(2000);
+    }
+
+    /** 延迟开第二路：等主路会话稳定再说 */
+    private void startCamera2Later(final long ms) {
+        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(new Runnable() {
+            @Override public void run() {
+                if (running && cfg.dual()) startCamera2();
+            }
+        }, ms);
+    }
+
+    /** 双采集的第二路：默认挑「不是主路的那颗」，走 /video2 */
+    private void startCamera2() {
+        if (!cfg.dual() || "dvd".equals(cfg.source())) {
+            stopCamera2Quiet();
+            dualState = "off";
+            return;
+        }
+        int id = cfg.camera2Id();
+        if (id < 0) {
+            /* 自动：主路 0 就用 1，反之用 0 */
+            id = (cfg.cameraId() == 0) ? 1 : 0;
+        }
+        if (id == cfg.cameraId()) {
+            DiagLog.log("双采集：第二路和主路选了同一颗相机（" + id + "），跳过");
+            dualState = "same-camera";
+            return;
+        }
+        if (!CameraDevices.exists(this, id)) {
+            /* 相机服务刚重启那几秒 getCameraIdList 会短暂缺项，等一下再试，别一次就放弃 */
+            if (dualRetry < 6) {
+                dualRetry++;
+                dualState = "waiting-camera";
+                DiagLog.log("双采集：暂时看不到相机 id=" + id + "，1 秒后重试（" + dualRetry + "/6）");
+                new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(new Runnable() {
+                    @Override public void run() { if (running && cfg.dual()) startCamera2(); }
+                }, 1000);
+            } else {
+                dualRetry = 0;
+                DiagLog.log("双采集：设备上没有相机 id=" + id + "，放弃");
+                dualState = "no-such-camera";
+            }
+            return;
+        }
+        dualRetry = 0;
+        int[] want = Config.presetSize(cfg.preset());
+        if (want[0] > 1280 || want[1] > 720) want = new int[]{1280, 720};  /* 同上 */ 
+        int[] size = CameraCore.pickSize(this, id, want[0], want[1], cfg.mode());
+        DiagLog.log("启动第二路采集 cam=" + id + " 实际 " + size[0] + "x" + size[1]
+                + " 质量 " + cfg.quality() + " 模式 " + cfg.mode()
+                + " 方向 " + cfg.rotation2());
+        dualState = "starting";
+        dualStartAt = System.currentTimeMillis();
+        camera2.setErrorListener(new CameraCore.ErrorListener() {
+            @Override
+            public void onCameraError(String reason) {
+                DiagLog.log("第二路相机异常：" + reason
+                        + (reason != null && (reason.contains("MAX_CAMERAS")
+                        || reason.contains("IN_USE") || reason.contains("disconnected"))
+                        ? "（本机可能不支持前后同开）" : ""));
+                dualState = "error";
+            }
+        });
+        try {
+            camera2.start(id, size[0], size[1], cfg.quality(), cfg.mode(),
+                    cfg.maxFps(), cfg.rotation2(),
+                    new CameraCore.Listener() {
+                        @Override
+                        public void onFrame(byte[] jpeg) {
+                            latest2 = jpeg;
+                            seq2++;
+                            lastDualAt = System.currentTimeMillis();
+                            if (!"on".equals(dualState)) dualState = "on";
+                        }
+                    });
+        } catch (Throwable t) {
+            DiagLog.log("第二路启动失败：" + t);
+            dualState = "error";
+        }
+    }
+
+    private void stopCamera2Quiet() {
+        latest2 = null;
+        try { camera2.stop(); } catch (Exception ignored) { }
     }
 
     /** 视频文件来源：和摄像头互斥，帧同样进 latest/seq，/video 不用改 */
@@ -303,6 +407,9 @@ public class CameraServerService extends Service implements HttpServer.Host {
         // 不再先 camera.stop()：由 CameraCore.start 内部判断
         // 能热更就保持相机占用，必须重建才 close 并等 onClosed
         camera.requestRebuild();   // 看门狗/错误恢复必须真重建会话
+        try { camera2.stop(); } catch (Exception ignored) { }
+        latest2 = null;
+        dualState = cfg.dual() ? "restarting" : "off";
         startCamera();
     }
 
@@ -321,6 +428,18 @@ public class CameraServerService extends Service implements HttpServer.Host {
                     long last = "dvd".equals(cfg.source()) ? lastDvdAt : camera.getLastFrameAt();
                     long idle = System.currentTimeMillis() - Math.max(last, startedAt);
                     if ("dvd".equals(cfg.source()) && lastDvdAt == 0) continue;
+                    /* 第二路单独看门：双采集开着但 10 秒没有第二路新帧，只重开第二路 */
+                    if (cfg.dual() && !"dvd".equals(cfg.source())) {
+                        long last2 = Math.max(lastDualAt, dualStartAt);
+                        long idle2 = System.currentTimeMillis() - last2;
+                        if (last2 > 0 && idle2 > 10000) {
+                            DiagLog.log("第二路看门狗：" + (idle2 / 1000) + " 秒无帧，重开第二路");
+                            try { camera2.stop(); } catch (Exception ignored) { }
+                            latest2 = null;
+                            dualState = "restarting";
+                            startCamera2Later(1500);
+                        }
+                    }
                     if (idle > STALL_MS && consecutiveErrors == 0) {
                         DiagLog.log("看门狗：已 " + (idle / 1000) + " 秒无新帧，重开采集");
                         restartCamera("无帧超时");
@@ -358,6 +477,8 @@ public class CameraServerService extends Service implements HttpServer.Host {
         running = false;
         watchRun = false;
         try { camera.stop(); } catch (Exception ignored) {}
+        try { camera2.stop(); } catch (Exception ignored) {}
+        latest2 = null;
         try { http.stop(); } catch (Exception ignored) {}
         if (wakeLock != null && wakeLock.isHeld()) {
             try { wakeLock.release(); } catch (Exception ignored) {}
@@ -372,6 +493,7 @@ public class CameraServerService extends Service implements HttpServer.Host {
         if (overlay != null) overlay.stop();
         stopEverything();
         try { camera.shutdown(); } catch (Exception ignored) {}
+        try { camera2.shutdown(); } catch (Exception ignored) {}
         try { FrameStore.cleanup(); } catch (Exception ignored) {}
         super.onDestroy();
     }
@@ -382,6 +504,12 @@ public class CameraServerService extends Service implements HttpServer.Host {
     }
 
     // ---------------- HttpServer.Host ----------------
+
+    @Override
+    public byte[] latestFrame2() { return latest2; }
+
+    @Override
+    public long frameSeq2() { return seq2; }
 
     @Override
     public byte[] latestFrame() {
@@ -397,6 +525,59 @@ public class CameraServerService extends Service implements HttpServer.Host {
 
     @Override
     public Context context() { return this; }
+
+    /** 账号库（HttpServer 与 APP 界面共用同一份） */
+    public Users users() {
+        if (users == null) users = new Users(this);
+        return users;
+    }
+
+    /** 登录后把该账号的摄像头配置推到设备上（只在真的有差异时才重启采集） */
+    public void applyUserProfile(String name) {
+        try {
+            org.json.JSONObject p = users().profile(name);
+            if (p == null || p.length() == 0) {
+                DiagLog.log("账号 " + name + " 还没有自己的摄像头配置，沿用当前");
+                return;
+            }
+            DiagLog.log("应用账号 " + name + " 的摄像头配置：" + p.toString());
+            String dual = p.has("dual") ? (p.optBoolean("dual", false) ? "1" : "0") : null;
+            applyConfig(optStr(p, "cam"), optStr(p, "preset"), optStr(p, "quality"),
+                    null, optStr(p, "mode"), optStr(p, "fps"), optStr(p, "rot"),
+                    optStr(p, "source"), optStr(p, "dvddir"),
+                    dual, optStr(p, "cam2"), optStr(p, "rot2"));
+        } catch (Throwable t) {
+            DiagLog.log("应用账号配置失败：" + t);
+        }
+    }
+
+    /** 把设备当前生效的摄像头参数写回该账号的配置 */
+    public void captureUserProfile(String name) {
+        if (name == null) return;
+        try {
+            org.json.JSONObject p = new org.json.JSONObject();
+            p.put("cam", cfg.cameraId());
+            p.put("preset", cfg.preset());
+            p.put("quality", cfg.quality());
+            p.put("mode", cfg.mode());
+            p.put("rot", cfg.rotation());
+            p.put("fps", cfg.maxFps());
+            p.put("source", cfg.source());
+            p.put("dvddir", cfg.dvdDir());
+            p.put("dual", cfg.dual());
+            p.put("cam2", cfg.camera2Id());
+            p.put("rot2", cfg.rotation2());
+            users().saveProfile(name, p);
+        } catch (Throwable t) {
+            DiagLog.log("保存账号配置失败：" + t);
+        }
+    }
+
+    private static String optStr(org.json.JSONObject o, String k) {
+        if (o == null || !o.has(k) || o.isNull(k)) return null;
+        String v = String.valueOf(o.opt(k));
+        return v.trim().length() == 0 ? null : v.trim();
+    }
 
     private long fpsMarkAt = 0;
     private int fpsMarkCount = 0;
@@ -465,6 +646,12 @@ public class CameraServerService extends Service implements HttpServer.Host {
                 + "\"frozen\":" + frozen + ","
                 + "\"recording\":" + recording + ","
                 + "\"holding\":" + camera.isHolding() + ","
+                + "\"dual\":" + cfg.dual() + ","
+                + "\"dualState\":\"" + dualState + "\","
+                + "\"dualFrames\":" + (camera2 == null ? 0 : camera2.getFrameCount()) + ","
+                + "\"dualWidth\":" + (camera2 == null ? 0 : camera2.getWidth()) + ","
+                + "\"dualHeight\":" + (camera2 == null ? 0 : camera2.getHeight()) + ","
+                + "\"dualBytes\":" + (latest2 == null ? 0 : latest2.length) + ","
                 + "\"source\":\"" + cfg.source() + "\","
                 + "\"dvddir\":\"" + cfg.dvdDir().replace("\\", "").replace("\"", "") + "\","
                 + "\"dvdfile\":\"" + dvdName.replace("\"", "") + "\","
@@ -705,18 +892,45 @@ public class CameraServerService extends Service implements HttpServer.Host {
 
     public String applyConfig(String cam, String preset, String quality, String port,
                               String mode, String fps, String rot) {
-        return applyConfig(cam, preset, quality, port, mode, fps, rot, null, null);
+        return applyConfig(cam, preset, quality, port, mode, fps, rot, null, null, null, null, null);
+    }
+
+    public String applyConfig(String cam, String preset, String quality, String port,
+                              String mode, String fps, String rot, String source, String dvddir) {
+        return applyConfig(cam, preset, quality, port, mode, fps, rot, source, dvddir, null, null, null);
     }
 
     public String applyConfig(String cam, String preset, String quality, String port,
                               String mode, String fps, String rot,
-                              final String source, final String dvdDir) {
+                              final String source, final String dvdDir,
+                              String dual, String cam2, String rot2) {
         DiagLog.log("改配置 cam=" + cam + " preset=" + preset + " quality=" + quality
                 + " port=" + port + " mode=" + mode + " fps=" + fps + " rot=" + rot
-                + " source=" + source + " dvddir=" + dvdDir);
+                + " source=" + source + " dvddir=" + dvdDir
+                + " dual=" + dual + " cam2=" + cam2 + " rot2=" + rot2);
         boolean needRestartCam = false;
         boolean needRestartHttp = false;
 
+        if (dual != null && !dual.isEmpty()) {
+            boolean on = "1".equals(dual) || "true".equals(dual) || "on".equals(dual);
+            if (on != cfg.dual()) {
+                cfg.setDual(on);
+                needRestartCam = true;
+                DiagLog.log("双采集：" + (on ? "开启" : "关闭"));
+            }
+        }
+        if (cam2 != null && !cam2.isEmpty()) {
+            int v2;
+            try { v2 = Integer.parseInt(cam2.trim()); } catch (Exception e) { v2 = -2; }
+            if (v2 >= -1 && v2 != cfg.camera2Id()) {
+                cfg.setCamera2Id(v2);
+                needRestartCam = true;
+            }
+        }
+        if (rot2 != null && !rot2.isEmpty() && !rot2.equals(cfg.rotation2())) {
+            cfg.setRotation2(rot2);
+            needRestartCam = true;
+        }
         if (source != null && !source.isEmpty() && !source.equals(cfg.source())) {
             cfg.setSource(source);
             needRestartCam = true;

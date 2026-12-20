@@ -102,6 +102,43 @@ public class CameraDevices {
     }
 
     /** 该 camera id 是否为外接（USB）相机 */
+    /** 设备上是否存在这颗相机 */
+    public static boolean exists(Context ctx, int camId) {
+        try {
+            String[] ids = mgr(ctx).getCameraIdList();
+            for (int i = 0; i < ids.length; i++)
+                if (String.valueOf(camId).equals(ids[i])) return true;
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    /** 硬件能不能前后同开：返回 getConcurrentCameraIds() 里含 2 颗以上相机的组合 */
+    public static String concurrentJson(Context ctx) {
+        StringBuilder sb = new StringBuilder("[");
+        try {
+            java.util.Set<java.util.Set<String>> sets = mgr(ctx).getConcurrentCameraIds();
+            boolean first = true;
+            for (java.util.Set<String> one : sets) {
+                if (one == null || one.size() < 2) continue;
+                if (!first) sb.append(',');
+                first = false;
+                sb.append('[');
+                boolean f2 = true;
+                for (String id : one) {
+                    if (!f2) sb.append(',');
+                    f2 = false;
+                    sb.append('"').append(id).append('"');
+                }
+                sb.append(']');
+            }
+        } catch (Throwable t) {
+            return "{\"error\":\"" + String.valueOf(t).replace('"', '\'') + "\"}";
+        }
+        sb.append(']');
+        return sb.toString();
+    }
+
     public static boolean isExternal(Context ctx, int camId) {
         try {
             CameraCharacteristics ch = mgr(ctx).getCameraCharacteristics(String.valueOf(camId));

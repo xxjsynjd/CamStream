@@ -149,6 +149,11 @@
         </select>
       </div>
       <div class="row">
+        <label data-t="dualL">双采集（前后同开）</label>
+        <input id="dual" type="checkbox" style="width:auto;transform:scale(1.25)">
+        <span style="opacity:.7;font-size:12px" data-t="dualHint">第二路单独出流，OBS 第二个源填 /video2</span>
+      </div>
+      <div class="row">
         <label data-t="dvdDirL">视频文件夹</label>
         <input id="dvdDir" type="text" spellcheck="false" style="flex:1;min-width:120px">
         <button id="dvdPick" style="background:#21262d;margin-left:6px" data-t="browse">浏览</button>
@@ -216,14 +221,16 @@
 </div>
 
 <script>
-/* ---- 通道身份：网页用配对换来的 token，改配置再叠一层口令 ---- */
-var WEB_TOKEN = "", CAM_PASS = "", SERVER_PASS = false;
+/* ---- 身份：账号登录换令牌（12 小时）。令牌只放 sessionStorage，关页面就失效 ---- */
+var WEB_TOKEN = "", CAM_PASS = "", CAM_TOKEN = "", SERVER_PASS = false;
 try { WEB_TOKEN = localStorage.getItem("camstream.web") || ""; } catch (e) {}
+try { CAM_TOKEN = sessionStorage.getItem("camstream.tok") || ""; } catch (e) {}
 
 function api(url, opt){
   opt = opt || {};
   opt.cache = "no-store";
   var h = opt.headers || {};
+  if (CAM_TOKEN) h["X-Cam-Token"] = CAM_TOKEN;
   if (WEB_TOKEN) h["X-Web-Token"] = WEB_TOKEN;
   if (CAM_PASS) h["X-Cam-Pass"] = CAM_PASS;
   var mb = manifestB64();
@@ -233,30 +240,37 @@ function api(url, opt){
 }
 
 var PASS_INITED = false;
-/* 口令不落浏览器沙箱：每次打开/刷新页面都要重新输一次 */
 try { sessionStorage.removeItem("camstream.pass"); } catch (e) {}
 
-/* 进控制台（登录视角）就要口令，不是等到点「应用」 */
+/* 账号登录：账号 + 密码 → 令牌；登不进就锁住预览区 */
 function ensurePass(){
   if (PASS_INITED) return;
   PASS_INITED = true;
-  if (!SERVER_PASS) { PASS_OK = true; startPreview(); return; }
-  if (CAM_PASS) return;
+  if (CAM_TOKEN) { PASS_OK = true; startPreview(); return; }
   setPreviewLock(T("lockNeedPass"));
-  askSecret("这台设备设了配置口令，进入控制台前先输入：").then(function(p){
-    if (!p) { setPreviewLock(T("lockNoPass")); return; }
-    CAM_PASS = p;
-    api("/api/pass/check").then(function(r){ return r.json(); }).then(function(j){
-      if (j && j.ok) {
-        PASS_OK = true;
-        startPreview();
-      } else {
-        CAM_PASS = ""; PASS_OK = false;
-        try { sessionStorage.removeItem("camstream.pass"); } catch (e) {}
-        setPreviewLock(T("lockBadPass"));
-        alert(T("passWrongReopen"));
-      }
-    }).catch(function(){ CAM_PASS = ""; PASS_OK = false; setPreviewLock(T("lockVerifyFail")); });
+  askSecret(T("loginUserPrompt"), T("loginTitle")).then(function(u){
+    if (!u) { setPreviewLock(T("lockNoPass")); return; }
+    askSecret(T("loginPrompt"), T("loginTitle")).then(function(p){
+      if (!p) { setPreviewLock(T("lockNoPass")); return; }
+      fetch("/api/login?user=" + encodeURIComponent(u) + "&pass=" + encodeURIComponent(p),
+            {cache: "no-store"})
+        .then(function(r){ return r.json(); })
+        .then(function(j){
+          if (j && j.token) {
+            CAM_TOKEN = j.token;
+            try { sessionStorage.setItem("camstream.tok", j.token); } catch (e) {}
+            PASS_OK = true;
+            startPreview();
+            cfgLoaded = false;
+            refresh();
+          } else {
+            PASS_INITED = false;
+            setPreviewLock(T("lockBadPass"));
+            alert(T("loginWrong"));
+          }
+        })
+        .catch(function(){ PASS_INITED = false; setPreviewLock(T("lockVerifyFail")); });
+    });
   });
 }
 
@@ -308,30 +322,13 @@ function askSecret(msg, title){
 /* 控制台登录：拿「控制台登录密码」换网页 token。
  * 服务端没设控制台密码时退回配置口令；两把都没设 → 空密码直接给 token。 */
 var LOGIN_TRIED = false;
+/* 令牌失效（401）就清掉重登 */
 function consoleLogin(){
-  function getToken(pw){
-    return fetch("/api/web/login?pass=" + encodeURIComponent(pw || ""), {cache:"no-store"})
-      .then(function(r){ return r.text(); }).then(function(t){
-        var line = (t.split("\n") || []).filter(function(x){ return x.indexOf("token=") === 0; })[0];
-        return line ? line.slice(6).trim() : "";
-      });
-  }
-  getToken("").then(function(tok){
-    if (tok) { WEB_TOKEN = tok; try{ localStorage.setItem("camstream.web", tok); }catch(e){} LOGIN_TRIED = false; cfgLoaded = false; PASS_INITED = false; refresh(); return; }
-    if (LOGIN_TRIED) { showPair(); return; }
-    LOGIN_TRIED = true;
-    askSecret(T("loginPrompt"), T("loginTitle")).then(function(p){
-      if (!p) { showPair(); return; }
-      getToken(p).then(function(t2){
-        if (!t2) { LOGIN_TRIED = false; alert(T("loginWrong")); showPair(); return; }
-        WEB_TOKEN = t2;
-        try{ localStorage.setItem("camstream.web", t2); }catch(e){}
-        LOGIN_TRIED = false; cfgLoaded = false; PASS_INITED = false;
-        document.getElementById("pairBox").style.display = "none";
-        refresh();
-      }).catch(function(){ showPair(); });
-    });
-  }).catch(function(){ showPair(); });
+  try { sessionStorage.removeItem("camstream.tok"); } catch (e) {}
+  CAM_TOKEN = "";
+  PASS_INITED = false;
+  PASS_OK = false;
+  ensurePass();
 }
 
 function showPair(){
@@ -380,6 +377,8 @@ var I18N = {
     modeYuv:"YUV 转码（稳，推荐）",
     modeJpeg:"HAL 直出 JPEG（快，部分机型会崩）",
     rot:"画面方向",
+    dualL:"双采集（前后同开）",
+    dualHint:"第二路单独出流，OBS 第二个源填 /video2",
     rotAuto:"自动（按传感器）",
     rot90:"90° 顺时针",
     rot270:"270° 顺时针",
@@ -401,6 +400,8 @@ var I18N = {
     recStart:"开始录像",
     recStop:"停止录像",
     loginPass:"登录密码",
+    loginUserPrompt:"账号：",
+    needLogin:"请先登录账号",
     pairTitle:"需要配对",
     pairHint:"在 APP 主界面看 6 位配对码，输入后即进入控制台（8 小时内有效）",
     pairBtn:"配对进入",
@@ -483,6 +484,8 @@ var I18N = {
     modeYuv:"YUV transcode (stable, recommended)",
     modeJpeg:"Direct HAL JPEG (fast, may crash on some phones)",
     rot:"Rotation",
+    dualL:"Dual capture (front + back)",
+    dualHint:"Second stream is separate; point the 2nd OBS source at /video2",
     rotAuto:"Auto (sensor)",
     rot90:"90° clockwise",
     rot270:"270° clockwise",
@@ -504,6 +507,8 @@ var I18N = {
     recStart:"Start recording",
     recStop:"Stop recording",
     loginPass:"Login password",
+    loginUserPrompt:"Account:",
+    needLogin:"Please sign in first",
     pairTitle:"Pairing required",
     pairHint:"Open the APP main screen for the 6-digit code, enter it to enter the console (valid for 8 hours).",
     pairBtn:"Pair and enter",
@@ -586,6 +591,8 @@ var I18N = {
     modeYuv:"YUV-перекодирование (стабильно, рекомендуется)",
     modeJpeg:"JPEG напрямую из HAL (быстро, на части телефонов падает)",
     rot:"Ориентация",
+    dualL:"Двойной захват (фронт + тыл)",
+    dualHint:"Второй поток отдельный; второй источник OBS → /video2",
     rotAuto:"Авто (по датчику)",
     rot90:"90° по часовой",
     rot270:"270° по часовой",
@@ -689,6 +696,8 @@ var I18N = {
     modeYuv:"Transcodage YUV (stable, recommandé)",
     modeJpeg:"JPEG direct du HAL (rapide, peut planter sur certains téléphones)",
     rot:"Orientation",
+    dualL:"Double capture (avant + arrière)",
+    dualHint:"Second flux séparé ; 2e source OBS → /video2",
     rotAuto:"Auto (capteur)",
     rot90:"90° horaire",
     rot270:"270° horaire",
@@ -792,6 +801,8 @@ var I18N = {
     modeYuv:"YUV 変換（安定・推奨）",
     modeJpeg:"HAL 直接 JPEG（高速・一部端末で不安定）",
     rot:"画面の向き",
+    dualL:"デュアル撮影（前後同時）",
+    dualHint:"2 本目は別ストリーム。OBS の 2 つ目のソースに /video2",
     rotAuto:"自動（センサー準拠）",
     rot90:"90° 時計回り",
     rot270:"270° 時計回り",
@@ -895,6 +906,8 @@ var I18N = {
     modeYuv:"YUV-Transkodierung (stabil, empfohlen)",
     modeJpeg:"JPEG direkt aus dem HAL (schnell, stürzt auf manchen Geräten ab)",
     rot:"Ausrichtung",
+    dualL:"Doppelaufnahme (vorn + hinten)",
+    dualHint:"Zweiter Stream separat; 2. OBS-Quelle auf /video2",
     rotAuto:"Auto (Sensor)",
     rot90:"90° im Uhrzeigersinn",
     rot270:"270° im Uhrzeigersinn",
@@ -998,6 +1011,8 @@ var I18N = {
     modeYuv:"Transcodificación YUV (estable, recomendado)",
     modeJpeg:"JPEG directo del HAL (rápido, puede fallar en algunos móviles)",
     rot:"Orientación",
+    dualL:"Captura doble (frontal + trasera)",
+    dualHint:"Segundo flujo aparte; 2ª fuente de OBS en /video2",
     rotAuto:"Auto (sensor)",
     rot90:"90° horario",
     rot270:"270° horario",
@@ -1101,6 +1116,8 @@ var I18N = {
     modeYuv:"Transcodificação YUV (estável, recomendado)",
     modeJpeg:"JPEG direto do HAL (rápido, pode travar em alguns aparelhos)",
     rot:"Orientação",
+    dualL:"Captura dupla (frontal + traseira)",
+    dualHint:"Segundo fluxo separado; 2ª fonte do OBS em /video2",
     rotAuto:"Auto (sensor)",
     rot90:"90° horário",
     rot270:"270° horário",
@@ -1326,6 +1343,8 @@ function refresh(){
       document.getElementById("mode").value = j.mode || "yuv";
       document.getElementById("maxfps").value = String(j.maxfps || 15);
       document.getElementById("rot").value = j.rotation || "auto";
+      var db = document.getElementById("dual");
+      if (db) db.checked = !!j.dual;
       cfgLoaded = true;
     }
   }).catch(function(e){
@@ -1368,15 +1387,9 @@ function importManifest(file){
 }
 
 /* 写操作每次都验本人：不因为本次会话已登录就免验 */
+/* 写操作靠登录令牌，不再每次另问口令 */
 function applyCfg(){
-  if (SERVER_PASS) {
-    askSecret(T("changePassAsk"), T("changePassTitle")).then(function(p){
-      if (!p) return;
-      CAM_PASS = p;
-      applyCfgSend();
-    });
-    return;
-  }
+  if (!CAM_TOKEN) { alert(T("needLogin")); ensurePass(); return; }
   applyCfgSend();
 }
 
@@ -1403,7 +1416,8 @@ function applyCfgSend(){
     mode: document.getElementById("mode").value,
     fps: document.getElementById("maxfps").value,
     rot: document.getElementById("rot").value,
-    port: document.getElementById("port").value
+    port: document.getElementById("port").value,
+    dual: document.getElementById("dual").checked ? "1" : "0"
   });
   api("/api/config?" + q.toString()).then(function(r){
     if (r.status === 401 || r.status === 403) {

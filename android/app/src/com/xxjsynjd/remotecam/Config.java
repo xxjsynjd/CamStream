@@ -18,6 +18,18 @@ public class Config {
     public int cameraId() { return sp.getInt("camera", 0); }
     public void setCameraId(int id) { sp.edit().putInt("camera", id).apply(); }
 
+    /** 双采集：同时开一路「第二路」摄像头（前+后同开），走 /video2 */
+    public boolean dual() { return sp.getBoolean("dual", false); }
+    public void setDual(boolean on) { sp.edit().putBoolean("dual", on).apply(); }
+
+    /** 第二路用哪颗相机；-1 = 自动挑「不是主路的那颗」（主路 0 就用 1） */
+    public int camera2Id() { return sp.getInt("camera2", -1); }
+    public void setCamera2Id(int id) { sp.edit().putInt("camera2", id).apply(); }
+
+    /** 第二路的画面方向：auto 或 0/90/180/270 */
+    public String rotation2() { return sp.getString("rot2", "auto"); }
+    public void setRotation2(String r) { sp.edit().putString("rot2", r).apply(); }
+
     /** 720p / 1080p / 480p / max */
     public String preset() { return sp.getString("preset", "720p"); }
     public void setPreset(String p) { sp.edit().putString("preset", p).apply(); }

@@ -42,6 +42,9 @@ static rc_ssize_t rc_io_wr(rc_sock_t fd, const void *buf, size_t len)
 #include <mbedtls/x509_crt.h>
 #include <mbedtls/sha256.h>
 #include <mbedtls/net_sockets.h>
+#ifndef _WIN32
+#  include <sys/select.h>
+#endif
 
 #ifdef _WIN32
 #  ifndef strcasecmp
@@ -49,9 +52,10 @@ static rc_ssize_t rc_io_wr(rc_sock_t fd, const void *buf, size_t len)
 #  endif
 #endif
 
-#define RC_TLS_SLOTS 8
+#define RC_TLS_SLOTS 64
 
 struct rc_tls_slot {
+	uint64_t at;   /* 挂上来的时间，槽位不够时淘汰最老的那个 */
 	bool used;
 	rc_sock_t fd;
 	mbedtls_ssl_context ssl;
@@ -64,6 +68,31 @@ struct rc_tls_slot {
 
 static struct rc_tls_slot g_tls[RC_TLS_SLOTS];
 static pthread_mutex_t g_tls_lock = PTHREAD_MUTEX_INITIALIZER;
+
+/* ---- 非阻塞 socket 的就绪等待 ----
+ * rc_connect 把 fd 设成了非阻塞，mbedtls 于是会反复返回 WANT_READ/WRITE。
+ * 旧实现直接 continue 自旋：对端只要不回包（半开连接、服务端 TLS 线程卡住、
+ * 或是大包被拆成多段），调用线程就 100% CPU 空转且永不返回。OBS 的
+ * "设置"属性页恰好就调用这条路径，表现为窗口一片空白、点关闭也没反应。
+ * 改成 select 等到就绪再重试，由调用侧按累计时间判超时。 */
+static int rc_tls_wait(rc_sock_t fd, bool want_write, int ms)
+{
+	fd_set rs, ws;
+	struct timeval tv;
+
+	if (fd == RC_INVALID_SOCK)
+		return -1;
+	FD_ZERO(&rs);
+	FD_ZERO(&ws);
+	if (want_write)
+		FD_SET(fd, &ws);
+	else
+		FD_SET(fd, &rs);
+	tv.tv_sec = ms / 1000;
+	tv.tv_usec = (ms % 1000) * 1000;
+	return select((int)fd + 1, want_write ? NULL : &rs,
+		      want_write ? &ws : NULL, NULL, &tv);
+}
 
 /* ---- BIO：把 mbedtls 挂到已有的阻塞 socket 上 ---- */
 
@@ -99,7 +128,8 @@ static int rc_tls_rx(void *ctx, unsigned char *buf, size_t len)
 		return MBEDTLS_ERR_NET_RECV_FAILED;
 	}
 	if (n == 0)
-		return MBEDTLS_ERR_SSL_WANT_READ; /* peer closed，交给上层判 0 长度 */
+		return MBEDTLS_ERR_NET_CONN_RESET; /* peer closed：必须当致命错，
+						      报 WANT_READ 会让上层自旋 */
 	return n;
 }
 
@@ -185,11 +215,48 @@ static bool rc_tls_attach(rc_sock_t fd, const char *host)
 	}
 
 	pthread_mutex_lock(&g_tls_lock);
+	/* 先清掉占着同一个 fd 号的旧槽：连接反复重连时 fd 会被内核复用，
+	   旧槽没摘干净就会让 rc_io_* 查到错的那个 ssl —— 请求被写进别人的
+	   会话里（比如视频流），看着像"发出去了但服务端不回"。 */
+	for (i = 0; i < RC_TLS_SLOTS; i++) {
+		if (g_tls[i].used && g_tls[i].fd == fd) {
+			mbedtls_ssl_free(&g_tls[i].ssl);
+			mbedtls_x509_crt_free(&g_tls[i].ca);
+			mbedtls_ssl_config_free(&g_tls[i].conf);
+			mbedtls_ctr_drbg_free(&g_tls[i].drbg);
+			mbedtls_entropy_free(&g_tls[i].ent);
+			g_tls[i].used = false;
+			g_tls[i].fd = RC_INVALID_SOCK;
+		}
+	}
 	for (i = 0; i < RC_TLS_SLOTS; i++) {
 		if (!g_tls[i].used) {
 			s = &g_tls[i];
 			s->used = true;
+			s->fd = fd;
 			break;
+		}
+	}
+	if (!s) {
+		/* 全被占住：淘汰最老的一个槽。以前直接报"槽位耗尽"返回失败，
+		   多源同时拉流（视频+音频+日志，两路就是好几条）时第二路永远连不上，
+		   OBS 里第二个源一直黑屏。 */
+		uint64_t oldest = 0;
+		for (i = 0; i < RC_TLS_SLOTS; i++) {
+			if (!s || g_tls[i].at < oldest) {
+				oldest = g_tls[i].at;
+				s = &g_tls[i];
+			}
+		}
+		if (s) {
+			blog(LOG_WARNING, "[remote-camera][TLS] 槽位已满，回收最老的 slot=%d（fd=%d）",
+			     (int)(s - g_tls), (int)s->fd);
+			mbedtls_ssl_close_notify(&s->ssl);
+			mbedtls_x509_crt_free(&s->ca);
+			mbedtls_ssl_config_free(&s->conf);
+			mbedtls_ctr_drbg_free(&s->drbg);
+			mbedtls_entropy_free(&s->ent);
+			mbedtls_ssl_free(&s->ssl);
 		}
 	}
 	pthread_mutex_unlock(&g_tls_lock);
@@ -197,6 +264,7 @@ static bool rc_tls_attach(rc_sock_t fd, const char *host)
 		blog(LOG_ERROR, "[remote-camera][TLS] 槽位耗尽");
 		return false;
 	}
+	s->at = os_gettime_ns();
 
 	s->fd = fd;
 	snprintf(s->host, sizeof s->host, "%s", host);
@@ -233,9 +301,18 @@ static bool rc_tls_attach(rc_sock_t fd, const char *host)
 	mbedtls_ssl_set_hostname(&s->ssl, host);
 	mbedtls_ssl_set_bio(&s->ssl, (void *)(intptr_t)fd, rc_tls_tx, rc_tls_rx, NULL);
 
+	/* 4s 死线：握手必须能失败，否则一次半死连接就把线程永久挂住 */
+	uint64_t hs_dl = os_gettime_ns() + 4000000000ULL;
 	while ((rc = mbedtls_ssl_handshake(&s->ssl)) != 0) {
-		if (rc == MBEDTLS_ERR_SSL_WANT_READ || rc == MBEDTLS_ERR_SSL_WANT_WRITE)
+		if (rc == MBEDTLS_ERR_SSL_WANT_READ || rc == MBEDTLS_ERR_SSL_WANT_WRITE) {
+			if (os_gettime_ns() > hs_dl) {
+				blog(LOG_ERROR, "[remote-camera][TLS] 握手超时 4s"
+						"（fd=%d，对端不回包）", (int)fd);
+				goto fail;
+			}
+			rc_tls_wait(fd, rc == MBEDTLS_ERR_SSL_WANT_WRITE, 50);
 			continue;
+		}
 		blog(LOG_ERROR, "[remote-camera][TLS] 握手失败 -0x%04x", -rc);
 		goto fail;
 	}
@@ -243,8 +320,9 @@ static bool rc_tls_attach(rc_sock_t fd, const char *host)
 	if (rc_tls_pin(&s->ssl, cert) != 0)
 		goto fail;
 
-	blog(LOG_INFO, "[remote-camera][TLS] 已与 %s 建立 %s（证书指纹 %s… pinning 通过）",
-	     host, mbedtls_ssl_get_version(&s->ssl), cert);
+	blog(LOG_INFO, "[remote-camera][TLS] 已与 %s 建立 %s（证书指纹 %s… pinning 通过）slot=%d fd=%d",
+	     host, mbedtls_ssl_get_version(&s->ssl), cert,
+	     (int)(s - g_tls), (int)fd);
 	return true;
 
 fail:
@@ -279,6 +357,7 @@ static void rc_tls_detach(rc_sock_t fd)
 		mbedtls_ctr_drbg_free(&s->drbg);
 		mbedtls_entropy_free(&s->ent);
 		mbedtls_ssl_free(&s->ssl);
+		s->fd = RC_INVALID_SOCK;
 		s->used = false;
 	}
 	pthread_mutex_unlock(&g_tls_lock);
@@ -297,12 +376,19 @@ static rc_ssize_t rc_io_rd(rc_sock_t fd, void *buf, size_t len)
 	if (!s)
 		return recv(fd, (char *)buf, (int)len, 0);
 
+	uint64_t rd_dl = os_gettime_ns() + 3000000000ULL;
 	while (1) {
 		n = mbedtls_ssl_read(&s->ssl, (unsigned char *)buf, len);
-		if (n == MBEDTLS_ERR_SSL_WANT_READ || n == MBEDTLS_ERR_SSL_WANT_WRITE)
+		if (n == MBEDTLS_ERR_SSL_WANT_READ || n == MBEDTLS_ERR_SSL_WANT_WRITE) {
+			if (os_gettime_ns() > rd_dl)
+				return -1; /* 3s 无数据：交给上层当连接失效 */
+			rc_tls_wait(fd, n == MBEDTLS_ERR_SSL_WANT_WRITE, 50);
 			continue;
+		}
 		if (n == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY)
 			return 0;
+		if (n == MBEDTLS_ERR_NET_CONN_RESET)
+			return 0; /* 对端直接断：按 EOF 处理，别当异常刷屏 */
 		if (n < 0)
 			return -1;
 		return n;
@@ -320,10 +406,15 @@ static rc_ssize_t rc_io_wr(rc_sock_t fd, const void *buf, size_t len)
 	if (!s)
 		return send(fd, (const char *)buf, (int)len, RC_SEND_FLAGS);
 
+	uint64_t wr_dl = os_gettime_ns() + 3000000000ULL;
 	while (1) {
 		n = mbedtls_ssl_write(&s->ssl, (const unsigned char *)buf, len);
-		if (n == MBEDTLS_ERR_SSL_WANT_READ || n == MBEDTLS_ERR_SSL_WANT_WRITE)
+		if (n == MBEDTLS_ERR_SSL_WANT_READ || n == MBEDTLS_ERR_SSL_WANT_WRITE) {
+			if (os_gettime_ns() > wr_dl)
+				return -1;
+			rc_tls_wait(fd, n == MBEDTLS_ERR_SSL_WANT_WRITE, 50);
 			continue;
+		}
 		if (n < 0)
 			return -1;
 		return n;
