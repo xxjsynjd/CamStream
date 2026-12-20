@@ -187,7 +187,7 @@ public class VideoSource {
                             if (now > target + 250) t0 -= (now - target);       /* 落后太多就重新对齐，别越拖越久 */
                             else if (target > now) SystemClock.sleep(Math.min(300, target - now));
                             if (lastEmit == 0 || now - lastEmit >= frameGap - 4) {
-                                byte[] jpeg = toJpeg(img);
+                                byte[] jpeg = toJpeg(img, quality, rot);
                                 if (jpeg != null) {
                                     lastEmit = now;
                                     lastFrameAt = System.currentTimeMillis();
@@ -236,8 +236,8 @@ public class VideoSource {
         }
     }
 
-    /** YUV_420_888 -> NV21 -> JPEG（与 CameraCore 同一套，独立实现避免互相牵连） */
-    private byte[] toJpeg(Image img) {
+    /** YUV_420_888 -> NV21 -> JPEG（与 CameraCore 同一套；PlayerVideo 也复用） */
+    public static byte[] toJpeg(Image img, int quality, int rot) {
         int w = img.getWidth(), h = img.getHeight();
         Image.Plane[] ps = img.getPlanes();
         ByteBuffer yB = ps[0].getBuffer(), uB = ps[1].getBuffer(), vB = ps[2].getBuffer();

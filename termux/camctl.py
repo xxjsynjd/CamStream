@@ -122,6 +122,9 @@ FIELDS = [
     ("mode", "采集模式", lambda v: v),
     ("maxfps", "帧率上限", lambda v: v),
     ("rotation", "方向", lambda v: v),
+    ("source", "视频源", lambda v: {"cam": "摄像头", "dvd": "DVD 文件夹",
+                                    "app": "APP 播放输出"}.get(str(v), v)),
+    ("appfile", "正在输出", lambda v: v or "—"),
 ]
 
 
@@ -158,7 +161,8 @@ def cmd_config(args):
     cur = http_json("/api/status")
     q = {}
     mapping = [("cam", "camera"), ("preset", "preset"), ("quality", "quality"),
-               ("mode", "mode"), ("fps", "maxfps"), ("rot", "rotation"), ("port", "port")]
+               ("mode", "mode"), ("fps", "maxfps"), ("rot", "rotation"), ("port", "port"),
+               ("source", "source")]
     changed = []
     for arg, key in mapping:
         v = getattr(args, arg, None)
@@ -602,7 +606,10 @@ def build_parser():
     sub.add_parser("status", help="查看运行状态").set_defaults(fn=cmd_status)
 
     c = sub.add_parser("config", help="改服务端参数")
-    c.add_argument("-c", "--cam", help="摄像头：0 后摄 / 1 前摄")
+    c.add_argument("-c", "--cam",
+                   help="视频源设备：0 后摄 / 1 前摄 / app APP 播放输出 / dvd DVD 文件夹")
+    c.add_argument("-s", "--source", choices=["cam", "dvd", "app"],
+                   help="直接指定视频源（cam 摄像头 / dvd DVD 文件夹 / app APP 播放输出）")
     c.add_argument("-p", "--preset", help="480p / 720p / 1080p / max")
     c.add_argument("-q", "--quality", help="JPEG 质量 40-100")
     c.add_argument("-m", "--mode", help="yuv / jpeg")

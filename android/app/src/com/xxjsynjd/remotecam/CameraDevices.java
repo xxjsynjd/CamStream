@@ -88,6 +88,30 @@ public class CameraDevices {
         } catch (Throwable e) {
             DiagLog.log("枚举摄像头失败：" + e);
         }
+
+        /* 末尾追两个「伪设备」：它们不是相机，是服务端的另外两种视频源，
+           放进同一张下拉里，OBS 插件和网页端就自动多出这两项。
+           值分别是 app（APP 播放输出）与 dvd（DVD 文件夹），服务端按 source 处理。 */
+        try {
+            JSONObject a = new JSONObject();
+            a.put("id", "app");
+            a.put("facing", "app");
+            a.put("orientation", 0);
+            a.put("maxW", 0);
+            a.put("maxH", 0);
+            a.put("label", "APP 播放输出（DVD）");
+            arr.put(a);
+
+            JSONObject d = new JSONObject();
+            d.put("id", "dvd");
+            d.put("facing", "dvd");
+            d.put("orientation", 0);
+            d.put("maxW", 0);
+            d.put("maxH", 0);
+            d.put("label", "DVD 视频（文件夹）");
+            arr.put(d);
+        } catch (Throwable ignored) {
+        }
         return arr.toString();
     }
 

@@ -145,6 +145,7 @@
         <select id="cam">
           <option value="0" data-t="camBack">后摄（id 0）</option>
           <option value="1" data-t="camFront">前摄（id 1）</option>
+          <option value="app" data-t="camApp">APP 播放输出（DVD）</option>
           <option value="dvd" data-t="camDvd">DVD 视频（文件夹）</option>
         </select>
       </div>
@@ -391,6 +392,7 @@ var I18N = {
     obsHint:"OBS → 添加源 → Camera Streaming Service",
     snap:"单张快照（调试用）",
     camDvd:"DVD 视频（文件夹）",
+    camApp:"APP 播放输出（DVD）",
     dvdDirL:"视频文件夹",
     browse:"浏览",
     freeze:"冻结",
@@ -498,6 +500,7 @@ var I18N = {
     obsHint:"OBS → add source → Camera Streaming Service",
     snap:"Single snapshot (debug)",
     camDvd:"DVD video (folder)",
+    camApp:"APP playback output (DVD)",
     dvdDirL:"Video folder",
     browse:"Browse",
     freeze:"Freeze",
@@ -605,6 +608,7 @@ var I18N = {
     obsHint:"OBS → добавить источник → Camera Streaming Service",
     snap:"Одиночный снимок (для отладки)",
     camDvd:"DVD-видео (папка)",
+    camApp:"Вывод плеера APP (DVD)",
     dvdDirL:"Папка с видео",
     browse:"Обзор",
     freeze:"Пауза",
@@ -710,6 +714,7 @@ var I18N = {
     obsHint:"OBS → ajouter une source → Camera Streaming Service",
     snap:"Instantané unique (débogage)",
     camDvd:"Vidéo DVD (dossier)",
+    camApp:"Sortie du lecteur APP (DVD)",
     dvdDirL:"Dossier vidéo",
     browse:"Parcourir",
     freeze:"Geler",
@@ -815,6 +820,7 @@ var I18N = {
     obsHint:"OBS → ソース追加 → Camera Streaming Service",
     snap:"スナップショット（デバッグ用）",
     camDvd:"DVD ビデオ（フォルダー）",
+    camApp:"APP 再生出力（DVD）",
     dvdDirL:"ビデオフォルダー",
     browse:"参照",
     freeze:"静止",
@@ -920,6 +926,7 @@ var I18N = {
     obsHint:"OBS → Quelle hinzufügen → Camera Streaming Service",
     snap:"Einzelaufnahme (Debug)",
     camDvd:"DVD-Video (Ordner)",
+    camApp:"APP-Wiedergabe (DVD)",
     dvdDirL:"Videoordner",
     browse:"Durchsuchen",
     freeze:"Einfrieren",
@@ -1025,6 +1032,7 @@ var I18N = {
     obsHint:"OBS → añadir fuente → Camera Streaming Service",
     snap:"Instantánea única (depuración)",
     camDvd:"Vídeo DVD (carpeta)",
+    camApp:"Salida del reproductor APP (DVD)",
     dvdDirL:"Carpeta de vídeo",
     browse:"Examinar",
     freeze:"Congelar",
@@ -1130,6 +1138,7 @@ var I18N = {
     obsHint:"OBS → adicionar fonte → Camera Streaming Service",
     snap:"Instantâneo único (depuração)",
     camDvd:"Vídeo DVD (pasta)",
+    camApp:"Saída do player APP (DVD)",
     dvdDirL:"Pasta de vídeos",
     browse:"Procurar",
     freeze:"Congelar",
@@ -1335,7 +1344,9 @@ function refresh(){
 
     if(!cfgLoaded){
       ensureCamOption(j.camera);
-      document.getElementById("cam").value = (j.source === "dvd") ? "dvd" : String(j.camera);
+      document.getElementById("cam").value =
+          (j.source === "dvd") ? "dvd" : (j.source === "app" ? "app" : String(j.camera));
+      if (j.source === "app" && j.appfile) document.getElementById("dvdDir").value = j.dvddir || "";
       if (j.dvddir) document.getElementById("dvdDir").value = j.dvddir;
       document.getElementById("preset").value = j.preset;
       document.getElementById("quality").value = j.quality;
@@ -1407,9 +1418,11 @@ document.getElementById("setWpassBtn").onclick = function(){
 function applyCfgSend(){
   var camSel = document.getElementById("cam").value;
   var isDvd = camSel === "dvd";
+  var isApp = camSel === "app";
+  var isCam = !isDvd && !isApp;
   var q = new URLSearchParams({
-    cam: isDvd ? "" : camSel,
-    source: isDvd ? "dvd" : "cam",
+    cam: isCam ? camSel : "",
+    source: isDvd ? "dvd" : (isApp ? "app" : "cam"),
     dvddir: document.getElementById("dvdDir").value || "",
     preset: document.getElementById("preset").value,
     quality: document.getElementById("quality").value,

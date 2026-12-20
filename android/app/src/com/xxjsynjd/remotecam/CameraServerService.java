@@ -250,13 +250,27 @@ public class CameraServerService extends Service implements HttpServer.Host {
         }
     }
 
+    /** 换成 dvd/app 源：真相机两路必须停干净，不然它们的帧还会往 /video 里灌 */
+    private void stopCamerasQuiet() {
+        try { camera.stop(); } catch (Throwable ignored) {}
+        try { camera2.stop(); } catch (Throwable ignored) {}
+        latest2 = null;
+        consecutiveErrors = 0;
+        if (dualState == null || !"off".equals(dualState)) dualState = "off";
+    }
+
     private VideoSource dvd;
+    private PlayerVideo appVideo;
+    private volatile long lastAppAt;
+    private volatile String appName = "";
     private volatile long lastDvdAt;
     private volatile String dvdName = "";
 
     private void startCamera() {
-        if ("dvd".equals(cfg.source())) { startDvd(); return; }
+        if ("dvd".equals(cfg.source())) { stopCamerasQuiet(); startDvd(); return; }
+        if ("app".equals(cfg.source())) { stopCamerasQuiet(); startAppSource(); return; }
         if (dvd != null) { dvd.stop(); dvd = null; }
+        stopAppSource();
         Player pl = player();
         if (pl != null) pl.setExternalPcm(null);
         int[] want = Config.presetSize(cfg.preset());
@@ -296,7 +310,7 @@ public class CameraServerService extends Service implements HttpServer.Host {
 
     /** 双采集的第二路：默认挑「不是主路的那颗」，走 /video2 */
     private void startCamera2() {
-        if (!cfg.dual() || "dvd".equals(cfg.source())) {
+        if (!cfg.dual() || "dvd".equals(cfg.source()) || "app".equals(cfg.source())) {
             stopCamera2Quiet();
             dualState = "off";
             return;
@@ -369,8 +383,43 @@ public class CameraServerService extends Service implements HttpServer.Host {
         try { camera2.stop(); } catch (Exception ignored) { }
     }
 
+    /**
+     * APP 播放输出：解「APP 播放器当前那一首」的画面，播放/暂停/换曲/拖动全跟随 APP。
+     * 帧同样进 latest/seq，/video、/snapshot 都不用改；声音由播放器自己出声并推 /api/audio。
+     */
+    private void startAppSource() {
+        if (dvd != null) { dvd.stop(); dvd = null; }
+        stopAppSource();
+        Player pl0 = player();
+        if (pl0 != null) pl0.setExternalPcm(null);   /* 声音走播放器自己的轨 */
+        appVideo = new PlayerVideo(new PlayerVideo.Listener() {
+            @Override public void onFrame(byte[] jpeg) {
+                latest = jpeg;
+                seq++;
+                lastAppAt = System.currentTimeMillis();
+            }
+            @Override public void onFile(String name) { appName = name; }
+            @Override public void onError(String why) { DiagLog.log("APP 播放输出：" + why); }
+        });
+        int rot = 0;      /* 视频文件本身方向是对的，别按键位再转 */
+        DiagLog.log("启动 APP 播放输出：跟随播放器当前文件，质量 " + cfg.quality()
+                + " 帧率上限 " + cfg.maxFps());
+        appVideo.start(cfg.quality(), cfg.maxFps(), rot);
+        lastAppAt = System.currentTimeMillis();
+    }
+
+    private void stopAppSource() {
+        PlayerVideo v = appVideo;
+        appVideo = null;
+        appName = "";
+        if (v != null) {
+            try { v.stop(); } catch (Exception ignored) { }
+        }
+    }
+
     /** 视频文件来源：和摄像头互斥，帧同样进 latest/seq，/video 不用改 */
     private void startDvd() {
+        stopAppSource();
         if (dvd == null) {
             dvd = new VideoSource(new VideoSource.Listener() {
                 @Override public void onFrame(byte[] jpeg) {
@@ -410,6 +459,7 @@ public class CameraServerService extends Service implements HttpServer.Host {
         try { camera2.stop(); } catch (Exception ignored) { }
         latest2 = null;
         dualState = cfg.dual() ? "restarting" : "off";
+        stopAppSource();
         startCamera();
     }
 
@@ -424,12 +474,23 @@ public class CameraServerService extends Service implements HttpServer.Host {
                     } catch (InterruptedException e) {
                         break;
                     }
-                    if (!running || stopping || camera.isUserStopped()) continue;
-                    long last = "dvd".equals(cfg.source()) ? lastDvdAt : camera.getLastFrameAt();
+                    if (!running || stopping) continue;
+                    boolean nonCam = "dvd".equals(cfg.source()) || "app".equals(cfg.source());
+                    if (!nonCam && camera.isUserStopped()) continue;
+                    long last;
+                    if ("dvd".equals(cfg.source())) last = lastDvdAt;
+                    else if ("app".equals(cfg.source())) {
+                        /* 播放器没在播（暂停/空曲库）时 /video 本来就不该有新帧 */
+                        Player pl = Player.peek();
+                        if (pl == null || !pl.isPlayingNow()) continue;
+                        PlayerVideo pv = appVideo;
+                        /* 在播但文件没视频轨时不会有新帧，靠心跳别误判成卡死 */
+                        last = Math.max(lastAppAt, pv == null ? 0 : pv.aliveAt());
+                    } else last = camera.getLastFrameAt();
                     long idle = System.currentTimeMillis() - Math.max(last, startedAt);
                     if ("dvd".equals(cfg.source()) && lastDvdAt == 0) continue;
                     /* 第二路单独看门：双采集开着但 10 秒没有第二路新帧，只重开第二路 */
-                    if (cfg.dual() && !"dvd".equals(cfg.source())) {
+                    if (cfg.dual() && !"dvd".equals(cfg.source()) && !"app".equals(cfg.source())) {
                         long last2 = Math.max(lastDualAt, dualStartAt);
                         long idle2 = System.currentTimeMillis() - last2;
                         if (last2 > 0 && idle2 > 10000) {
@@ -478,6 +539,8 @@ public class CameraServerService extends Service implements HttpServer.Host {
         watchRun = false;
         try { camera.stop(); } catch (Exception ignored) {}
         try { camera2.stop(); } catch (Exception ignored) {}
+        stopAppSource();
+        if (dvd != null) { try { dvd.stop(); } catch (Exception ignored) { } dvd = null; }
         latest2 = null;
         try { http.stop(); } catch (Exception ignored) {}
         if (wakeLock != null && wakeLock.isHeld()) {
@@ -939,8 +1002,20 @@ public class CameraServerService extends Service implements HttpServer.Host {
             cfg.setDvdDir(dvdDir);
             needRestartCam = true;
         }
-        if (cam != null && !cam.isEmpty() && !"dvd".equals(cfg.source())) {
-            int v = Integer.parseInt(cam.trim());
+        if (cam != null && !cam.isEmpty()
+                && ("app".equals(cam.trim()) || "dvd".equals(cam.trim()))) {
+            /* 下拉里选的是「APP 播放输出 / DVD 文件夹」这类伪设备：当视频源处理 */
+            String s2 = cam.trim();
+            if (!s2.equals(cfg.source())) {
+                cfg.setSource(s2);
+                needRestartCam = true;
+                DiagLog.log("视频源切到 " + ("app".equals(s2) ? "APP 播放输出" : "DVD 文件夹"));
+            }
+        } else if (cam != null && !cam.isEmpty() && !"dvd".equals(cfg.source())
+                && !"app".equals(cfg.source())) {
+            int v;
+            try { v = Integer.parseInt(cam.trim()); } catch (Exception e) { v = -1; }
+            if (v < 0) { DiagLog.log("cam 参数不合法，忽略：" + cam); v = cfg.cameraId(); }
             if (v != cfg.cameraId()) {
                 cfg.setCameraId(v);
                 needRestartCam = true;
