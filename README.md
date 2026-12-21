@@ -4,6 +4,8 @@
 
 把一台 Android 设备变成局域网里的网络摄像头，OBS 直接当视频源用。
 
+> 隐私政策：[网页版](https://xxjsynjd.github.io/CamStream/privacy.html) · [源码 docs/privacy.md](docs/privacy.md) · [English](docs/privacy-en.md)
+
 同时它是**一套反电诈工具**：专门用来堵「把别人手机当自己的摄像头」这条链——骗子诱导受害者在设备上装个「投屏 / 摄像头共享」App，然后把远端的活体画面当成本人去过人脸核验。CamStream 从 1.6.34 起把这条链拆成了五道关：清单密文、配对码、请求签名、TLS + 证书指纹 pinning、APP 用户态身份。任何一环对不上，取到的都是 `No Signal`，不是画面。
 
 两条链路自己实现，不依赖 IP Webcam、mjpg-streamer 这类现成服务端：
