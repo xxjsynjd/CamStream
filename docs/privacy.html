@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CamStream 隐私政策 / Privacy Policy</title>
+<meta name="description" content="Camera Streaming Service (CamStream) 隐私政策：局域网音视频推流应用的数据处理说明。">
+<style>
+  :root{
+    --bg:#f6f8fa; --card:#ffffff; --ink:#12161c; --muted:#5b6572;
+    --line:#e3e8ee; --brand:#0aa3a3; --brand2:#1a6ff0; --code:#eef2f6;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0; background:var(--bg); color:var(--ink);
+    font:16px/1.75 -apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif;
+  }
+  header{
+    background:linear-gradient(120deg,#0b1c24,#0e3b46 55%,#0a2a4a);
+    color:#fff; padding:40px 24px 34px;
+  }
+  .wrap{max-width:900px;margin:0 auto}
+  header h1{margin:0 0 8px;font-size:26px;letter-spacing:.3px}
+  header p{margin:0;color:#bfd6dc;font-size:14px}
+  .badges{margin-top:16px;display:flex;flex-wrap:wrap;gap:8px}
+  .badge{
+    font-size:12px;padding:4px 10px;border-radius:999px;
+    background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.2);color:#eaf6f8
+  }
+  .tabs{
+    max-width:900px;margin:-18px auto 0;padding:0 24px;display:flex;gap:8px;position:relative;z-index:2
+  }
+  .tab{
+    border:1px solid var(--line);background:#fff;color:var(--muted);
+    padding:8px 18px;border-radius:10px 10px 0 0;cursor:pointer;font-size:14px;border-bottom:none
+  }
+  .tab.on{color:var(--brand);font-weight:700;box-shadow:0 -2px 0 var(--brand) inset}
+  main{max-width:900px;margin:0 auto;padding:0 24px 64px}
+  .sheet{background:var(--card);border:1px solid var(--line);border-radius:0 12px 12px 12px;padding:28px 30px 40px}
+  h2{font-size:19px;margin:34px 0 10px;padding-left:10px;border-left:4px solid var(--brand);line-height:1.4}
+  h2:first-of-type{margin-top:6px}
+  h3{font-size:16px;margin:22px 0 8px}
+  p,li{color:#1f252c}
+  ul{padding-left:22px}
+  li{margin:5px 0}
+  table{width:100%;border-collapse:collapse;margin:14px 0;font-size:14px}
+  th,td{border:1px solid var(--line);padding:9px 11px;text-align:left;vertical-align:top}
+  th{background:#f2f6f8;font-weight:600}
+  tr:nth-child(even) td{background:#fbfcfd}
+  code{background:var(--code);padding:1px 6px;border-radius:5px;font-size:13px;
+       font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+  .meta{display:grid;grid-template-columns:110px 1fr;gap:6px 14px;font-size:14px;margin:0 0 8px}
+  .meta dt{color:var(--muted)}
+  .meta dd{margin:0}
+  .callout{
+    background:#eefaf9;border:1px solid #bfe9e6;border-left:4px solid var(--brand);
+    padding:14px 16px;border-radius:8px;margin:18px 0;font-size:15px
+  }
+  .callout strong{color:#086f6f}
+  a{color:var(--brand2);text-decoration:none}
+  a:hover{text-decoration:underline}
+  footer{max-width:900px;margin:0 auto;padding:0 24px 40px;color:var(--muted);font-size:13px}
+  .en{display:none}
+  body[data-lang="en"] .zh{display:none}
+  body[data-lang="en"] .en{display:block}
+  @media (max-width:640px){
+    header{padding:28px 18px 26px}
+    .sheet{padding:20px 16px 30px;border-radius:0 0 12px 12px}
+    .tabs{padding:0 18px}
+    table{font-size:13px}
+    th,td{padding:7px 8px}
+  }
+</style>
+</head>
+<body data-lang="zh">
+
+<header>
+  <div class="wrap">
+    <h1>CamStream · 隐私政策 <span style="opacity:.55;font-weight:400;font-size:18px">/ Privacy Policy</span></h1>
+    <p>Camera Streaming Service · com.xxjsynjd.remotecam · 局域网音视频推流</p>
+    <div class="badges">
+      <span class="badge">无云端</span>
+      <span class="badge">无账号服务器</span>
+      <span class="badge">无广告 / 无统计 SDK</span>
+      <span class="badge">音视频不出局域网</span>
+    </div>
+  </div>
+</header>
+
+<div class="tabs">
+  <div class="tab on" onclick="setLang('zh')">中文</div>
+  <div class="tab" onclick="setLang('en')">English</div>
+</div>
+
+<main>
+<div class="sheet">
+
+<!-- ================= 中文 ================= -->
+<div class="zh">
+
+<dl class="meta">
+  <dt>最后更新</dt><dd>2026-12-21</dd>
+  <dt>适用版本</dt><dd>1.7.01 及以后</dd>
+  <dt>开发者</dt><dd>沈诗淳（GitHub：<a href="https://github.com/xxjsynjd">xxjsynjd</a>）</dd>
+  <dt>联系方式</dt><dd><a href="https://github.com/xxjsynjd/CamStream/issues">项目 Issue</a>（数据删除请求请注明「数据删除」）</dd>
+</dl>
+
+<div class="callout">
+  <strong>一句话：</strong>CamStream 把你自己设备的摄像头、麦克风画面变成局域网视频流，供你自己的浏览器或 OBS 取用。
+  没有云端、没有账号服务器，音视频不上传互联网。
+</div>
+
+<h2>一、应用做什么、数据往哪去</h2>
+<ol>
+  <li>你点击「启动服务」后，应用在本机开启一个局域网 HTTP/HTTPS 端口。</li>
+  <li>摄像头（Camera2）与麦克风数据<strong>只发送给同一局域网内、被你本人逐台授权过的客户端</strong>，例如你电脑上的浏览器、你电脑上的 OBS 插件。</li>
+  <li>传输是点对点直连：手机 → 你的电脑，不经过我们的任何服务器，我们也没有服务器。</li>
+  <li>停止服务或关闭应用，端口关闭，数据流中止。</li>
+</ol>
+
+<h2>二、权限与对应数据</h2>
+<table>
+  <tr><th>权限</th><th>对应数据</th><th>用途</th><th>是否离开设备</th></tr>
+  <tr><td>CAMERA</td><td>摄像头画面</td><td>核心功能：采集并推流</td><td>仅发往你授权的局域网客户端</td></tr>
+  <tr><td>RECORD_AUDIO</td><td>麦克风音频</td><td>音画同步推流（可关闭）</td><td>同上</td></tr>
+  <tr><td>INTERNET / ACCESS_NETWORK_STATE / ACCESS_WIFI_STATE</td><td>本机 IP、网络类型</td><td>建立局域网监听、显示访问地址</td><td>否（不发起外网连接，见第四节）</td></tr>
+  <tr><td>FOREGROUND_SERVICE（CAMERA / MICROPHONE / DATA_SYNC）</td><td>服务运行状态</td><td>后台保活，通知栏常驻「已启动」</td><td>否</td></tr>
+  <tr><td>POST_NOTIFICATIONS</td><td>—</td><td>显示运行状态与授权请求</td><td>否</td></tr>
+  <tr><td>SYSTEM_ALERT_WINDOW</td><td>—</td><td>悬浮窗保活指示</td><td>否</td></tr>
+  <tr><td>WRITE_EXTERNAL_STORAGE / MANAGE_EXTERNAL_STORAGE</td><td>你主动拍摄的快照、录像、日志</td><td>仅在你点击拍照/录像时写入 <code>CamStream</code> 目录</td><td>否</td></tr>
+</table>
+<p>我们不会为上述任何一项申请与功能无关的权限。</p>
+
+<h2>三、本地存储清单（全部在你的设备上）</h2>
+<table>
+  <tr><th>数据</th><th>位置</th><th>内容</th><th>保留方式</th></tr>
+  <tr><td>账号库</td><td>应用私有 <code>files/users.json</code></td><td>账号名 + <code>PBKDF2(salt, 口令)</code> 十六进制摘要</td><td>删账号或卸载即消失；<strong>不存明文口令</strong></td></tr>
+  <tr><td>授权名单</td><td>应用私有</td><td>你允许/拒绝过的客户端标识与结果</td><td>「访问控制」中删除或卸载</td></tr>
+  <tr><td>配对信息</td><td>应用私有</td><td>配对码派生密钥、TLS 证书指纹</td><td>重新配对或卸载</td></tr>
+  <tr><td>运行日志</td><td><code>CamStream/camstream.log</code></td><td>启停、错误、客户端 IP 与 User-Agent、授权结果</td><td>手动清除或卸载</td></tr>
+  <tr><td>快照 / 录像</td><td><code>CamStream/shot</code>、<code>CamStream/rec</code></td><td>你主动拍摄的文件</td><td>自行管理</td></tr>
+  <tr><td>配置</td><td>应用私有</td><td>端口、编码参数、界面语言</td><td>卸载即消失</td></tr>
+</table>
+<p>以上数据不上传、不同步、不进入任何云备份服务（除非你自己开启了系统级整机备份，那属于系统行为）。</p>
+
+<h2>四、唯一的外发连接：更新检查</h2>
+<p>应用启动时可检查新版本，向 <code>https://api.github.com/repos/xxjsynjd/CamStream/releases/latest</code> 发起一次 HTTPS GET。</p>
+<ul>
+  <li>请求只带固定 <code>User-Agent: CameraStreamingService</code>，<strong>不带</strong>设备标识、账号、位置、日志或任何音视频数据。</li>
+  <li>GitHub 作为接收方可能按其自身隐私政策记录请求 IP 等常规访问日志，这部分我们无法读取，也无法关联到你个人。</li>
+  <li>你可以在「出站规则」里把 <code>api.github.com:443</code> 设为<strong>拒绝</strong>，更新检查随即失效，其余功能不受影响。</li>
+</ul>
+<p>除此之外，应用<strong>没有任何</strong>向互联网发送数据的代码路径。</p>
+
+<h2>五、我们不收集的信息</h2>
+<ul>
+  <li>不采集 IMEI / OAID / Android ID / MAC 用于画像、广告或风控</li>
+  <li>不读取通讯录、短信、通话记录、相册、日历</li>
+  <li>不获取精确或粗略地理位置</li>
+  <li>不集成第三方广告、统计、埋点、推送、崩溃上报 SDK</li>
+  <li>不建立云端账号，不要求手机号、邮箱、实名</li>
+  <li>不做用户画像、自动化决策或定向推荐</li>
+</ul>
+
+<h2>六、安全措施</h2>
+<p>摄像头是极敏感的数据面，链路做了五道独立校验，任何一道对不上都只返回 <code>No Signal</code>：</p>
+<ol>
+  <li><strong>清单密文</strong>：客户端需持有匹配密钥，否则拿不到流地址。</li>
+  <li><strong>配对码</strong>：首次接入须由设备持有人在本机确认。</li>
+  <li><strong>请求签名</strong>：每次取流带签名，链接被转发也无法盗用。</li>
+  <li><strong>TLS + 证书指纹 pinning</strong>：中间人无法伪装服务端。</li>
+  <li><strong>应用层身份</strong>：口令只存 PBKDF2 摘要，校验在本地完成。</li>
+</ol>
+<p>修改关键设置（改口令、重设账号）前需通过系统锁屏验证。生物识别由 Android <code>BiometricPrompt</code> 完成，
+<strong>指纹/人脸模板从不进入本应用</strong>，应用只收到「通过/未通过」一位结果。</p>
+
+<h2>七、共享、转让与披露</h2>
+<p>不向任何第三方共享、出售、出租你的数据；不因商业目的转让；除依法定程序外不对外披露。
+由于我们不持有你的数据，客观上也无从披露。</p>
+
+<h2>八、你的权利</h2>
+<table>
+  <tr><th>权利</th><th>怎么做</th></tr>
+  <tr><td>知情</td><td>本页面 + 应用内「隐私政策」入口</td></tr>
+  <tr><td>撤回同意</td><td>随时点「停止服务」，或在系统设置撤销相机/麦克风权限</td></tr>
+  <tr><td>删除数据</td><td>「访问控制」删除授权项；删除 <code>CamStream</code> 目录；卸载应用</td></tr>
+  <tr><td>导出</td><td>快照/录像/日志均为普通文件，可直接复制</td></tr>
+  <tr><td>投诉</td><td>项目 Issue，或属地网信/市场监管部门</td></tr>
+</table>
+
+<h2>九、未成年人</h2>
+<p>本应用面向能够独立管理自己设备与网络的用户。未满 14 周岁的未成年人应在监护人指导下使用，
+且不应在监护人不知情的情况下持续推流。</p>
+
+<h2>十、数据出境</h2>
+<p>不发生。所有数据在局域网内点对点传输。</p>
+
+<h2>十一、政策变更</h2>
+<ul>
+  <li>政策随版本发布同步到本页面（仓库 <code>docs/privacy.md</code> 与 <code>docs/privacy.html</code>）。</li>
+  <li>发生实质性变更（新增权限、新增数据类型或新增外发连接）时，会在更新说明中写明并在应用内提示。</li>
+  <li>继续使用新版本即视为接受；不接受可停止使用并卸载。</li>
+</ul>
+
+<h2>十二、联系</h2>
+<p>
+  Issue：<a href="https://github.com/xxjsynjd/CamStream/issues">github.com/xxjsynjd/CamStream/issues</a><br>
+  项目：<a href="https://github.com/xxjsynjd/CamStream">github.com/xxjsynjd/CamStream</a>
+</p>
+<p>本政策自 2026-12-21 起生效。</p>
+
+</div>
+
+<!-- ================= English ================= -->
+<div class="en">
+
+<dl class="meta">
+  <dt>Last updated</dt><dd>2026-12-21</dd>
+  <dt>Applies to</dt><dd>version 1.7.01 and later</dd>
+  <dt>Developer</dt><dd>Shen Shichun (GitHub: <a href="https://github.com/xxjsynjd">xxjsynjd</a>)</dd>
+  <dt>Contact</dt><dd><a href="https://github.com/xxjsynjd/CamStream/issues">Project issues</a> (titled "Data deletion" for deletion requests)</dd>
+</dl>
+
+<div class="callout">
+  <strong>In one line:</strong> CamStream turns your own device's camera and microphone into a LAN video stream for
+  your own browser or OBS. No cloud, no account server, no audio/video uploaded to the Internet.
+</div>
+
+<h2>1. What the app does and where data goes</h2>
+<ol>
+  <li>When you tap "Start service", the app opens a local HTTP/HTTPS port on your device.</li>
+  <li>Camera (Camera2) and microphone data is sent <strong>only</strong> to LAN clients that <strong>you</strong> approved one by one —
+      e.g. the browser on your PC or the OBS plugin on your PC.</li>
+  <li>Transfers are peer-to-peer (phone → your computer). They never pass through any server of ours; we operate none.</li>
+  <li>Stop the service or close the app and the port closes; streaming ends.</li>
+</ol>
+
+<h2>2. Permissions and the data they touch</h2>
+<table>
+  <tr><th>Permission</th><th>Data</th><th>Purpose</th><th>Leaves device?</th></tr>
+  <tr><td>CAMERA</td><td>Camera frames</td><td>Core function: capture and stream</td><td>Only to LAN clients you approved</td></tr>
+  <tr><td>RECORD_AUDIO</td><td>Microphone audio</td><td>Stream audio with video (optional)</td><td>Same as above</td></tr>
+  <tr><td>INTERNET / ACCESS_NETWORK_STATE / ACCESS_WIFI_STATE</td><td>Local IP, network type</td><td>Bind LAN listener, show the URL</td><td>No (see §4)</td></tr>
+  <tr><td>FOREGROUND_SERVICE (CAMERA / MICROPHONE / DATA_SYNC)</td><td>Service state</td><td>Keep streaming alive, persistent notification</td><td>No</td></tr>
+  <tr><td>POST_NOTIFICATIONS</td><td>—</td><td>Show running state and approval prompts</td><td>No</td></tr>
+  <tr><td>SYSTEM_ALERT_WINDOW</td><td>—</td><td>Floating "streaming" indicator</td><td>No</td></tr>
+  <tr><td>WRITE_EXTERNAL_STORAGE / MANAGE_EXTERNAL_STORAGE</td><td>Snapshots, recordings, logs you create</td><td>Written only when you tap capture/record</td><td>No</td></tr>
+</table>
+<p>We do not request any permission unrelated to these functions.</p>
+
+<h2>3. Data stored locally (all on your device)</h2>
+<table>
+  <tr><th>Data</th><th>Location</th><th>Content</th><th>Retention</th></tr>
+  <tr><td>Accounts</td><td><code>files/users.json</code></td><td>User name + <code>PBKDF2(salt, password)</code> digest</td><td>Delete account or uninstall; <strong>no plaintext</strong></td></tr>
+  <tr><td>Access list</td><td>app-private</td><td>Client identifiers and allow/deny results</td><td>Delete entry or uninstall</td></tr>
+  <tr><td>Pairing data</td><td>app-private</td><td>Pair-code derived key, TLS fingerprint</td><td>Re-pair or uninstall</td></tr>
+  <tr><td>Runtime log</td><td><code>CamStream/camstream.log</code></td><td>Start/stop, errors, client IP and User-Agent</td><td>Clear manually or uninstall</td></tr>
+  <tr><td>Snapshots / recordings</td><td><code>CamStream/shot</code>, <code>CamStream/rec</code></td><td>Files you captured</td><td>You manage them</td></tr>
+  <tr><td>Settings</td><td>app-private</td><td>Port, encoding, UI language</td><td>Removed on uninstall</td></tr>
+</table>
+<p>None of it is uploaded, synced, or sent to cloud backup (unless you enable device-wide system backup yourself).</p>
+
+<h2>4. The only outbound connection: update check</h2>
+<p>On launch the app may send one HTTPS GET to <code>https://api.github.com/repos/xxjsynjd/CamStream/releases/latest</code>.</p>
+<ul>
+  <li>Only a fixed <code>User-Agent: CameraStreamingService</code> is sent — <strong>no</strong> device identifier, account, location, log or media.</li>
+  <li>GitHub may log the request IP under its own privacy policy; we cannot read those logs or link them to you.</li>
+  <li>Set <code>api.github.com:443</code> to <strong>DENY</strong> in outbound rules to disable it; everything else keeps working.</li>
+</ul>
+<p>Beyond this, the app contains <strong>no</strong> code path that sends data to the Internet.</p>
+
+<h2>5. What we never collect</h2>
+<ul>
+  <li>No IMEI / OAID / Android ID / MAC for profiling, ads or risk scoring</li>
+  <li>No contacts, SMS, call logs, photos or calendar</li>
+  <li>No precise or coarse location</li>
+  <li>No third-party ads, analytics, tracking, push or crash SDKs</li>
+  <li>No cloud account; no phone number, email or real-name verification</li>
+  <li>No profiling or automated decision-making</li>
+</ul>
+
+<h2>6. Security measures</h2>
+<p>Five independent checks; any mismatch returns <code>No Signal</code> instead of a picture:</p>
+<ol>
+  <li><strong>Manifest ciphertext</strong> — a client must hold the matching key to learn the stream URL.</li>
+  <li><strong>Pairing code</strong> — first connection confirmed by the device holder on the device.</li>
+  <li><strong>Request signing</strong> — leaked URLs cannot be reused.</li>
+  <li><strong>TLS with certificate fingerprint pinning</strong> — no MITM impersonation.</li>
+  <li><strong>App-layer identity</strong> — passwords stored as PBKDF2 digests, verified locally.</li>
+</ol>
+<p>Sensitive changes require your device screen lock. Biometrics run in Android's <code>BiometricPrompt</code>;
+<strong>templates never reach this app</strong> — it only gets a pass/fail bit.</p>
+
+<h2>7. Sharing and disclosure</h2>
+<p>No sharing, selling or renting to third parties; no commercial transfer; no disclosure except as legally required —
+and since we hold none of your data, there is nothing to disclose.</p>
+
+<h2>8. Your rights</h2>
+<table>
+  <tr><th>Right</th><th>How</th></tr>
+  <tr><td>Be informed</td><td>This page and the in-app entry</td></tr>
+  <tr><td>Withdraw consent</td><td>Tap "Stop service", or revoke camera/mic permission in system settings</td></tr>
+  <tr><td>Delete data</td><td>Remove access entries; delete the <code>CamStream</code> folder; uninstall</td></tr>
+  <tr><td>Export</td><td>Snapshots, recordings, logs are ordinary files</td></tr>
+  <tr><td>Complain</td><td>Project issues or your local data-protection authority</td></tr>
+</table>
+
+<h2>9. Children</h2>
+<p>Intended for users who manage their own device and network. Under-14 users should use it under guardian
+supervision and not stream continuously without their guardian's knowledge.</p>
+
+<h2>10. International transfers</h2>
+<p>None. All traffic stays on your local network.</p>
+
+<h2>11. Changes</h2>
+<ul>
+  <li>Updates ship with releases and appear on this page (<code>docs/privacy.md</code>, <code>docs/privacy.html</code>).</li>
+  <li>Material changes are stated in release notes and surfaced in the app.</li>
+  <li>Continued use of a new version means acceptance; otherwise stop using and uninstall.</li>
+</ul>
+
+<h2>12. Contact</h2>
+<p>
+  Issues: <a href="https://github.com/xxjsynjd/CamStream/issues">github.com/xxjsynjd/CamStream/issues</a><br>
+  Project: <a href="https://github.com/xxjsynjd/CamStream">github.com/xxjsynjd/CamStream</a>
+</p>
+<p>Effective from 2026-12-21.</p>
+
+</div>
+
+</div>
+</main>
+
+<footer>
+  <p>CamStream · Camera Streaming Service · <a href="https://github.com/xxjsynjd/CamStream">GitHub</a> ·
+     本页地址 / Page URL: <code>https://xxjsynjd.github.io/CamStream/privacy.html</code></p>
+</footer>
+
+<script>
+function setLang(l){
+  document.body.setAttribute('data-lang', l);
+  document.documentElement.lang = (l==='en') ? 'en' : 'zh-CN';
+  document.querySelectorAll('.tab').forEach(function(t,i){
+    t.classList.toggle('on', (i===0)===(l==='zh'));
+  });
+  try{ history.replaceState(null,'', location.pathname + (l==='en'?'?lang=en':'')); }catch(e){}
+}
+(function(){
+  if(location.search.indexOf('lang=en')>=0) setLang('en');
+})();
+</script>
+</body>
+</html>

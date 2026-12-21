@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CamStream · Camera Streaming Service</title>
+<style>
+  :root{--bg:#f6f8fa;--ink:#12161c;--muted:#5b6572;--line:#e3e8ee;--brand:#0aa3a3;--brand2:#1a6ff0}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font:16px/1.75 -apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif}
+  header{background:linear-gradient(120deg,#0b1c24,#0e3b46 55%,#0a2a4a);color:#fff;padding:56px 24px 48px}
+  .wrap{max-width:860px;margin:0 auto}
+  h1{margin:0 0 10px;font-size:30px;letter-spacing:.4px}
+  header p{margin:0;color:#c4dbe1;font-size:15px;max-width:640px}
+  main{max-width:860px;margin:0 auto;padding:28px 24px 60px}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:6px}
+  a.card{display:block;background:#fff;border:1px solid var(--line);border-radius:12px;padding:18px 20px;
+    text-decoration:none;color:inherit;transition:.15s}
+  a.card:hover{border-color:var(--brand);box-shadow:0 4px 18px rgba(10,163,163,.10);transform:translateY(-1px)}
+  .card b{display:block;font-size:16px;margin-bottom:4px;color:#0b3b46}
+  .card span{font-size:13px;color:var(--muted)}
+  h2{font-size:17px;margin:34px 0 12px;padding-left:10px;border-left:4px solid var(--brand)}
+  p{color:#1f252c}
+  code{background:#eef2f6;padding:1px 6px;border-radius:5px;font-size:13px;
+    font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+  footer{max-width:860px;margin:0 auto;padding:0 24px 44px;color:var(--muted);font-size:13px}
+  a{color:var(--brand2);text-decoration:none}
+  a:hover{text-decoration:underline}
+  @media (max-width:640px){.grid{grid-template-columns:1fr}header{padding:38px 18px 34px}h1{font-size:24px}}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="wrap">
+    <h1>CamStream</h1>
+    <p>Camera Streaming Service —— 把一台 Android 设备变成局域网里的网络摄像头，OBS 直接当视频源用。
+       无云端、无账号服务器，音视频不出局域网。</p>
+  </div>
+</header>
+
+<main>
+  <div class="grid">
+    <a class="card" href="./privacy.html">
+      <b>隐私政策 / Privacy Policy</b>
+      <span>数据处理、权限清单、本地存储、用户权利（中英对照）</span>
+    </a>
+    <a class="card" href="https://github.com/xxjsynjd/CamStream">
+      <b>GitHub 仓库</b>
+      <span>源码、APK、OBS 插件、构建说明</span>
+    </a>
+    <a class="card" href="https://github.com/xxjsynjd/CamStream/releases">
+      <b>下载 Release</b>
+      <span>最新 APK 与各平台插件二进制</span>
+    </a>
+    <a class="card" href="https://github.com/xxjsynjd/CamStream/blob/main/docs/protocol.md">
+      <b>协议文档</b>
+      <span>取流接口、鉴权与签名规则</span>
+    </a>
+  </div>
+
+  <h2>应用信息</h2>
+  <p>包名 <code>com.xxjsynjd.remotecam</code> · 开发者 沈诗淳（<a href="https://github.com/xxjsynjd">xxjsynjd</a>） ·
+     联系方式 <a href="https://github.com/xxjsynjd/CamStream/issues">项目 Issue</a></p>
+
+  <h2>本页用途</h2>
+  <p>本页作为 CamStream Android 应用在应用商店提交、以及用户查阅隐私政策时的公开入口。
+     隐私政策网页版：<a href="./privacy.html">privacy.html</a>（英文：<a href="./privacy.html?lang=en">privacy.html?lang=en</a>）。</p>
+</main>
+
+<footer>
+  <p>CamStream · Camera Streaming Service · © 2026 沈诗淳</p>
+</footer>
+
+</body>
+</html>
