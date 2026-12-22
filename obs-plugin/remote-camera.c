@@ -17,7 +17,12 @@
  * 主页 / 跨平台 ID：信息技术疑难解答 · 项目：CamStream / LanCast / OBS-Studio-For-Termux
  */
 
-#include <sys/stat.h>	/* Windows 下 util/platform.h 需要先有 struct stat */
+#include <sys/stat.h>
+#include <time.h>
+#include <stdlib.h>
+#ifdef _WIN32
+#include <direct.h>
+#endif	/* Windows 下 util/platform.h 需要先有 struct stat */
 
 #include <obs-module.h>
 #include <util/platform.h>
@@ -1139,21 +1144,158 @@ static pthread_mutex_t g_tok_lock = PTHREAD_MUTEX_INITIALIZER;
 static char g_cam_user[64] = "";
 static char g_cam_pwd[160] = "";
 static char g_cam_tok[128] = "";
+/* 令牌签发时间（epoch 秒）：服务端令牌 12 小时有效，落盘后重启 OBS 不用重新登录，
+   过期了才重新换。0 表示不知道签发时间（老版本的 credentials.txt 没有这一行）。 */
+static long g_cam_tok_ts = 0;
+#define RC_TOK_TTL (12 * 3600)
 
 static void rc_cred_store(const char *user, const char *pwd)
 {
 	pthread_mutex_lock(&g_tok_lock);
-	snprintf(g_cam_user, sizeof(g_cam_user), "%s", user ? user : "");
-	snprintf(g_cam_pwd, sizeof(g_cam_pwd), "%s", pwd ? pwd : "");
-	g_cam_tok[0] = '\0';
+	const char *u = user ? user : "";
+	const char *p = pwd ? pwd : "";
+	/* 凭据没变就不要清令牌：OBS 的密码型输入框在属性页回写时经常塞空串，
+	   以前每回写一次就把 12 小时令牌打掉，表现就是「改个摄像头就断流」。 */
+	bool changed = strcmp(g_cam_user, u) != 0 || strcmp(g_cam_pwd, p) != 0;
+	snprintf(g_cam_user, sizeof(g_cam_user), "%s", u);
+	snprintf(g_cam_pwd, sizeof(g_cam_pwd), "%s", p);
+	if (changed)
+		g_cam_tok[0] = '\0';
 	pthread_mutex_unlock(&g_tok_lock);
+}
+
+/* ---- 凭据落盘（1.8.9）----
+ * 不依赖源设置：源设置里的 cfg_user / cfg_pwd 会被 OBS 属性页刷新回灌空串，
+ * 这里另外存一份到 plugin_config/remote-camera/credentials.txt，
+ * 规则是「非空才覆盖，留空=沿用」，重启 OBS 也还在。 */
+/* 递归建目录：不用 os_mkdirs —— 交叉编译那套 obs.def 只导入 22 个 libobs 符号，
+   多一个就要重新做导入库，这里自己实现更省事。 */
+static void rc_mkdir_p(const char *dir)
+{
+	char tmp[512];
+	snprintf(tmp, sizeof tmp, "%s", dir);
+	for (char *q = tmp + 1; *q; ++q) {
+		if (*q == '/' || *q == '\\') {
+			char c = *q;
+			*q = 0;
+#ifdef _WIN32
+			_mkdir(tmp);
+#else
+			mkdir(tmp, 0700);
+#endif
+			*q = c;
+		}
+	}
+#ifdef _WIN32
+	_mkdir(tmp);
+#else
+	mkdir(tmp, 0700);
+#endif
+}
+
+static bool g_cred_loaded = false;
+static char g_cred_dir[512];
+
+static void rc_cred_dir_init(void)
+{
+	if (g_cred_dir[0])
+		return;
+	const char *appdata = getenv("APPDATA");
+	const char *home = getenv("HOME");
+	if (appdata && *appdata)
+		snprintf(g_cred_dir, sizeof g_cred_dir,
+			 "%s/obs-studio/plugin_config/remote-camera", appdata);
+	else if (home && *home)
+		snprintf(g_cred_dir, sizeof g_cred_dir,
+			 "%s/.config/obs-studio/plugin_config/remote-camera", home);
+}
+
+static void rc_cred_file_load(void)
+{
+	if (g_cred_loaded)
+		return;
+	g_cred_loaded = true;
+	rc_cred_dir_init();
+	if (!g_cred_dir[0])
+		return;
+	char f[600];
+	snprintf(f, sizeof f, "%s/credentials.txt", g_cred_dir);
+	FILE *fp = fopen(f, "rb");
+	if (!fp)
+		return;
+	char buf[512] = {0};
+	size_t n = fread(buf, 1, sizeof(buf) - 1, fp);
+	fclose(fp);
+	if (!n)
+		return;
+	buf[n] = 0;
+	char *nl = strchr(buf, '\n');
+	if (!nl)
+		return;
+	*nl = 0;
+	char *pwd = nl + 1;
+	char *nl2 = strchr(pwd, '\n');
+	if (nl2)
+		*nl2 = 0;
+	/* 第 3、4 行是令牌和签发时间（1.8.11 起）：有就恢复，重启 OBS 免登录 */
+	char *tok = nl2 ? nl2 + 1 : NULL;
+	char *ts = NULL;
+	if (tok) {
+		char *nl3 = strchr(tok, '\n');
+		if (nl3) {
+			*nl3 = 0;
+			ts = nl3 + 1;
+			char *nl4 = strchr(ts, '\n');
+			if (nl4)
+				*nl4 = 0;
+		}
+	}
+	long tsv = (ts && *ts) ? strtol(ts, NULL, 10) : 0;
+	bool fresh = tsv > 0 && (long)time(NULL) - tsv < RC_TOK_TTL;
+	pthread_mutex_lock(&g_tok_lock);
+	if (!g_cam_user[0])
+		snprintf(g_cam_user, sizeof(g_cam_user), "%s", buf);
+	if (!g_cam_pwd[0])
+		snprintf(g_cam_pwd, sizeof(g_cam_pwd), "%s", pwd);
+	if (!g_cam_tok[0] && tok && *tok && fresh) {
+		snprintf(g_cam_tok, sizeof(g_cam_tok), "%s", tok);
+		g_cam_tok_ts = tsv;
+	}
+	pthread_mutex_unlock(&g_tok_lock);
+	blog(LOG_INFO,
+	     "[remote-camera] 已从磁盘载入服务端凭据（账号 %s，令牌 %s）", buf,
+	     (tok && *tok && fresh) ? "随凭据一起恢复" : "无或已过期");
+}
+
+static void rc_cred_file_save(void)
+{
+	rc_cred_dir_init();
+	if (!g_cred_dir[0])
+		return;
+	rc_mkdir_p(g_cred_dir);
+	char f[600];
+	snprintf(f, sizeof f, "%s/credentials.txt", g_cred_dir);
+	FILE *fp = fopen(f, "wb");
+	if (!fp)
+		return;
+	pthread_mutex_lock(&g_tok_lock);
+	fprintf(fp, "%s\n%s\n%s\n%ld\n", g_cam_user, g_cam_pwd, g_cam_tok,
+		g_cam_tok[0] ? g_cam_tok_ts : 0L);
+	pthread_mutex_unlock(&g_tok_lock);
+	fclose(fp);
+#ifndef _WIN32
+	chmod(f, 0600);
+#endif
+	blog(LOG_INFO, "[remote-camera] 服务端凭据已保存到 %s", f);
 }
 
 static void rc_tok_clear(void)
 {
 	pthread_mutex_lock(&g_tok_lock);
 	g_cam_tok[0] = '\0';
+	g_cam_tok_ts = 0;
 	pthread_mutex_unlock(&g_tok_lock);
+	rc_cred_file_save();   /* 磁盘上那份令牌也跟着作废，免得重启又拿旧令牌去撞 */
 }
 
 /* 返回 "X-Cam-Token: xxx\r\n" 或空串 */
@@ -1248,9 +1390,12 @@ static bool rc_login(const char *host, int port, bool tls)
 			if (i > 0) {
 				pthread_mutex_lock(&g_tok_lock);
 				snprintf(g_cam_tok, sizeof(g_cam_tok), "%s", tmp);
+				g_cam_tok_ts = (long)time(NULL);
 				pthread_mutex_unlock(&g_tok_lock);
+				/* 登录态落盘：重启 OBS / 换场景都不用再登一次 */
+				rc_cred_file_save();
 				blog(LOG_INFO,
-				     "[remote-camera] 已登录服务端账号 %s（令牌 %d 位）",
+				     "[remote-camera] 已登录服务端账号 %s（令牌 %d 位，已写入凭据文件）",
 				     user, (int)i);
 				ok = true;
 			}
@@ -2476,7 +2621,7 @@ static void *rc_audio_thread(void *param)
 
 static void *rc_create(obs_data_t *settings, obs_source_t *source)
 {
-	blog(LOG_INFO, "[remote-camera][UI] create 进 (build=1.6.70-audio2)");
+	blog(LOG_INFO, "[remote-camera][UI] create 进 (build=1.8.11-login-persist)");
 	struct rc_data *ctx = (struct rc_data *)bzalloc(sizeof(*ctx));
 	ctx->source = source;
 	pthread_mutex_init(&ctx->lock, NULL);
@@ -2496,6 +2641,9 @@ static void *rc_create(obs_data_t *settings, obs_source_t *source)
 	ctx->scale_denom = 2;
 	ctx->timeout_s = 5;
 
+	/* 先把磁盘上的凭据/令牌捞回内存：不然第一次连流时是空账号，服务端直接拒 */
+	rc_cred_file_load();
+
 	/* create 阶段 source 还没绑定到 ctx，obs_source_update 会空转，
 	   所以这里先把 url 读进来，日志开关也在这里拉起 */
 	const char *u0 = obs_data_get_string(settings, "url");
@@ -2509,11 +2657,34 @@ static void *rc_create(obs_data_t *settings, obs_source_t *source)
 	snprintf(ctx->cfg_pass, sizeof(ctx->cfg_pass), "%s",
 		 obs_data_get_string(settings, "cfg_pass"));
 	rc_pass_store(ctx->cfg_pass);
-	snprintf(ctx->cfg_user, sizeof(ctx->cfg_user), "%.63s",
-		 obs_data_get_string(settings, "cfg_user"));
-	snprintf(ctx->cfg_pwd, sizeof(ctx->cfg_pwd), "%.159s",
-		 obs_data_get_string(settings, "cfg_pwd"));
-	rc_cred_store(ctx->cfg_user, ctx->cfg_pwd);
+	{
+		const char *cu = obs_data_get_string(settings, "cfg_user");
+		const char *cp = obs_data_get_string(settings, "cfg_pwd");
+		rc_cred_file_load();
+		if (cu && *cu)
+			snprintf(ctx->cfg_user, sizeof(ctx->cfg_user), "%.63s", cu);
+		if (cp && *cp)
+			snprintf(ctx->cfg_pwd, sizeof(ctx->cfg_pwd), "%.159s", cp);
+		if (!ctx->cfg_user[0]) {
+			pthread_mutex_lock(&g_tok_lock);
+			snprintf(ctx->cfg_user, sizeof(ctx->cfg_user), "%s", g_cam_user);
+			snprintf(ctx->cfg_pwd, sizeof(ctx->cfg_pwd), "%s", g_cam_pwd);
+			pthread_mutex_unlock(&g_tok_lock);
+		}
+		bool cred_changed = strcmp(ctx->cfg_user, g_cam_user) != 0 ||
+				    strcmp(ctx->cfg_pwd, g_cam_pwd) != 0;
+		rc_cred_store(ctx->cfg_user, ctx->cfg_pwd);
+		if (cred_changed && ctx->cfg_user[0])
+			rc_cred_file_save();
+		/* 回写：属性页再次打开时账号能看见、密码显示成圆点，
+		   不再出现「点完确定两个框就空了」的错觉 */
+		obs_data_set_string(settings, "cfg_user", ctx->cfg_user);
+		obs_data_set_string(settings, "cfg_pwd", ctx->cfg_pwd);
+		blog(LOG_INFO,
+		     "[remote-camera] 凭据状态：账号=%s 密码=%s（留空=沿用已保存的）",
+		     ctx->cfg_user[0] ? "已设" : "空",
+		     ctx->cfg_pwd[0] ? "已设" : "空");
+	}
 	blog(LOG_INFO, "[remote-camera] create 诊断: url=%s log_feed=%d",
 	     ctx->url, (int)obs_data_get_bool(settings, "log_feed"));
 	/* 两个线程都在这里一次性创建、常驻到 destroy；是否真正连流由
@@ -2716,11 +2887,104 @@ static bool rc_on_pair_clicked(obs_properties_t *props, obs_property_t *p,
 	return true;
 }
 
+/* ---- 「立即登录」按钮（1.8.11）----
+ * 属性页在 Qt 主线程里跑，绝不能在这里做网络 I/O（见下面设备列表那段教训），
+ * 所以按钮只负责起一个 detach 线程去换令牌，结果进日志；对话框重新打开就能看到
+ * 第一行的「登录状态」变成已登录（令牌已落盘，重启 OBS 也还在）。 */
+struct rc_login_job {
+	char url[512];
+};
+
+static void *rc_login_thr(void *arg)
+{
+	struct rc_login_job *job = (struct rc_login_job *)arg;
+	char host[128] = "?";
+	char path[256] = "";
+	int port = 0;
+	bool is_http = true;
+	bool tls = false;
+
+	if (rc_parse_url(job->url, &is_http, &tls, host, sizeof host, &port,
+			 path, sizeof path) == 0 &&
+	    is_http && port > 0) {
+		bool ok = rc_login(host, port, tls);
+		blog(LOG_INFO, "[remote-camera] 手动登录测试 %s:%d → %s", host,
+		     port, ok ? "成功，令牌已落盘" : "失败（看上面那行登录失败的原因）");
+	} else {
+		blog(LOG_WARNING,
+		     "[remote-camera] 手动登录测试：服务端地址解析不出来（%s）",
+		     job->url);
+	}
+	bfree(job);
+	return NULL;
+}
+
+static bool rc_on_login_clicked(obs_properties_t *props, obs_property_t *p,
+				void *data)
+{
+	UNUSED_PARAMETER(props);
+	UNUSED_PARAMETER(p);
+	struct rc_data *ctx = (struct rc_data *)data;
+	if (!ctx) return false;
+	rc_cred_file_load();
+
+	struct rc_login_job *job = bzalloc(sizeof(*job));
+	pthread_mutex_lock(&ctx->lock);
+	snprintf(job->url, sizeof job->url, "%s", ctx->url);
+	pthread_mutex_unlock(&ctx->lock);
+
+	pthread_t t;
+	if (pthread_create(&t, NULL, rc_login_thr, job) != 0) {
+		bfree(job);
+		blog(LOG_WARNING, "[remote-camera] 登录线程起不来");
+		return false;
+	}
+	pthread_detach(t);
+	blog(LOG_INFO, "[remote-camera] 点了「立即登录」，后台换令牌：%s",
+	     job->url);
+	return true;
+}
+
 static obs_properties_t *rc_get_properties(void *data)
 {
 	blog(LOG_INFO, "[remote-camera][UI] get_properties 进");
 	struct rc_data *ctx = (struct rc_data *)data;
 	obs_properties_t *props = obs_properties_create();
+
+	/* 第一行回显登录状态：凭据有没有、令牌有没有、还能用多久，一眼看出问题在哪 */
+	{
+		rc_cred_file_load();
+		char st[360];
+		char who[80];
+		char tok_st[160];
+		long now = (long)time(NULL);
+		pthread_mutex_lock(&g_tok_lock);
+		snprintf(who, sizeof who, "%s",
+			 g_cam_user[0] ? g_cam_user : "（未设置）");
+		if (g_cam_tok[0]) {
+			long left = g_cam_tok_ts > 0
+					    ? RC_TOK_TTL - (now - g_cam_tok_ts)
+					    : RC_TOK_TTL;
+			if (left < 0)
+				left = 0;
+			snprintf(tok_st, sizeof tok_st, "已登录（令牌剩 %ld 分钟）",
+				 left / 60);
+		} else if (!g_cam_user[0]) {
+			snprintf(tok_st, sizeof tok_st,
+				 "未登录（账号没填，先填下面两格）");
+		} else {
+			snprintf(tok_st, sizeof tok_st,
+				 "未登录（还没换过令牌，看下面「立即登录」的结果）");
+		}
+		pthread_mutex_unlock(&g_tok_lock);
+		snprintf(st, sizeof st, "登录状态：%s ｜ 账号：%s", tok_st, who);
+		obs_properties_add_text(props, "login_state", st, OBS_TEXT_INFO);
+	}
+
+	obs_properties_add_button(
+		props, "do_login",
+		rc_tr("立即登录（用下面的账号密码换令牌并落盘，不用等画面起来）"),
+		rc_on_login_clicked);
 
 	obs_properties_add_text(props, "url",
 				rc_tr("服务端地址（http://ip:8080/video 或 tcp://ip:9000）"),
@@ -2765,11 +3029,11 @@ static obs_properties_t *rc_get_properties(void *data)
 
 	obs_properties_add_text(
 		props, "cfg_user",
-		rc_tr("服务端账号（APP 里建的账号；不登录服务端会拒绝改配置/取设备列表）"),
+		rc_tr("服务端账号（APP 里建的账号；留空=沿用已保存的。不登录会拒绝改配置/取设备列表）"),
 		OBS_TEXT_DEFAULT);
 	obs_properties_add_text(
 		props, "cfg_pwd",
-		rc_tr("服务端密码（登录成功后本会话内有效，12 小时）"),
+		rc_tr("服务端密码（留空=沿用已保存的；登录成功后 12 小时有效，重启 OBS 不掉）"),
 		OBS_TEXT_PASSWORD);
 
 	obs_property_t *cam = rc_add_cfg_list(props, "cfg_cam",
