@@ -1153,6 +1153,8 @@ static long g_cam_tok_ts = 0;
 static pthread_mutex_t g_login_lock = PTHREAD_MUTEX_INITIALIZER;
 static char g_login_msg[200] = "还没试过登录";
 static long g_login_try_ts = 0;
+/* 上一次真正发出去的配对码：同一个码只试一次，避免把服务端刷到 5 次作废 */
+static char g_pair_last[32] = "";
 
 static void rc_login_msg(const char *m)
 {
@@ -2685,7 +2687,7 @@ static void rc_login_async(struct rc_data *ctx, const char *why);
 
 static void *rc_create(obs_data_t *settings, obs_source_t *source)
 {
-	blog(LOG_INFO, "[remote-camera][UI] create 进 (build=1.8.15-pair-fix)");
+	blog(LOG_INFO, "[remote-camera][UI] create 进 (build=1.8.16-pair-once)");
 	struct rc_data *ctx = (struct rc_data *)bzalloc(sizeof(*ctx));
 	ctx->source = source;
 	pthread_mutex_init(&ctx->lock, NULL);
@@ -2929,12 +2931,29 @@ static void rc_update(void *data, obs_data_t *settings)
 
 	const char *pc = obs_data_get_string(settings, "pair_code");
 	if (pc && *pc) {
-		snprintf(ctx->pair_code, sizeof ctx->pair_code, "%s", pc);
-		blog(LOG_INFO, "[remote-camera] 收到配对码，开始配对…");
-		/* 只有配对真的成功才清空配对码：失败还留着，用户还能再点一次，
-		   不用回手机重新生成（码 10 分钟有效、用一次才作废）。 */
-		if (rc_pair_apply(ctx, settings, pc))
-			obs_data_set_string(settings, "pair_code", "");
+		/* 配对码必须是 6 位数字：输入框里带空格、带换行、粘成 "123 456"
+		   都会被服务端判成错码，而服务端连续错 5 次就把码作废。这里先洗一遍。 */
+		char code[32];
+		size_t k = 0;
+		for (const char *q = pc; *q && k + 1 < sizeof code; q++) {
+			if (*q >= '0' && *q <= '9')
+				code[k++] = *q;
+		}
+		code[k] = 0;
+		if (k != 6) {
+			blog(LOG_WARNING,
+			     "[remote-camera] 配对码不是 6 位数字（收到 %d 位：\"%s\"），没发请求",
+			     (int)k, pc);
+			rc_login_msg("配对码不是 6 位数字，没发请求（别带空格/换行）");
+		} else if (strcmp(code, g_pair_last) != 0) {
+			/* 同一个码只试一次：以前 update 每被调一次就重发一次，
+			   一个旧码能被连发 5 次，服务端直接作废，后面永远配不上。 */
+			snprintf(g_pair_last, sizeof g_pair_last, "%s", code);
+			snprintf(ctx->pair_code, sizeof ctx->pair_code, "%s", code);
+			blog(LOG_INFO, "[remote-camera] 收到配对码 %s，开始配对…", code);
+			if (rc_pair_apply(ctx, settings, code))
+				obs_data_set_string(settings, "pair_code", "");
+		}
 	}
 	bool want_audio = obs_data_get_bool(settings, "audio_feed");
 	double gain = obs_data_get_double(settings, "audio_gain");
@@ -3022,6 +3041,8 @@ static bool rc_on_pair_clicked(obs_properties_t *props, obs_property_t *p,
 	struct rc_data *ctx = (struct rc_data *)data;
 	if (!ctx) return false;
 	char msg[512] = {0};
+	/* 按钮是明确的人工动作：清掉"已试过"的记录，允许对同一个码再发一次 */
+	g_pair_last[0] = 0;
 	rc_pair_do(ctx, ctx->pair_code, msg, sizeof msg);
 	blog(LOG_INFO, "[remote-camera] 按钮配对：%s", msg);
 	return true;
