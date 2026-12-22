@@ -120,10 +120,35 @@ static bool rc_pair_do(struct rc_data *ctx, const char *code, char *msg,
 	size_t n = fread(buf, 1, sizeof(buf) - 1, p);
 	pclose(p);
 	if (n == 0) {
-		snprintf(msg, msg_sz,
-			 "没拿到响应：%s:%d 连不上，或配对码已过期（手机上看新的 6 位）",
-			 host, port);
-		return false;
+		/* HTTPS 没响应时退回明文口（服务端两个端口共用同一套路由）：
+		   自签证书还没拿到指纹时，明文口是唯一能走通的路。 */
+		if (port > 1) {
+			char url2[640], cmd2[1024];
+			snprintf(url2, sizeof url2,
+				 "http://%s:%d/api/pair?app=%s&pair=%s", host,
+				 port - 1, app_id, code);
+#ifdef _WIN32
+			snprintf(cmd2, sizeof cmd2,
+				 "curl -s --max-time 10 \"%s\" 2>NUL", url2);
+#else
+			snprintf(cmd2, sizeof cmd2,
+				 "curl -s --max-time 10 '%s' 2>/dev/null", url2);
+#endif
+			blog(LOG_INFO,
+			     "[remote-camera] HTTPS 没响应，改走明文口：%s", url2);
+			FILE *q = popen(cmd2, "r");
+			if (q) {
+				n = fread(buf, 1, sizeof(buf) - 1, q);
+				pclose(q);
+				buf[n] = 0;
+			}
+		}
+		if (n == 0) {
+			snprintf(msg, msg_sz,
+				 "没拿到响应：%s:%d 和明文口都连不上，或配对码已过期（手机上看新的 6 位）",
+				 host, port);
+			return false;
+		}
 	}
 	buf[n] = 0;
 
@@ -206,6 +231,9 @@ static bool rc_pair_apply(struct rc_data *ctx, obs_data_t *settings,
 		}
 		return true;
 	}
+	/* 失败就把输入框里的码清掉：留着的话每次 update 都拿这个旧码再打一次，
+	   服务端「连续错 5 次」直接作废，后面填对也配不上。 */
+	obs_data_set_string(settings, "pair_code", "");
 	blog(LOG_WARNING, "[remote-camera] 配对没成：%s", msg);
 	{
 		char m[240];
