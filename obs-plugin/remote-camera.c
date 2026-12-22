@@ -1376,7 +1376,7 @@ static bool rc_login(const char *host, int port, bool tls)
 	}
 	if (tls && !rc_tls_attach(fd, host)) {
 		RC_CLOSE(fd);
-		rc_login_msg("TLS 握手失败（自签证书？换 http 口试试）");
+		rc_login_msg(rc_tls_last_reason());
 		return false;
 	}
 
@@ -2685,7 +2685,7 @@ static void rc_login_async(struct rc_data *ctx, const char *why);
 
 static void *rc_create(obs_data_t *settings, obs_source_t *source)
 {
-	blog(LOG_INFO, "[remote-camera][UI] create 进 (build=1.8.13-creds-in-update)");
+	blog(LOG_INFO, "[remote-camera][UI] create 进 (build=1.8.14-tls-reason)");
 	struct rc_data *ctx = (struct rc_data *)bzalloc(sizeof(*ctx));
 	ctx->source = source;
 	pthread_mutex_init(&ctx->lock, NULL);

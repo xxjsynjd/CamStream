@@ -25,6 +25,10 @@ static bool rc_tls_attach(rc_sock_t fd, const char *host)
 	return false;
 }
 static void rc_tls_detach(rc_sock_t fd) { (void)fd; }
+static const char *rc_tls_last_reason(void)
+{
+	return "本构建没内联 mbedTLS，只能用 http://";
+}
 static rc_ssize_t rc_io_rd(rc_sock_t fd, void *buf, size_t len)
 {
 	return recv(fd, (char *)buf, (int)len, 0);
@@ -53,6 +57,18 @@ static rc_ssize_t rc_io_wr(rc_sock_t fd, const void *buf, size_t len)
 #endif
 
 #define RC_TLS_SLOTS 64
+
+/* 最近一次 TLS 挂不上的具体原因：登录/取流失败时要把这句人话带给属性页，
+   否则界面只会显示「TLS 握手失败」，其实是"压根没配对"这种完全不同的病因。 */
+static char g_tls_reason[200] = "";
+static void rc_tls_reason(const char *m)
+{
+	snprintf(g_tls_reason, sizeof g_tls_reason, "%s", m ? m : "");
+}
+static const char *rc_tls_last_reason(void)
+{
+	return g_tls_reason[0] ? g_tls_reason : "TLS 没挂上（原因未记录）";
+}
 
 struct rc_tls_slot {
 	uint64_t at;   /* 挂上来的时间，槽位不够时淘汰最老的那个 */
@@ -211,6 +227,7 @@ static bool rc_tls_attach(rc_sock_t fd, const char *host)
 		blog(LOG_WARNING,
 		     "[remote-camera][TLS] apppair.txt 里没有 cert=，拒绝走 HTTPS"
 		     "（先做一次配对，服务端会下发证书指纹）");
+		rc_tls_reason("还没配对：apppair.txt 里没有证书指纹，装上配对码点「立即配对」");
 		return false;
 	}
 
@@ -308,12 +325,19 @@ static bool rc_tls_attach(rc_sock_t fd, const char *host)
 			if (os_gettime_ns() > hs_dl) {
 				blog(LOG_ERROR, "[remote-camera][TLS] 握手超时 4s"
 						"（fd=%d，对端不回包）", (int)fd);
+				rc_tls_reason("TLS 握手超时 4 秒（对端不回包，地址/端口对不对？）");
 				goto fail;
 			}
 			rc_tls_wait(fd, rc == MBEDTLS_ERR_SSL_WANT_WRITE, 50);
 			continue;
 		}
 		blog(LOG_ERROR, "[remote-camera][TLS] 握手失败 -0x%04x", -rc);
+		{
+			char m[120];
+			snprintf(m, sizeof m, "TLS 握手失败 -0x%04x（%s）", -rc,
+				 rc == -0x2700 ? "证书校验没过" : "见 OBS 日志 [TLS] 行");
+			rc_tls_reason(m);
+		}
 		goto fail;
 	}
 
