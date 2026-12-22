@@ -225,7 +225,7 @@ public class HttpServer {
                 query = path.substring(q + 1);
             }
             String manif = manifHeader;
-            if (manif == null) manif = queryValue(query, "m");
+            if (manif == null) manif = pctDecode(queryValue(query, "m"));
             if (token == null) token = queryValue(query, "tk");
 
             /* 账号令牌：这次请求是谁 */
@@ -1077,6 +1077,34 @@ public class HttpServer {
             }
             clients.decrementAndGet();
         }
+    }
+
+    /**
+     * 只还原 %XX，绝不动 '+'。
+     *
+     * 清单 base64 里的 '+' 是本体：网页端用 encodeURIComponent() 拼 ?m= 时会把它改成
+     * "%2B"，这里不还原就整份清单解废，客户端被误判成"没声明权限"，只拿到 No Signal
+     * Input 占位图。反过来，有些客户端（Termux curl / 插件调试）直接发裸 '+'，用
+     * java.net.URLDecoder 会把 '+' 当空格吃掉，同样解废 —— 所以两样都不能用，
+     * 只做百分号还原。
+     */
+    private static String pctDecode(String s) {
+        if (s == null || s.indexOf('%') < 0) return s;
+        StringBuilder sb = new StringBuilder(s.length());
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == '%' && i + 2 < s.length()) {
+                int hi = Character.digit(s.charAt(i + 1), 16);
+                int lo = Character.digit(s.charAt(i + 2), 16);
+                if (hi >= 0 && lo >= 0) {
+                    sb.append((char) (hi * 16 + lo));
+                    i += 2;
+                    continue;
+                }
+            }
+            sb.append(c);
+        }
+        return sb.toString();
     }
 
     private static String queryValue(String query, String key) {
