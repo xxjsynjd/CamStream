@@ -24,6 +24,7 @@ import javax.net.ssl.SSLContext;
  * 管理面 + 数据面合一的 HTTP 服务。
  *
  *   GET /             管理界面（assets/index.html）
+ *   GET /licenses     开放源代码许可（assets/licenses.html）
  *   GET /video        MJPEG 流（OBS 的「远端摄像头」源就拉这个）
  *   GET /snapshot     单张 JPEG
  *   GET /api/status   运行状态 JSON
@@ -271,6 +272,10 @@ public class HttpServer {
             } else if ("/privacy".equals(route) || "/privacy.html".equals(route)) {
                 /* 隐私政策：给商店审核与用户随时查，不需要任何凭据 */
                 byte[] html = readAsset("privacy.html");
+                send(s, "text/html; charset=utf-8", html, false);
+            } else if ("/licenses".equals(route) || "/licenses.html".equals(route)) {
+                /* 开放源代码许可：同样不设门槛，商店合规与用户随时可查 */
+                byte[] html = readAsset("licenses.html");
                 send(s, "text/html; charset=utf-8", html, false);
             } else if ("/video".equals(route) || "/stream".equals(route)) {
                 // 第一层：CamManifest.xml 权限声明；没带或没声明就只给 No Signal Input

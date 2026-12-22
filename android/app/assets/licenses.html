@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>开放源代码许可 · CamStream</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin:0; padding:28px 20px 60px; background:#11161c; color:#d7dee8;
+         font:15px/1.85 -apple-system,"PingFang SC","Noto Sans CJK SC",sans-serif; }
+  .wrap { max-width: 820px; margin: 0 auto; }
+  h1 { font-size: 22px; margin: 0 0 6px; color:#fff; }
+  h2 { font-size: 16px; margin: 26px 0 8px; color:#8fd8ff; }
+  .muted { color:#8b95a3; font-size:13px; }
+  ul { padding-left: 18px; }
+  li { margin: 4px 0; }
+  code { background:#1b222b; padding:1px 5px; border-radius:4px; font-size:13px; }
+  .box { background:#161d25; border:1px solid #232c37; border-radius:10px; padding:14px 16px; margin:14px 0; }
+  table { width:100%; border-collapse:collapse; margin:10px 0; font-size:14px; }
+  th, td { text-align:left; padding:8px 10px; border-bottom:1px solid #232c37; vertical-align:top; }
+  th { color:#8fd8ff; font-weight:600; white-space:nowrap; }
+  a { color:#7fb8d9; text-decoration:none; }
+  .foot { margin-top:26px; font-size:12px; color:#5c6577; text-align:center; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>CamStream 开放源代码许可</h1>
+  <div class="muted">最后更新：2026-12-23 · 适用版本：手机端 1.7.03 及以后、OBS 插件 1.8.18 及以后</div>
+
+  <div class="box">
+    这个应用不联网到任何服务器，它的全部能力都建立在下面这些开源软件之上。
+    按各自的许可要求，这里逐项列出组件、用途和许可证，并给出取得源码的位置。
+  </div>
+
+  <h2>一、本项目自身</h2>
+  <table>
+    <tr><th>组件</th><th>用途</th><th>许可证</th></tr>
+    <tr>
+      <td>CamStream 手机端（Camera Streaming Service）<br>CamStream OBS 插件（remote-camera）</td>
+      <td>本项目的全部代码：Android 采集服务、局域网 HTTP/HTTPS 服务、网页控制台、OBS 取流源</td>
+      <td>GNU General Public License v2.0 或更新版本<br><span class="muted">GPL-2.0-or-later</span></td>
+    </tr>
+  </table>
+  <div class="muted">Copyright (C) 2026 xxjsynjd（沈诗淳）。源码：<a href="https://github.com/xxjsynjd/CamStream" target="_blank">github.com/xxjsynjd/CamStream</a>，完整许可全文见仓库根目录 <code>LICENSE</code>。</div>
+
+  <h2>二、随附或链接的第三方组件</h2>
+  <table>
+    <tr><th>组件</th><th>版本</th><th>用途</th><th>许可证</th></tr>
+    <tr>
+      <td>mbed TLS</td>
+      <td>3.6.7</td>
+      <td>OBS 插件内的 TLS 1.2 客户端，用于与服务端的 HTTPS 建链及证书指纹校验</td>
+      <td>Apache License 2.0<br><span class="muted">上游为 Apache-2.0 或 GPL-2.0-or-later 双许可，本项目取 Apache-2.0</span></td>
+    </tr>
+    <tr>
+      <td>libjpeg-turbo</td>
+      <td>3.2.1</td>
+      <td>OBS 插件内解码服务端下发的 JPEG 帧</td>
+      <td>BSD 3-Clause 与 IJG 许可<br><span class="muted">含 zlib 风格条款，允许随二进制分发</span></td>
+    </tr>
+    <tr>
+      <td>OBS Studio（libobs）</td>
+      <td>运行时链接，随本机 OBS 版本</td>
+      <td>插件的宿主：源注册、帧输出、属性面板、日志</td>
+      <td>GNU General Public License v2.0<br><span class="muted">GPL-2.0</span></td>
+    </tr>
+    <tr>
+      <td>Android 平台 API</td>
+      <td>随设备系统版本</td>
+      <td>手机端只使用系统自带 API（相机、编码、网络、界面），未打包任何第三方运行库</td>
+      <td>Apache License 2.0<br><span class="muted">AOSP</span></td>
+    </tr>
+  </table>
+
+  <h2>三、运行时调用的外部程序</h2>
+  <div class="muted">
+    OBS 插件在「配对」时调用操作系统的 <code>curl</code>（Windows 10 及以上自带，Termux 中为 <code>pkg install curl</code>），
+    仅用于向本机局域网内的服务端发一次配对请求。curl 以独立程序形式调用，不随本项目分发，
+    其许可证为 curl 许可证（MIT/X 派生），全文见 <a href="https://curl.se/docs/copyright.html" target="_blank">curl.se</a>。
+  </div>
+
+  <h2>四、源码与许可全文的取得方式</h2>
+  <ul>
+    <li>本项目源码与 <code>LICENSE</code> 全文：<a href="https://github.com/xxjsynjd/CamStream" target="_blank">github.com/xxjsynjd/CamStream</a></li>
+    <li>mbed TLS：<a href="https://github.com/Mbed-TLS/mbedtls" target="_blank">github.com/Mbed-TLS/mbedtls</a>（<code>LICENSE</code>）</li>
+    <li>libjpeg-turbo：<a href="https://github.com/libjpeg-turbo/libjpeg-turbo" target="_blank">github.com/libjpeg-turbo/libjpeg-turbo</a>（<code>LICENSE.md</code>、<code>README.ijg</code>）</li>
+    <li>OBS Studio：<a href="https://github.com/obsproject/obs-studio" target="_blank">github.com/obsproject/obs-studio</a>（<code>COPYING</code>）</li>
+  </ul>
+
+  <h2>五、无担保声明</h2>
+  <div class="muted">
+    上述软件均按「现状」提供，不附带任何明示或默示的担保，包括但不限于对适销性、特定用途适用性的担保。
+    在适用法律允许的最大范围内，作者与贡献者不对使用本软件造成的任何直接或间接损失承担责任。
+    本项目按 GPL-2.0-or-later 分发：你可以再分发和修改，但分发时必须同样开放源码并保留本许可声明。
+  </div>
+
+  <div class="foot">
+    沈诗淳 (xxjsynjd) · <a href="https://github.com/xxjsynjd/CamStream" target="_blank">github.com/xxjsynjd/CamStream</a>
+    <div style="margin-top:6px"><a href="/privacy">隐私政策</a> · <a href="/">返回控制台</a></div>
+  </div>
+</div>
+</body>
+</html>
