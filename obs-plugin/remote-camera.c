@@ -1155,6 +1155,9 @@ static char g_login_msg[200] = "还没试过登录";
 static long g_login_try_ts = 0;
 /* 上一次真正发出去的配对码：同一个码只试一次，避免把服务端刷到 5 次作废 */
 static char g_pair_last[32] = "";
+/* 上一次配对到底发了什么码、服务端怎么回的：直接摆在属性页上，
+   不用让用户去翻 OBS 日志才知道差在哪一位 */
+static char g_pair_msg[512] = "";
 
 static void rc_login_msg(const char *m)
 {
@@ -2687,7 +2690,7 @@ static void rc_login_async(struct rc_data *ctx, const char *why);
 
 static void *rc_create(obs_data_t *settings, obs_source_t *source)
 {
-	blog(LOG_INFO, "[remote-camera][UI] create 进 (build=1.8.16-pair-once)");
+	blog(LOG_INFO, "[remote-camera][UI] create 进 (build=1.8.17-pair-diag)");
 	struct rc_data *ctx = (struct rc_data *)bzalloc(sizeof(*ctx));
 	ctx->source = source;
 	pthread_mutex_init(&ctx->lock, NULL);
@@ -3045,6 +3048,7 @@ static bool rc_on_pair_clicked(obs_properties_t *props, obs_property_t *p,
 	g_pair_last[0] = 0;
 	rc_pair_do(ctx, ctx->pair_code, msg, sizeof msg);
 	blog(LOG_INFO, "[remote-camera] 按钮配对：%s", msg);
+	snprintf(g_pair_msg, sizeof g_pair_msg, "%s", msg);
 	return true;
 }
 
@@ -3108,6 +3112,15 @@ static obs_properties_t *rc_get_properties(void *data)
 	obs_properties_add_button(props, "do_pair",
 				  rc_tr("立即配对（用上面已保存的配对码重配一次）"),
 				  rc_on_pair_clicked);
+
+	{
+		char pm[600];
+		pthread_mutex_lock(&g_login_lock);
+		snprintf(pm, sizeof pm, "上次配对：%s",
+			 g_pair_msg[0] ? g_pair_msg : "还没试过");
+		pthread_mutex_unlock(&g_login_lock);
+		obs_properties_add_text(props, "pair_last", pm, OBS_TEXT_INFO);
+	}
 
 	obs_properties_add_bool(
 		props, "log_feed",
