@@ -84,8 +84,10 @@ static bool rc_pair_do(struct rc_data *ctx, const char *code, char *msg,
 		return false;
 	}
 
-	if (!rc_parse_url(ctx->url, &is_http, &tls, host, sizeof host, &port,
-			  path, sizeof path)) {
+	/* rc_parse_url 成功返回 0、失败返回 -1。这里原来写成 !rc_parse_url(...)，
+	   等于"解析成功就报错"——配对从发版起一次都没成功过。 */
+	if (rc_parse_url(ctx->url, &is_http, &tls, host, sizeof host, &port,
+			 path, sizeof path) != 0 || port <= 0) {
 		snprintf(msg, msg_sz, "服务端地址解析不出来：%s", ctx->url);
 		return false;
 	}
@@ -96,10 +98,18 @@ static bool rc_pair_do(struct rc_data *ctx, const char *code, char *msg,
 
 	char app_id[96];
 	snprintf(app_id, sizeof app_id, "obs-remote-camera");
-	char cmd[1024];
-	snprintf(cmd, sizeof cmd,
-		 "curl -s -k --max-time 10 'https://%s:%d/api/pair?app=%s&pair=%s' 2>/dev/null",
-		 host, port, app_id, code);
+	/* 引号必须按平台分：
+	 *   POSIX 下用单引号没问题；Windows 的 cmd.exe 不认单引号，而且 URL 里的
+	 *   & 会被当成命令分隔符（'a&b' 会被拆成两条命令）——必须用双引号包住，
+	 *   重定向也换成 2>NUL。这一条不改，Windows 上配对永远是「没拿到响应」。 */
+	char url[640], cmd[1024];
+	snprintf(url, sizeof url,
+		 "https://%s:%d/api/pair?app=%s&pair=%s", host, port, app_id, code);
+#ifdef _WIN32
+	snprintf(cmd, sizeof cmd, "curl -s -k --max-time 10 \"%s\" 2>NUL", url);
+#else
+	snprintf(cmd, sizeof cmd, "curl -s -k --max-time 10 '%s' 2>/dev/null", url);
+#endif
 
 	FILE *p = popen(cmd, "r");
 	if (!p) {
@@ -161,7 +171,7 @@ static bool rc_pair_do(struct rc_data *ctx, const char *code, char *msg,
 }
 
 /* 把设置里的配对码用掉：成功则顺手把地址切到 https 主口 */
-static void rc_pair_apply(struct rc_data *ctx, obs_data_t *settings,
+static bool rc_pair_apply(struct rc_data *ctx, obs_data_t *settings,
 			  const char *code)
 {
 	char msg[512] = {0};
@@ -171,8 +181,10 @@ static void rc_pair_apply(struct rc_data *ctx, obs_data_t *settings,
 		char host[128] = {0}, path[256] = {0};
 		int port = 8080;
 		bool is_http = true, tls = false;
+		/* 同上：成功是 0，原来这里写成 if (rc_parse_url(...)) → 永远不进，
+		   配对成功后地址也不会自动切到 https。 */
 		if (rc_parse_url(ctx->url, &is_http, &tls, host, sizeof host, &port,
-				 path, sizeof path)) {
+				 path, sizeof path) == 0) {
 			char u[512];
 			snprintf(u, sizeof u, "https://%s:%d/video", host,
 				 port == 8079 ? 8080 : port);
@@ -186,8 +198,19 @@ static void rc_pair_apply(struct rc_data *ctx, obs_data_t *settings,
 			     ctx->url);
 			if (ctx->audio_thread_valid)
 				rc_kill_audio(ctx);
+			/* 地址换了必须打断现有连接并让线程重连，否则还挂在旧 socket 上 */
+			pthread_mutex_lock(&ctx->lock);
+			ctx->gen++;
+			pthread_mutex_unlock(&ctx->lock);
+			rc_kill_fd(ctx, false);
 		}
-	} else {
-		blog(LOG_WARNING, "[remote-camera] 配对没成：%s", msg);
+		return true;
 	}
+	blog(LOG_WARNING, "[remote-camera] 配对没成：%s", msg);
+	{
+		char m[240];
+		snprintf(m, sizeof m, "配对没成：%s", msg);
+		rc_login_msg(m);
+	}
+	return false;
 }
