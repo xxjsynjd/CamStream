@@ -1149,6 +1149,18 @@ static char g_cam_tok[128] = "";
 static long g_cam_tok_ts = 0;
 #define RC_TOK_TTL (12 * 3600)
 
+/* 上一次登录尝试的人话结果：属性页第二行直接显示，不用去翻日志 */
+static pthread_mutex_t g_login_lock = PTHREAD_MUTEX_INITIALIZER;
+static char g_login_msg[200] = "还没试过登录";
+static long g_login_try_ts = 0;
+
+static void rc_login_msg(const char *m)
+{
+	pthread_mutex_lock(&g_login_lock);
+	snprintf(g_login_msg, sizeof(g_login_msg), "%s", m ? m : "");
+	pthread_mutex_unlock(&g_login_lock);
+}
+
 static void rc_cred_store(const char *user, const char *pwd)
 {
 	pthread_mutex_lock(&g_tok_lock);
@@ -1350,6 +1362,7 @@ static bool rc_login(const char *host, int port, bool tls)
 	if (!user[0]) {
 		blog(LOG_WARNING,
 		     "[remote-camera] 服务端账号没填：改配置/取设备列表会被拒（login required）");
+		rc_login_msg("登录没发出去：账号那格是空的");
 		return false;
 	}
 
@@ -1357,10 +1370,13 @@ static bool rc_login(const char *host, int port, bool tls)
 	rc_urlenc(pwd, ep, sizeof(ep));
 
 	fd = rc_connect(NULL, host, port, 3, false);
-	if (fd == RC_INVALID_SOCK)
+	if (fd == RC_INVALID_SOCK) {
+		rc_login_msg("连不上服务端（地址/端口/防火墙）");
 		return false;
+	}
 	if (tls && !rc_tls_attach(fd, host)) {
 		RC_CLOSE(fd);
+		rc_login_msg("TLS 握手失败（自签证书？换 http 口试试）");
 		return false;
 	}
 
@@ -1397,6 +1413,13 @@ static bool rc_login(const char *host, int port, bool tls)
 				blog(LOG_INFO,
 				     "[remote-camera] 已登录服务端账号 %s（令牌 %d 位，已写入凭据文件）",
 				     user, (int)i);
+				{
+					char m[200];
+					snprintf(m, sizeof m,
+						 "已登录：%s（令牌 %d 位，已落盘）",
+						 user, (int)i);
+					rc_login_msg(m);
+				}
 				ok = true;
 			}
 		} else {
@@ -1404,6 +1427,12 @@ static bool rc_login(const char *host, int port, bool tls)
 			blog(LOG_WARNING,
 			     "[remote-camera] 登录失败 %s → %s", user,
 			     body ? body + 4 : "no response");
+			{
+				char m[200];
+				snprintf(m, sizeof m, "账号或密码不对（服务端回：%.80s）",
+					 body ? body + 4 : "无响应");
+				rc_login_msg(m);
+			}
 		}
 	}
 	rc_tls_detach(fd);
@@ -2619,9 +2648,12 @@ static void *rc_audio_thread(void *param)
 	return NULL;
 }
 
+/* 登录尝试（定义在下面，rc_create / rc_update 都要用） */
+static void rc_login_async(struct rc_data *ctx, const char *why);
+
 static void *rc_create(obs_data_t *settings, obs_source_t *source)
 {
-	blog(LOG_INFO, "[remote-camera][UI] create 进 (build=1.8.11-login-persist)");
+	blog(LOG_INFO, "[remote-camera][UI] create 进 (build=1.8.12-login-autosave)");
 	struct rc_data *ctx = (struct rc_data *)bzalloc(sizeof(*ctx));
 	ctx->source = source;
 	pthread_mutex_init(&ctx->lock, NULL);
@@ -2684,6 +2716,15 @@ static void *rc_create(obs_data_t *settings, obs_source_t *source)
 		     "[remote-camera] 凭据状态：账号=%s 密码=%s（留空=沿用已保存的）",
 		     ctx->cfg_user[0] ? "已设" : "空",
 		     ctx->cfg_pwd[0] ? "已设" : "空");
+		/* 账号密码齐、令牌还没换过 → 源一创建就发一次登录请求，成功当场落盘 */
+		{
+			bool need;
+			pthread_mutex_lock(&g_tok_lock);
+			need = g_cam_user[0] && g_cam_pwd[0] && !g_cam_tok[0];
+			pthread_mutex_unlock(&g_tok_lock);
+			if (need)
+				rc_login_async(ctx, "create");
+		}
 	}
 	blog(LOG_INFO, "[remote-camera] create 诊断: url=%s log_feed=%d",
 	     ctx->url, (int)obs_data_get_bool(settings, "log_feed"));
@@ -2743,6 +2784,85 @@ static void rc_destroy(void *data)
 
 	rc_release(ctx);
 	blog(LOG_INFO, "[remote-camera][UI] destroy 出");
+}
+
+/* ---- 登录尝试（1.8.11 / 1.8.12）----
+ * 属性页跑在 Qt 主线程，这里绝不做网络 I/O（见下面设备列表那段教训）：
+ * 一律丢后台 detach 线程去换令牌，换到就当场写盘。
+ * 两个入口都会走到 rc_login_async()：
+ *   1) 用户点「立即登录」；
+ *   2) rc_update() 里发现「账号密码齐了但没有令牌」——也就是点确定/应用瞬间自动登一次。
+ */
+struct rc_login_job {
+	char url[512];
+	char why[24];
+};
+
+static void *rc_login_thr(void *arg)
+{
+	struct rc_login_job *job = (struct rc_login_job *)arg;
+	char host[128] = "?";
+	char path[256] = "";
+	int port = 0;
+	bool is_http = true;
+	bool tls = false;
+
+	if (rc_parse_url(job->url, &is_http, &tls, host, sizeof host, &port,
+			 path, sizeof path) == 0 &&
+	    is_http && port > 0) {
+		bool ok = rc_login(host, port, tls);
+		blog(LOG_INFO, "[remote-camera] 登录尝试（%s）%s:%d → %s",
+		     job->why[0] ? job->why : "?", host, port,
+		     ok ? "成功，令牌已落盘" : "失败，看上面那行的原因");
+	} else {
+		blog(LOG_WARNING,
+		     "[remote-camera] 登录尝试（%s）：服务端地址解析不出来（%s）",
+		     job->why[0] ? job->why : "?", job->url);
+		rc_login_msg("地址填得不对，登录请求发不出去");
+	}
+	bfree(job);
+	return NULL;
+}
+
+/* 去抖 4 秒：update 会被 OBS 反复调用，没有这道闸会把服务端刷成 5 次错误作废 */
+static void rc_login_async(struct rc_data *ctx, const char *why)
+{
+	if (!ctx) return;
+	rc_cred_file_load();
+
+	long now = (long)time(NULL);
+	pthread_mutex_lock(&g_login_lock);
+	bool too_soon = g_login_try_ts > 0 && (now - g_login_try_ts) < 4;
+	if (!too_soon)
+		g_login_try_ts = now;
+	pthread_mutex_unlock(&g_login_lock);
+	if (too_soon)
+		return;
+
+	struct rc_login_job *job = bzalloc(sizeof(*job));
+	snprintf(job->why, sizeof job->why, "%s", why ? why : "");
+	pthread_mutex_lock(&ctx->lock);
+	snprintf(job->url, sizeof job->url, "%s", ctx->url);
+	pthread_mutex_unlock(&ctx->lock);
+
+	pthread_t t;
+	if (pthread_create(&t, NULL, rc_login_thr, job) != 0) {
+		bfree(job);
+		blog(LOG_WARNING, "[remote-camera] 登录线程起不来");
+		return;
+	}
+	pthread_detach(t);
+	blog(LOG_INFO, "[remote-camera] 发起登录（%s）：%s",
+	     job->why[0] ? job->why : "?", job->url);
+}
+
+static bool rc_on_login_clicked(obs_properties_t *props, obs_property_t *p,
+				void *data)
+{
+	UNUSED_PARAMETER(props);
+	UNUSED_PARAMETER(p);
+	rc_login_async((struct rc_data *)data, "按钮");
+	return true;
 }
 
 static void rc_update(void *data, obs_data_t *settings)
@@ -2824,6 +2944,15 @@ static void rc_update(void *data, obs_data_t *settings)
 		else
 			blog(LOG_INFO, "[remote-camera] 已关闭服务端日志转发");
 	}
+	/* 点确定/应用时补一次：改了账号密码但还没令牌，就立刻发请求并落盘 */
+	{
+		bool need;
+		pthread_mutex_lock(&g_tok_lock);
+		need = g_cam_user[0] && g_cam_pwd[0] && !g_cam_tok[0];
+		pthread_mutex_unlock(&g_tok_lock);
+		if (need)
+			rc_login_async(ctx, "update");
+	}
 	blog(LOG_INFO, "[remote-camera][UI] update 出");
 }
 
@@ -2887,64 +3016,6 @@ static bool rc_on_pair_clicked(obs_properties_t *props, obs_property_t *p,
 	return true;
 }
 
-/* ---- 「立即登录」按钮（1.8.11）----
- * 属性页在 Qt 主线程里跑，绝不能在这里做网络 I/O（见下面设备列表那段教训），
- * 所以按钮只负责起一个 detach 线程去换令牌，结果进日志；对话框重新打开就能看到
- * 第一行的「登录状态」变成已登录（令牌已落盘，重启 OBS 也还在）。 */
-struct rc_login_job {
-	char url[512];
-};
-
-static void *rc_login_thr(void *arg)
-{
-	struct rc_login_job *job = (struct rc_login_job *)arg;
-	char host[128] = "?";
-	char path[256] = "";
-	int port = 0;
-	bool is_http = true;
-	bool tls = false;
-
-	if (rc_parse_url(job->url, &is_http, &tls, host, sizeof host, &port,
-			 path, sizeof path) == 0 &&
-	    is_http && port > 0) {
-		bool ok = rc_login(host, port, tls);
-		blog(LOG_INFO, "[remote-camera] 手动登录测试 %s:%d → %s", host,
-		     port, ok ? "成功，令牌已落盘" : "失败（看上面那行登录失败的原因）");
-	} else {
-		blog(LOG_WARNING,
-		     "[remote-camera] 手动登录测试：服务端地址解析不出来（%s）",
-		     job->url);
-	}
-	bfree(job);
-	return NULL;
-}
-
-static bool rc_on_login_clicked(obs_properties_t *props, obs_property_t *p,
-				void *data)
-{
-	UNUSED_PARAMETER(props);
-	UNUSED_PARAMETER(p);
-	struct rc_data *ctx = (struct rc_data *)data;
-	if (!ctx) return false;
-	rc_cred_file_load();
-
-	struct rc_login_job *job = bzalloc(sizeof(*job));
-	pthread_mutex_lock(&ctx->lock);
-	snprintf(job->url, sizeof job->url, "%s", ctx->url);
-	pthread_mutex_unlock(&ctx->lock);
-
-	pthread_t t;
-	if (pthread_create(&t, NULL, rc_login_thr, job) != 0) {
-		bfree(job);
-		blog(LOG_WARNING, "[remote-camera] 登录线程起不来");
-		return false;
-	}
-	pthread_detach(t);
-	blog(LOG_INFO, "[remote-camera] 点了「立即登录」，后台换令牌：%s",
-	     job->url);
-	return true;
-}
-
 static obs_properties_t *rc_get_properties(void *data)
 {
 	blog(LOG_INFO, "[remote-camera][UI] get_properties 进");
@@ -2985,6 +3056,15 @@ static obs_properties_t *rc_get_properties(void *data)
 		props, "do_login",
 		rc_tr("立即登录（用下面的账号密码换令牌并落盘，不用等画面起来）"),
 		rc_on_login_clicked);
+
+	/* 第二行：上一次登录尝试到底成没成、卡在哪 —— 不用去翻 OBS 日志 */
+	{
+		char lm[240];
+		pthread_mutex_lock(&g_login_lock);
+		snprintf(lm, sizeof lm, "上次登录：%s", g_login_msg);
+		pthread_mutex_unlock(&g_login_lock);
+		obs_properties_add_text(props, "login_last", lm, OBS_TEXT_INFO);
+	}
 
 	obs_properties_add_text(props, "url",
 				rc_tr("服务端地址（http://ip:8080/video 或 tcp://ip:9000）"),
