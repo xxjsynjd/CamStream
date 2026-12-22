@@ -2648,12 +2648,44 @@ static void *rc_audio_thread(void *param)
 	return NULL;
 }
 
+/* ---- 账号密码统一入口（1.8.13）----
+ * 以前这段只写在 rc_create 里，于是：新建源时账号是空的 → 之后在属性页填
+ * 账号密码点确定，走的是 rc_update，压根不经过这里 → g_cam_user 永远空 →
+ * 界面永远「账号未设置」，登录请求也永远不会发。这是真 bug。 */
+static void rc_creds_apply(struct rc_data *ctx, obs_data_t *settings)
+{
+	rc_cred_file_load();
+	const char *cu = obs_data_get_string(settings, "cfg_user");
+	const char *cp = obs_data_get_string(settings, "cfg_pwd");
+	if (cu && *cu)
+		snprintf(ctx->cfg_user, sizeof(ctx->cfg_user), "%.63s", cu);
+	if (cp && *cp)
+		snprintf(ctx->cfg_pwd, sizeof(ctx->cfg_pwd), "%.159s", cp);
+	if (!ctx->cfg_user[0]) {
+		pthread_mutex_lock(&g_tok_lock);
+		snprintf(ctx->cfg_user, sizeof(ctx->cfg_user), "%s", g_cam_user);
+		snprintf(ctx->cfg_pwd, sizeof(ctx->cfg_pwd), "%s", g_cam_pwd);
+		pthread_mutex_unlock(&g_tok_lock);
+	}
+	bool cred_changed = strcmp(ctx->cfg_user, g_cam_user) != 0 ||
+			    strcmp(ctx->cfg_pwd, g_cam_pwd) != 0;
+	rc_cred_store(ctx->cfg_user, ctx->cfg_pwd);
+	if (cred_changed && ctx->cfg_user[0])
+		rc_cred_file_save();
+	/* 回写：属性页再次打开时账号能看见、密码显示成圆点 */
+	obs_data_set_string(settings, "cfg_user", ctx->cfg_user);
+	obs_data_set_string(settings, "cfg_pwd", ctx->cfg_pwd);
+	blog(LOG_INFO,
+	     "[remote-camera] 凭据状态：账号=%s 密码=%s（留空=沿用已保存的）",
+	     ctx->cfg_user[0] ? "已设" : "空", ctx->cfg_pwd[0] ? "已设" : "空");
+}
+
 /* 登录尝试（定义在下面，rc_create / rc_update 都要用） */
 static void rc_login_async(struct rc_data *ctx, const char *why);
 
 static void *rc_create(obs_data_t *settings, obs_source_t *source)
 {
-	blog(LOG_INFO, "[remote-camera][UI] create 进 (build=1.8.12-login-autosave)");
+	blog(LOG_INFO, "[remote-camera][UI] create 进 (build=1.8.13-creds-in-update)");
 	struct rc_data *ctx = (struct rc_data *)bzalloc(sizeof(*ctx));
 	ctx->source = source;
 	pthread_mutex_init(&ctx->lock, NULL);
@@ -2673,8 +2705,8 @@ static void *rc_create(obs_data_t *settings, obs_source_t *source)
 	ctx->scale_denom = 2;
 	ctx->timeout_s = 5;
 
-	/* 先把磁盘上的凭据/令牌捞回内存：不然第一次连流时是空账号，服务端直接拒 */
-	rc_cred_file_load();
+	/* 先把磁盘上的凭据/令牌捞回内存，再把设置里的账号密码落一遍 */
+	rc_creds_apply(ctx, settings);
 
 	/* create 阶段 source 还没绑定到 ctx，obs_source_update 会空转，
 	   所以这里先把 url 读进来，日志开关也在这里拉起 */
@@ -2684,48 +2716,20 @@ static void *rc_create(obs_data_t *settings, obs_source_t *source)
 	const char *au0 = obs_data_get_string(settings, "audio_url");
 	if (au0)
 		snprintf(ctx->audio_url, sizeof(ctx->audio_url), "%s", au0);
+	/* url 已经进 ctx 了，这时候发登录才有地址可用 */
+	{
+		bool need;
+		pthread_mutex_lock(&g_tok_lock);
+		need = g_cam_user[0] && g_cam_pwd[0] && !g_cam_tok[0];
+		pthread_mutex_unlock(&g_tok_lock);
+		if (need)
+			rc_login_async(ctx, "create");
+	}
 	/* create 阶段 update 是空转的，开关必须在这里先读一次 */
 	ctx->log_err_only = obs_data_get_bool(settings, "log_err_only");
 	snprintf(ctx->cfg_pass, sizeof(ctx->cfg_pass), "%s",
 		 obs_data_get_string(settings, "cfg_pass"));
 	rc_pass_store(ctx->cfg_pass);
-	{
-		const char *cu = obs_data_get_string(settings, "cfg_user");
-		const char *cp = obs_data_get_string(settings, "cfg_pwd");
-		rc_cred_file_load();
-		if (cu && *cu)
-			snprintf(ctx->cfg_user, sizeof(ctx->cfg_user), "%.63s", cu);
-		if (cp && *cp)
-			snprintf(ctx->cfg_pwd, sizeof(ctx->cfg_pwd), "%.159s", cp);
-		if (!ctx->cfg_user[0]) {
-			pthread_mutex_lock(&g_tok_lock);
-			snprintf(ctx->cfg_user, sizeof(ctx->cfg_user), "%s", g_cam_user);
-			snprintf(ctx->cfg_pwd, sizeof(ctx->cfg_pwd), "%s", g_cam_pwd);
-			pthread_mutex_unlock(&g_tok_lock);
-		}
-		bool cred_changed = strcmp(ctx->cfg_user, g_cam_user) != 0 ||
-				    strcmp(ctx->cfg_pwd, g_cam_pwd) != 0;
-		rc_cred_store(ctx->cfg_user, ctx->cfg_pwd);
-		if (cred_changed && ctx->cfg_user[0])
-			rc_cred_file_save();
-		/* 回写：属性页再次打开时账号能看见、密码显示成圆点，
-		   不再出现「点完确定两个框就空了」的错觉 */
-		obs_data_set_string(settings, "cfg_user", ctx->cfg_user);
-		obs_data_set_string(settings, "cfg_pwd", ctx->cfg_pwd);
-		blog(LOG_INFO,
-		     "[remote-camera] 凭据状态：账号=%s 密码=%s（留空=沿用已保存的）",
-		     ctx->cfg_user[0] ? "已设" : "空",
-		     ctx->cfg_pwd[0] ? "已设" : "空");
-		/* 账号密码齐、令牌还没换过 → 源一创建就发一次登录请求，成功当场落盘 */
-		{
-			bool need;
-			pthread_mutex_lock(&g_tok_lock);
-			need = g_cam_user[0] && g_cam_pwd[0] && !g_cam_tok[0];
-			pthread_mutex_unlock(&g_tok_lock);
-			if (need)
-				rc_login_async(ctx, "create");
-		}
-	}
 	blog(LOG_INFO, "[remote-camera] create 诊断: url=%s log_feed=%d",
 	     ctx->url, (int)obs_data_get_bool(settings, "log_feed"));
 	/* 两个线程都在这里一次性创建、常驻到 destroy；是否真正连流由
@@ -2903,6 +2907,11 @@ static void rc_update(void *data, obs_data_t *settings)
 		ctx->active = true;
 	if (url_changed)
 		rc_kill_fd(ctx, false);
+
+	/* 属性页点确定/应用走的是 update，账号密码必须在这里也落一遍：
+	   以前这段只在 create 里，新建源之后填的账号永远进不了 g_cam_user，
+	   界面就永远是「账号未设置」，登录请求也永远不会发出去。 */
+	rc_creds_apply(ctx, settings);
 
 	ctx->log_err_only = obs_data_get_bool(settings, "log_err_only");
 
