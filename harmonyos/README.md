@@ -95,6 +95,17 @@ bash ../build.sh .            # 或 /home/user/Doubao/chats/.../harmonyos/build.
 - 用户体系与隐私开关（安卓 `Users.java` `PrivCfg.java`）、生物识别门（`BiometricGate.java`）。
 - 控制台仍是精简版：状态 / 单帧 / 规则只读 / 日志，不含安卓那套完整编辑界面。
 
+## 构建模式：上架必须 release
+
+默认 `build.sh` 的 buildMode 是 `debug`，出来的包 `module.json` 里 `debug: true`，**这种包 AGC 正式发布不收**。上架用：
+
+```bash
+bash build.sh <工程目录> default release      # debug=false
+bash check-release.sh dist/CamStream-x.y.z-appgallery.app   # 交付前自检，debug 非 False 直接退出 1
+```
+
+另需确认 `.p7b` 是**发布 Profile**（`"type":"release"`、`"app-distribution-type":"app_gallery"`、无 `device-ids`），调试 Profile 带设备白名单，发出去别人装不上。
+
 ## 装到真机
 
 unsigned HAP 装不上 HarmonyOS NEXT 商用设备，需要 AGC 上申请的**调试证书 + .p7b profile**：
