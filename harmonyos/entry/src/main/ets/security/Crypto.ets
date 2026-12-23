@@ -33,6 +33,19 @@ export class Crypto {
     return Crypto.hex(out.data);
   }
 
+  static async sha256Bytes(d: Uint8Array): Promise<string> {
+    const md: cryptoFramework.Md = cryptoFramework.createMd('SHA256');
+    const input: cryptoFramework.DataBlob = { data: d };
+    await md.update(input);
+    const out: cryptoFramework.DataBlob = await md.digest();
+    return Crypto.hex(out.data);
+  }
+
+  static b64decode(s: string): Uint8Array {
+    const h: util.Base64Helper = new util.Base64Helper();
+    return h.decodeSync(s);
+  }
+
   static async hmacHex(key: Uint8Array, msg: string): Promise<string> {
     const gen: cryptoFramework.SymKeyGenerator = cryptoFramework.createSymKeyGenerator('AES256');
     const keyBlob: cryptoFramework.DataBlob = { data: key };

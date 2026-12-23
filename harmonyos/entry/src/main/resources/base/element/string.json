@@ -3,6 +3,7 @@
     { "name": "module_desc", "value": "CamStream HarmonyOS 推流服务端" },
     { "name": "EntryAbility_desc", "value": "主入口" },
     { "name": "EntryAbility_label", "value": "CamStream 鸿蒙端" },
-    { "name": "perm_camera_reason", "value": "采集摄像头画面用于局域网推流" }
+    { "name": "perm_camera_reason", "value": "采集摄像头画面用于局域网推流" },
+    { "name": "mic_reason", "value": "采集麦克风声音用于局域网音频推流" }
   ]
 }

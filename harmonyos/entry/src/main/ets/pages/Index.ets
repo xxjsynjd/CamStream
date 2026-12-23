@@ -13,6 +13,8 @@ import { PairStore } from '../security/PairStore';
 import { Rules } from '../security/Rules';
 import { Acl } from '../security/Acl';
 import { PairCode } from '../security/PairCode';
+import { Mic } from '../cam/Mic';
+import { Tls } from '../stream/Tls';
 
 const PORT: number = 12568;
 const PW: number = 1280;
@@ -30,9 +32,13 @@ struct Index {
   @State camNote: string = '待启动';
   @State pair: string = '------';
   @State ready: boolean = false;
+  @State micOn: boolean = false;
+  @State tlsOn: boolean = false;
+  @State audioClients: number = 0;
 
   private server: HttpServer = new HttpServer();
   private cam: CameraSource = new CameraSource();
+  private cam2: CameraSource = new CameraSource();
   private tick: number = 0;
   private genTimer: number = -1;
   private statTimer: number = -1;
@@ -69,6 +75,7 @@ struct Index {
       Rules.init(ctx);
       await Acl.init(ctx);
       Frames.init(ctx);
+      Tls.init(ctx);
       this.ready = true;
       this.log('安全链已就绪（manifest/配对/规则/授权）');
     } catch (e) {
@@ -97,8 +104,9 @@ struct Index {
       return;
     }
     this.running = true;
+    this.tlsOn = await this.server.startTls();
     const ip: string = await HttpServer.localIp();
-    this.addr = 'http://' + ip + ':' + Cfg.get().port() + '/video';
+    this.addr = (this.tlsOn ? 'https://' : 'http://') + ip + ':' + Cfg.get().port() + '/video';
     this.log('服务已启动 ' + this.addr);
 
     let camOk: boolean = false;
@@ -111,7 +119,18 @@ struct Index {
         this.log('相机权限被拒');
       }
     }
-    this.camNote = camOk ? '相机采集' : '测试图兜底';
+    let cam2Ok: boolean = false;
+    if (camOk && Cfg.get().dual()) {
+      this.cam2.onLog = (m: string) => {
+        this.log('[副摄] ' + m);
+      };
+      cam2Ok = await this.cam2.open(ctx, this.server.hubRef(1), 1);
+      this.log(cam2Ok ? '副摄已开（/video2）' : '副摄打不开，/video2 走测试图');
+      if (!cam2Ok) {
+        this.startTestPattern2();
+      }
+    }
+    this.camNote = camOk ? (Cfg.get().dual() ? '双路采集' : '相机采集') : '测试图兜底';
     if (!camOk) {
       this.startTestPattern();
     }
@@ -137,6 +156,39 @@ struct Index {
     }, 66);
   }
 
+  startTestPattern2(): void {
+    const hub: FrameHub = this.server.hubRef(1);
+    let t: number = 0;
+    setInterval(() => {
+      t++;
+      const rgba: Uint8Array = TestPattern.render(640, 360, t + 500);
+      JpegEncoder.packRgba(rgba, 640, 360, 65).then((buf: ArrayBuffer) => {
+        hub.set(buf);
+      }).catch(() => {
+      });
+    }, 100);
+  }
+
+  async toggleMic(): Promise<void> {
+    const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+    if (this.micOn) {
+      await Mic.get().stop();
+      this.micOn = false;
+      this.log('麦克风已关');
+      return;
+    }
+    const at: abilityAccessCtrl.AtManager = abilityAccessCtrl.createAtManager();
+    const res = await at.requestPermissionsFromUser(ctx, ['ohos.permission.MICROPHONE']);
+    if (res.authResults.length === 0 || res.authResults[0] !== 0) {
+      this.log('麦克风权限被拒');
+      return;
+    }
+    Mic.get().onLog = (m: string) => {
+      this.log('[麦克风] ' + m);
+    };
+    this.micOn = await Mic.get().start(ctx);
+  }
+
   stopTestPattern(): void {
     if (this.genTimer >= 0) {
       clearInterval(this.genTimer);
@@ -146,6 +198,7 @@ struct Index {
 
   refreshStat(): void {
     this.clients = this.server.clientCount();
+    this.audioClients = this.server.audioCount();
     const sent: number = this.server.sentFrames();
     const t: number = Date.now();
     const dt: number = (t - this.lastAt) / 1000;
@@ -158,6 +211,9 @@ struct Index {
 
   async stopAll(): Promise<void> {
     this.stopTestPattern();
+    await this.cam2.close();
+    await Mic.get().stop();
+    this.micOn = false;
     if (this.statTimer >= 0) {
       clearInterval(this.statTimer);
       this.statTimer = -1;
@@ -192,9 +248,12 @@ struct Index {
           .fontSize(11).fontColor('#6b7684').width('100%').margin({ top: 4 })
 
         Row() {
-          Text('客户端 ' + this.clients).fontSize(12).fontColor('#9aa6b6')
+          Text('拉流 ' + this.clients).fontSize(12).fontColor('#9aa6b6')
           Text('  |  ').fontSize(12).fontColor('#3a434f')
           Text('出帧 ' + this.fps + ' fps').fontSize(12).fontColor('#9aa6b6')
+          Text('  |  ').fontSize(12).fontColor('#3a434f')
+          Text('TLS ' + (this.tlsOn ? '12569' : '关')).fontSize(12)
+            .fontColor(this.tlsOn ? '#4bbf8a' : '#7f8b9c')
           Blank()
           Text('配对码 ' + this.pair).fontSize(12).fontColor('#e0a458')
         }.width('100%').margin({ top: 8 })
@@ -229,6 +288,19 @@ struct Index {
       }
       .width('92%')
       .margin({ top: 12 })
+
+      Row() {
+        Button(this.micOn ? '麦克风：开' : '麦克风：关')
+          .layoutWeight(1)
+          .backgroundColor('#232b35')
+          .fontColor(this.micOn ? '#4bbf8a' : '#cdd6e0')
+          .onClick(() => {
+            this.toggleMic();
+          })
+        Text('音频 ' + this.audioClients).fontSize(12).fontColor('#9aa6b6').margin({ left: 10 })
+      }
+      .width('92%')
+      .margin({ top: 10 })
 
       Row() {
         Button(this.useCamera ? '源：相机' : '源：测试图')

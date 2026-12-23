@@ -4,6 +4,8 @@ import connection from '@ohos.net.connection';
 import common from '@ohos.app.ability.common';
 import { FrameHub } from './FrameHub';
 import { Frames } from './Frames';
+import { Tls } from './Tls';
+import { Mic } from '../cam/Mic';
 import { CamManifest } from '../security/CamManifest';
 import { SigCheck } from '../security/SigCheck';
 import { Rules } from '../security/Rules';
@@ -15,36 +17,39 @@ import { PairCode } from '../security/PairCode';
 import { AppId } from '../security/AppId';
 import { Cfg } from '../core/Cfg';
 
+/** 一条客户端连接；明文与 TLS 只在 send/close/remote 三个闭包上不同 */
 class Client {
-  conn: socket.TCPSocketConnection;
+  send: (d: string | ArrayBuffer) => Promise<void>;
+  close: () => Promise<void>;
+  remote: () => Promise<string>;
+  secure: boolean = false;
   streaming: boolean = false;
+  audio: boolean = false;
   busy: boolean = false;
   lastSeq: number = -1;
+  lastAudioAt: number = 0;
   hub: number = 0;
   req: string = '';
 
-  constructor(c: socket.TCPSocketConnection) {
-    this.conn = c;
+  constructor(send: (d: string | ArrayBuffer) => Promise<void>, close: () => Promise<void>,
+    remote: () => Promise<string>, secure: boolean) {
+    this.send = send;
+    this.close = close;
+    this.remote = remote;
+    this.secure = secure;
   }
 }
 
-/**
- * 全量路由（对应安卓 HttpServer.java 的路由表）：
- *   /video /stream       第一路 MJPEG（manifest → 配对签名 → 站点规则 → 设备授权）
- *   /video2 /stream2     第二路 MJPEG（同一条闸链，perm=stream）
- *   /snapshot /shot.jpg  单帧 JPEG（perm=snapshot）
- *   /snapshot2           第二路单帧
- *   /cameras /api/cameras
- *   /api/manifest /api/pair /api/web/pair /api/web/login /api/config /api/login /api/log/stream /api/audio
- *   /console /privacy /licenses
- */
+const AUDIO_CHUNK: number = 19200;
+
 export class HttpServer {
-  private server: socket.TCPSocketServer | null = null;
+  private tcp: socket.TCPSocketServer | null = null;
+  private tls: socket.TLSSocketServer | null = null;
   private clients: Array<Client> = [];
   private timer: number = -1;
   private active: boolean = false;
   private port: number = 12568;
-  private serverPort: number = 0;
+  private tlsUp: boolean = false;
   private hubs: Array<FrameHub> = [];
   private framesSent: number = 0;
   private logs: Array<string> = [];
@@ -52,7 +57,7 @@ export class HttpServer {
   onLog: (s: string) => void = (s: string) => {};
 
   hubRef(i: number): FrameHub {
-    if (this.hubs.length <= i) {
+    while (this.hubs.length <= i) {
       this.hubs.push(new FrameHub());
     }
     return this.hubs[i];
@@ -62,10 +67,24 @@ export class HttpServer {
     return this.active;
   }
 
+  tlsRunning(): boolean {
+    return this.tlsUp;
+  }
+
   clientCount(): number {
     let n: number = 0;
     for (const c of this.clients) {
       if (c.streaming) {
+        n++;
+      }
+    }
+    return n;
+  }
+
+  audioCount(): number {
+    let n: number = 0;
+    for (const c of this.clients) {
+      if (c.audio) {
         n++;
       }
     }
@@ -92,7 +111,7 @@ export class HttpServer {
     if (this.active) {
       return true;
     }
-    if (this.server !== null && this.serverPort === port) {
+    if (this.tcp !== null && this.port === port) {
       this.active = true;
       this.startPump();
       return true;
@@ -110,8 +129,13 @@ export class HttpServer {
         conn.close();
         return;
       }
-      const c: Client = new Client(conn);
-      this.clients.push(c);
+      const c: Client = new Client((d: string | ArrayBuffer) => conn.send({ data: d }),
+        () => conn.close(),
+        async () => {
+          const a: socket.NetAddress = await conn.getRemoteAddress();
+          return a.address;
+        }, false);
+      this.attach(c);
       conn.on('message', (info: socket.SocketMessageInfo) => {
         this.onMessage(c, info.message);
       });
@@ -119,11 +143,55 @@ export class HttpServer {
         this.clients = this.clients.filter((x: Client) => x !== c);
       });
     });
-    this.server = srv;
-    this.serverPort = port;
+    this.tcp = srv;
     this.active = true;
     this.startPump();
     return true;
+  }
+
+  /** 起 TLS 监听（12569）；证书缺失就返回 false，不影响明文端口 */
+  async startTls(): Promise<boolean> {
+    if (this.tls !== null) {
+      this.tlsUp = true;
+      return true;
+    }
+    try {
+      const srv: socket.TLSSocketServer | null = await Tls.listen();
+      if (srv === null) {
+        this.log('TLS：rawfile 里没有证书，跳过 12569');
+        return false;
+      }
+      srv.on('connect', (conn: socket.TLSSocketConnection) => {
+        if (!this.active) {
+          conn.close();
+          return;
+        }
+        const c: Client = new Client((d: string | ArrayBuffer) => conn.send(d),
+          () => conn.close(),
+          async () => {
+            const a: socket.NetAddress = await conn.getRemoteAddress();
+            return a.address;
+          }, true);
+        this.attach(c);
+        conn.on('message', (info: socket.SocketMessageInfo) => {
+          this.onMessage(c, info.message);
+        });
+        conn.on('close', () => {
+          this.clients = this.clients.filter((x: Client) => x !== c);
+        });
+      });
+      this.tls = srv;
+      this.tlsUp = true;
+      this.log('TLS 已监听 12569（自签证书 + 指纹 pinning）');
+      return true;
+    } catch (e) {
+      this.log('TLS 起不来：' + JSON.stringify(e));
+      return false;
+    }
+  }
+
+  private attach(c: Client): void {
+    this.clients.push(c);
   }
 
   private startPump(): void {
@@ -137,20 +205,19 @@ export class HttpServer {
 
   async stop(): Promise<void> {
     this.active = false;
+    this.tlsUp = false;
     if (this.timer >= 0) {
       clearInterval(this.timer);
       this.timer = -1;
     }
     for (const c of this.clients) {
       try {
-        await c.conn.close();
+        await c.close();
       } catch (e) {
       }
     }
     this.clients = [];
   }
-
-  /* ---------------- HTTP 解析 ---------------- */
 
   private onMessage(c: Client, buf: ArrayBuffer): void {
     const text: string = util.TextDecoder.create('utf-8').decodeToString(new Uint8Array(buf));
@@ -165,12 +232,16 @@ export class HttpServer {
     });
   }
 
+  static hdr(h: Map<string, string>, k: string): string {
+    const v: string | undefined = h.get(k);
+    return v === undefined ? '' : v;
+  }
+
   private async route(c: Client, req: string): Promise<void> {
     const headEnd: number = req.indexOf('\r\n\r\n');
     const head: string = headEnd >= 0 ? req.substring(0, headEnd) : req;
     const lines: Array<string> = head.split('\r\n');
-    const first: string = lines.length > 0 ? lines[0] : '';
-    const parts: Array<string> = first.split(' ');
+    const parts: Array<string> = lines.length > 0 ? lines[0].split(' ') : [];
     if (parts.length < 2) {
       await this.sendText(c, '400 Bad Request', 'text/plain', 'bad request');
       return;
@@ -182,18 +253,17 @@ export class HttpServer {
     const query: string = q >= 0 ? target.substring(q + 1) : '';
     const headers: Map<string, string> = new Map();
     for (let i = 1; i < lines.length; i++) {
-      const l: string = lines[i];
-      const colon: number = l.indexOf(':');
+      const colon: number = lines[i].indexOf(':');
       if (colon > 0) {
-        headers.set(l.substring(0, colon).trim().toLowerCase(), l.substring(colon + 1).trim());
+        headers.set(lines[i].substring(0, colon).trim().toLowerCase(), lines[i].substring(colon + 1).trim());
       }
     }
     const ua: string = HttpServer.hdr(headers, 'user-agent');
-    this.log('HTTP ' + method + ' ' + target + ' ua=' + Acl.tag(ua));
-    const ipAddr: string = await this.remoteIp(c);
+    const ip: string = await c.remote();
+    this.log('HTTP' + (c.secure ? 'S' : '') + ' ' + method + ' ' + target + ' ' + ip + ' ua=' + Acl.tag(ua));
 
     if (route === '/video' || route === '/stream') {
-      if (!(await this.gate(c, headers, 'stream', query, ipAddr, ua, 0))) {
+      if (!(await this.gate(c, headers, 'stream', query, ip, ua, 0))) {
         return;
       }
       await this.beginStream(c, 0);
@@ -204,33 +274,45 @@ export class HttpServer {
         await this.sendText(c, '404 Not Found', 'text/plain', 'dual camera is off');
         return;
       }
-      if (!(await this.gate(c, headers, 'stream', query, ipAddr, ua, 1))) {
+      if (!(await this.gate(c, headers, 'stream', query, ip, ua, 1))) {
         return;
       }
       await this.beginStream(c, 1);
       return;
     }
     if (route === '/snapshot' || route === '/shot.jpg') {
-      if (!(await this.gate(c, headers, 'snapshot', query, ipAddr, ua, 0))) {
+      if (!(await this.gate(c, headers, 'snapshot', query, ip, ua, 0))) {
         return;
       }
       await this.sendOne(c, 0);
       return;
     }
     if (route === '/snapshot2') {
-      if (!(await this.gate(c, headers, 'snapshot', query, ipAddr, ua, 1))) {
+      if (!(await this.gate(c, headers, 'snapshot', query, ip, ua, 1))) {
         return;
       }
       await this.sendOne(c, 1);
       return;
     }
+    if (route === '/api/audio' || route === '/api/mic') {
+      if (!(await this.gateAudio(c, headers, query, ip))) {
+        return;
+      }
+      await this.beginAudio(c);
+      return;
+    }
     if (route === '/cameras' || route === '/api/cameras') {
-      await this.sendJson(c, '{"ok":true,"count":' + this.hubs.length + ',"devices":["0","1"]}');
+      await this.sendJson(c, '{"ok":true,"count":' + this.hubs.length + ',"dual":' + (Cfg.get().dual() ? 'true' : 'false') + '}');
+      return;
+    }
+    if (route === '/api/tls') {
+      const fp: string = await Tls.fingerprint();
+      await this.sendJson(c, '{"ok":' + (fp.length > 0 ? 'true' : 'false') + ',"port":' + Tls.PORT
+        + ',"sha256":"' + fp + '"}');
       return;
     }
     if (route === '/api/manifest') {
-      const pair: string = this.qv(query, 'pair');
-      if (!PairCode.verify(pair)) {
+      if (!PairCode.verify(this.qv(query, 'pair'))) {
         await this.sendJson(c, '{"ok":false,"err":"pair required"}');
         return;
       }
@@ -239,14 +321,16 @@ export class HttpServer {
     }
     if (route === '/api/pair') {
       const pair: string = this.qv(query, 'pair');
-      const app: string = HttpServer.hdr(headers, 'x-app-id');
+      const app: string = HttpServer.hdr(headers, 'x-app-id').length > 0
+        ? HttpServer.hdr(headers, 'x-app-id') : this.qv(query, 'app');
       if (!PairCode.verify(pair)) {
         await this.sendJson(c, '{"ok":false,"err":"pair code invalid or expired"}');
         return;
       }
       const key: Uint8Array = await PairStore.issue(app);
-      await this.sendJson(c, '{"ok":true,"app":"' + AppId.tag(app) + '","key":"'
-        + this.hex(key) + '","alg":"HmacSHA256"}');
+      const fp: string = await Tls.fingerprint();
+      await this.sendJson(c, '{"ok":true,"app":"' + AppId.tag(app) + '","key":"' + this.hex(key)
+        + '","alg":"HmacSHA256","tlsport":' + Tls.PORT + ',"tlsfp":"' + fp + '"}');
       return;
     }
     if (route === '/api/web/pair') {
@@ -264,18 +348,19 @@ export class HttpServer {
     }
     if (route === '/api/login') {
       const pass: string = this.qv(query, 'pass');
-      const cfg: Cfg = Cfg.get();
-      const ok: boolean = cfg.passHash().length === 0 ? true : false;
-      await this.sendJson(c, '{"ok":' + (ok ? 'true' : 'false') + ',"note":"pass check via /api/config"}');
+      const ok: boolean = Cfg.get().passHash().length === 0;
+      await this.sendJson(c, '{"ok":' + (ok ? 'true' : 'false') + ',"note":"no password set"}');
       return;
     }
     if (route === '/api/config') {
       const cfg: Cfg = Cfg.get();
-      const name: string = cfg.devName();
-      await this.sendJson(c, '{"ok":true,"name":"' + name + '","port":' + this.port
+      await this.sendJson(c, '{"ok":true,"name":"' + cfg.devName() + '","port":' + this.port
+        + ',"tlsport":' + (this.tlsUp ? Tls.PORT : 0)
         + ',"camera":' + cfg.camera() + ',"dual":' + (cfg.dual() ? 'true' : 'false')
         + ',"quality":' + cfg.quality() + ',"preset":"' + cfg.preset() + '"'
-        + ',"clients":' + this.clientCount() + ',"frames":' + this.framesSent + '}');
+        + ',"mic":' + (Mic.isOn() ? 'true' : 'false')
+        + ',"clients":' + this.clientCount() + ',"audioClients":' + this.audioCount()
+        + ',"frames":' + this.framesSent + '}');
       return;
     }
     if (route === '/api/rules') {
@@ -284,10 +369,6 @@ export class HttpServer {
     }
     if (route === '/api/log/stream') {
       await this.sendText(c, '200 OK', 'text/plain; charset=utf-8', this.logs.join('\n'));
-      return;
-    }
-    if (route === '/api/audio') {
-      await this.sendJson(c, '{"ok":false,"err":"audio not ported yet"}');
       return;
     }
     if (route === '/console' || route === '/console.html') {
@@ -305,11 +386,6 @@ export class HttpServer {
     await this.sendJson(c, '{"ok":false,"err":"no route"}');
   }
 
-  static hdr(h: Map<string, string>, k: string): string {
-    const v: string | undefined = h.get(k);
-    return v === undefined ? '' : v;
-  }
-
   private qv(query: string, key: string): string {
     for (const kv of query.split('&')) {
       const eq: number = kv.indexOf('=');
@@ -320,11 +396,30 @@ export class HttpServer {
     return '';
   }
 
+  /** 音频闸：私网直连放行（与安卓 audioStreamRoute + isPrivateIp 同口径），外网要 web token */
+  private async gateAudio(c: Client, headers: Map<string, string>, query: string, ip: string): Promise<boolean> {
+    if (!Mic.isOn()) {
+      await this.sendJson(c, '{"ok":false,"err":"microphone is off"}');
+      return false;
+    }
+    const wt: string = HttpServer.hdr(headers, 'x-web-token').length > 0
+      ? HttpServer.hdr(headers, 'x-web-token') : this.qv(query, 'wt');
+    if (ip.indexOf('192.168.') === 0 || ip.indexOf('10.') === 0 || ip.indexOf('172.') === 0 || ip === '127.0.0.1') {
+      return true;
+    }
+    if (WebAuth.check(wt)) {
+      return true;
+    }
+    await this.sendJson(c, '{"ok":false,"err":"audio needs web token from non-private net"}');
+    return false;
+  }
+
   /** 闸链：manifest → 配对签名 → 站点规则 → 设备授权 */
   private async gate(c: Client, headers: Map<string, string>, perm: string,
     query: string, ip: string, ua: string, hub: number): Promise<boolean> {
     const manifest: string = HttpServer.hdr(headers, 'x-cam-manifest');
-    const wt: string = HttpServer.hdr(headers, 'x-web-token');
+    const wt: string = HttpServer.hdr(headers, 'x-web-token').length > 0
+      ? HttpServer.hdr(headers, 'x-web-token') : this.qv(query, 'wt');
     const webOk: boolean = WebAuth.check(wt);
     if (!CamManifest.declared(manifest, perm) && !webOk) {
       this.log('未带 manifest/未声明 ' + perm + '：' + ip);
@@ -334,7 +429,9 @@ export class HttpServer {
     const app: string = HttpServer.hdr(headers, 'x-app-id');
     const sig: string = HttpServer.hdr(headers, 'x-app-sig');
     if (await PairStore.paired(app)) {
-      const sc: number = await SigCheck.verify(AppId.tag(app), HttpServer.hdr(headers, 'x-path'), sig);
+      const path: string = HttpServer.hdr(headers, 'x-path').length > 0
+        ? HttpServer.hdr(headers, 'x-path') : '/';
+      const sc: number = await SigCheck.verify(AppId.tag(app), path, sig);
       if (sc !== SigCheck.OK) {
         this.log('签名校验失败（' + SigCheck.reason(sc) + '）：' + ip + ' app=' + AppId.tag(app));
         await this.streamPlaceholder(c, hub, true);
@@ -363,34 +460,43 @@ export class HttpServer {
       await this.sendText(c, '403 Forbidden', 'text/plain', 'denied');
       return;
     }
-    const head: string = 'HTTP/1.0 200 OK\r\n'
-      + 'Content-Type: multipart/x-mixed-replace; boundary=frame\r\n'
-      + 'Cache-Control: no-store\r\n'
-      + 'Connection: close\r\n\r\n';
     try {
-      await c.conn.send({ data: head });
-      const f: string = '--frame\r\nContent-Type: image/jpeg\r\nContent-Length: '
-        + img.byteLength + '\r\n\r\n';
-      await c.conn.send({ data: f });
-      await c.conn.send({ data: img });
-      await c.conn.send({ data: '\r\n' });
-      await c.conn.close();
+      await c.send('HTTP/1.0 200 OK\r\n'
+        + 'Content-Type: multipart/x-mixed-replace; boundary=frame\r\n'
+        + 'Cache-Control: no-store\r\n'
+        + 'Connection: close\r\n\r\n');
+      await c.send('--frame\r\nContent-Type: image/jpeg\r\nContent-Length: ' + img.byteLength + '\r\n\r\n');
+      await c.send(img);
+      await c.send('\r\n');
+      await c.close();
     } catch (e) {
     }
   }
 
   private async beginStream(c: Client, hub: number): Promise<void> {
-    const head: string = 'HTTP/1.0 200 OK\r\n'
-      + 'Content-Type: multipart/x-mixed-replace; boundary=frame\r\n'
-      + 'Cache-Control: no-store\r\n'
-      + 'Connection: close\r\n\r\n';
     try {
-      await c.conn.send({ data: head });
+      await c.send('HTTP/1.0 200 OK\r\n'
+        + 'Content-Type: multipart/x-mixed-replace; boundary=frame\r\n'
+        + 'Cache-Control: no-store\r\n'
+        + 'Connection: close\r\n\r\n');
       c.hub = hub;
       c.streaming = true;
       this.log('开始推流 ' + hub + '，客户端 ' + this.clientCount());
     } catch (e) {
       this.log('推流头发送失败');
+    }
+  }
+
+  private async beginAudio(c: Client): Promise<void> {
+    try {
+      await c.send('HTTP/1.0 200 OK\r\n'
+        + 'Content-Type: audio/L16;rate=' + Mic.RATE + ';channels=' + Mic.CH + '\r\n'
+        + 'Cache-Control: no-store\r\n'
+        + 'Connection: close\r\n\r\n');
+      c.audio = true;
+      c.lastAudioAt = 0;
+      this.log('开始音频流，音频客户端 ' + this.audioCount());
+    } catch (e) {
     }
   }
 
@@ -401,15 +507,14 @@ export class HttpServer {
       await this.sendText(c, '503 Service Unavailable', 'text/plain', 'no frame');
       return;
     }
-    const head: string = 'HTTP/1.0 200 OK\r\n'
-      + 'Content-Type: image/jpeg\r\n'
-      + 'Content-Length: ' + img.byteLength + '\r\n'
-      + 'Cache-Control: no-store\r\n'
-      + 'Connection: close\r\n\r\n';
     try {
-      await c.conn.send({ data: head });
-      await c.conn.send({ data: img });
-      await c.conn.close();
+      await c.send('HTTP/1.0 200 OK\r\n'
+        + 'Content-Type: image/jpeg\r\n'
+        + 'Content-Length: ' + img.byteLength + '\r\n'
+        + 'Cache-Control: no-store\r\n'
+        + 'Connection: close\r\n\r\n');
+      await c.send(img);
+      await c.close();
     } catch (e) {
     }
   }
@@ -419,14 +524,14 @@ export class HttpServer {
   }
 
   private async sendText(c: Client, status: string, type: string, body: string): Promise<void> {
-    const head: string = 'HTTP/1.0 ' + status + '\r\n'
-      + 'Content-Type: ' + type + '\r\n'
-      + 'Content-Length: ' + Crypto_buf(body).byteLength + '\r\n'
-      + 'Connection: close\r\n\r\n';
+    const len: number = new util.TextEncoder().encodeInto(body).byteLength;
     try {
-      await c.conn.send({ data: head });
-      await c.conn.send({ data: body });
-      await c.conn.close();
+      await c.send('HTTP/1.0 ' + status + '\r\n'
+        + 'Content-Type: ' + type + '\r\n'
+        + 'Content-Length: ' + len + '\r\n'
+        + 'Connection: close\r\n\r\n');
+      await c.send(body);
+      await c.close();
     } catch (e) {
     }
   }
@@ -448,7 +553,20 @@ export class HttpServer {
   }
 
   private async pump(): Promise<void> {
+    const now: number = Date.now();
     for (const c of this.clients) {
+      if (c.audio) {
+        if (now - c.lastAudioAt < 100) {
+          continue;
+        }
+        c.lastAudioAt = now;
+        try {
+          await c.send(Mic.get().read(AUDIO_CHUNK).buffer as ArrayBuffer);
+        } catch (e) {
+          c.audio = false;
+        }
+        continue;
+      }
       if (!c.streaming || c.busy) {
         continue;
       }
@@ -459,27 +577,15 @@ export class HttpServer {
       }
       c.busy = true;
       c.lastSeq = hub.seq();
-      const head: string = '--frame\r\n'
-        + 'Content-Type: image/jpeg\r\n'
-        + 'Content-Length: ' + buf.byteLength + '\r\n\r\n';
       try {
-        await c.conn.send({ data: head });
-        await c.conn.send({ data: buf });
-        await c.conn.send({ data: '\r\n' });
+        await c.send('--frame\r\nContent-Type: image/jpeg\r\nContent-Length: ' + buf.byteLength + '\r\n\r\n');
+        await c.send(buf);
+        await c.send('\r\n');
         this.framesSent++;
       } catch (e) {
         c.streaming = false;
       }
       c.busy = false;
-    }
-  }
-
-  private async remoteIp(c: Client): Promise<string> {
-    try {
-      const a: socket.NetAddress = await c.conn.getRemoteAddress();
-      return a.address;
-    } catch (e) {
-      return '?';
     }
   }
 
@@ -512,8 +618,4 @@ export class HttpServer {
     }
     return '0.0.0.0';
   }
-}
-
-function Crypto_buf(s: string): Uint8Array {
-  return new util.TextEncoder().encodeInto(s);
 }

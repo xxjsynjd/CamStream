@@ -20,7 +20,7 @@ export class CameraSource {
   private hub: FrameHub | null = null;
   onLog: (s: string) => void = (s: string) => {};
 
-  async open(ctx: common.UIAbilityContext, hub: FrameHub): Promise<boolean> {
+  async open(ctx: common.UIAbilityContext, hub: FrameHub, index: number = 0): Promise<boolean> {
     this.hub = hub;
     try {
       const mgr: camera.CameraManager = camera.getCameraManager(ctx);
@@ -29,7 +29,7 @@ export class CameraSource {
         this.onLog('没有可用相机');
         return false;
       }
-      const dev: camera.CameraDevice = list[list.length - 1];
+      const dev: camera.CameraDevice = CameraSource.pick(list, index);
       const cap: camera.CameraOutputCapability =
         mgr.getSupportedOutputCapability(dev, camera.SceneMode.NORMAL_VIDEO);
 
@@ -76,6 +76,32 @@ export class CameraSource {
       await this.close();
       return false;
     }
+  }
+
+  /** 第一路优先后置；第二路优先前置（对应安卓双采集的主/副摄分工） */
+  static pick(list: Array<camera.CameraDevice>, index: number): camera.CameraDevice {
+    const back: Array<camera.CameraDevice> = [];
+    const front: Array<camera.CameraDevice> = [];
+    for (const d of list) {
+      if (d.cameraPosition === camera.CameraPosition.CAMERA_POSITION_BACK) {
+        back.push(d);
+      } else if (d.cameraPosition === camera.CameraPosition.CAMERA_POSITION_FRONT) {
+        front.push(d);
+      }
+    }
+    if (index === 0) {
+      if (back.length > 0) {
+        return back[0];
+      }
+      return list[0];
+    }
+    if (front.length > 0) {
+      return front[0];
+    }
+    if (list.length > 1) {
+      return list[1];
+    }
+    return list[list.length - 1];
   }
 
   private async pull(): Promise<void> {

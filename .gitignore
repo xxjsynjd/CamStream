@@ -4,3 +4,4 @@ harmonyos/entry/build/
 harmonyos/build/
 harmonyos/.hvigor/
 harmonyos/oh_modules/
+entry/src/main/resources/rawfile/server.key

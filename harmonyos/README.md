@@ -67,12 +67,33 @@ bash ../build.sh .            # 或 /home/user/Doubao/chats/.../harmonyos/build.
 四道闸与安卓一致，顺序不可换：没带 manifest 且无 web token → 打 `no_signal.jpg`；已配对的 app 签名不过 → 打 `denied.jpg`；
 站点规则命中 DENY → `denied.jpg`；授权弹窗非 ALLOW → `denied.jpg`。
 
-### 与安卓端的差异（明确未移植）
+## v0.3.0 补的三块：TLS / 音频 / 双路
 
-- **音频**（`/api/audio`）：返回 `{"ok":false,"err":"audio not ported yet"}`。
-- **HTTPS 12569 / 证书指纹 pinning**：只保留明文 12568。
-- **控制台页**：`rawfile/console.html` 是重写的精简版（状态/单帧/规则只读/日志），不是安卓控制台的逐像素复制。
-- **双路采集**：`/video2` 路由与 hub 已就位，但 `CameraSource` 仍只开主摄，第二路需要有第二颗可用摄像头时再补。
+### HTTPS 12569 + 指纹 pinning（`stream/Tls.ets`）
+
+- 证书走 `rawfile/server.key` + `server.crt`，由 `bash tls.sh`（即 `tls-gen.sh`）生成的自签 RSA2048，10 年。
+- 服务端 `socket.constructTLSSocketServerInstance()` 监听 12569，`protocols: TLSv1.2`。
+- 指纹算法与安卓 `Tls.fingerprint` 同口径：PEM → DER → **SHA-256 小写无冒号**。当前证书指纹
+  `5ade3096fecca0466713d1d5126a3f27e330a27963e7fa8fc87ce5f034bde19e`，`/api/tls` 与 `/api/pair` 的 `tlsfp` 都会给。
+- 明文 12568 与 TLS 12569 共用同一套路由与四道闸，客户端用哪个都行。
+
+### 音频 `/api/audio`（`cam/Mic.ets`）
+
+- `AudioCapturer` 采 MIC，`48kHz / 双声道 / S16LE / RAW`，`on('readData')` 推环形缓冲（2 秒上限，溢出丢最旧）。
+- 输出格式与安卓一致：`Content-Type: audio/L16;rate=48000;channels=2`，无 Content-Length，100ms 一块（19200 字节）持续写，缓冲空时补静音不断流。
+- 权限：`ohos.permission.MICROPHONE`（user_grant，首页「麦克风」按钮触发申请）。不写 AudioRenderer，本机不出声。
+- 闸门与安卓一致：私网直连放行（`192.168./10./172./127.0.0.1`），外网必须带 `x-web-token`。
+
+### 双路采集
+
+- `CameraSource.open(ctx, hub, index)`：index=0 优先后置，index=1 优先前置。
+- 双路开启后第二路写入 `hubRef(1)`，`/video2` `/snapshot2` 走它；第二路打不开时用测试图兜底，不影响主路。
+
+### 仍未移植
+
+- 播放列表 / m3u / 本地媒体文件中转（安卓 `Player.java` `PlayerVideo.java` `Pcm.java` `M3u.java` `PlaylistStore.java`）。
+- 用户体系与隐私开关（安卓 `Users.java` `PrivCfg.java`）、生物识别门（`BiometricGate.java`）。
+- 控制台仍是精简版：状态 / 单帧 / 规则只读 / 日志，不含安卓那套完整编辑界面。
 
 ## 装到真机
 
