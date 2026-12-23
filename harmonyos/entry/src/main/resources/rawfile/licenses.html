@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>CamStream 开放源代码许可</title>
+<style>body{margin:0;background:#0f1114;color:#d7dee8;font:14px/1.75 -apple-system,"Segoe UI","Noto Sans CJK SC",sans-serif}
+main{max-width:820px;margin:0 auto;padding:28px 20px 60px}h1{font-size:20px}h2{font-size:15px;margin-top:26px;color:#e0a458}
+p,li{color:#b9c3d0}code{background:#171b21;padding:1px 5px;border-radius:4px;font-size:12px}
+table{width:100%;border-collapse:collapse;font-size:13px;margin-top:8px}
+th,td{text-align:left;padding:7px 8px;border-bottom:1px solid #2a323c;vertical-align:top}
+th{color:#7f8b9c;font-weight:500}small{color:#7f8b9c}
+pre{background:#11161c;border:1px solid #2a323c;border-radius:8px;padding:12px;font-size:12px;overflow:auto;color:#9aa6b6}
+</style></head><body><main>
+<h1>开放源代码许可</h1>
+<small>CamStream（安卓端 / HarmonyOS 端 / OBS 插件）· 更新日期 2026-12-23</small>
+
+<p>CamStream 自身以 MIT 许可证开源，仓库地址 <code>github.com/xxjsynjd/CamStream</code>。
+下面是本应用实际使用到的第三方组件及其许可证。</p>
+
+<h2>一、HarmonyOS 端</h2>
+<table>
+<tr><th>组件</th><th>用途</th><th>许可证</th></tr>
+<tr><td>OpenHarmony / HarmonyOS SDK（ArkTS 运行时、@ohos.* 系统能力）</td><td>应用框架、相机、网络套接字、图像编码、加密框架、首选项存储</td><td>Apache License 2.0</td></tr>
+<tr><td>ArkUI 声明式框架</td><td>界面渲染</td><td>Apache License 2.0</td></tr>
+</table>
+<p>上述组件随系统提供，未修改其源码，也未静态链接进本应用。</p>
+
+<h2>二、安卓端</h2>
+<table>
+<tr><th>组件</th><th>用途</th><th>许可证</th></tr>
+<tr><td>AndroidX / Android SDK</td><td>应用框架、Camera2、前台服务</td><td>Apache License 2.0</td></tr>
+<tr><td>YuvImage（Android 平台 JPEG 编码）</td><td>NV21 → JPEG</td><td>Apache License 2.0</td></tr>
+</table>
+
+<h2>三、OBS 插件端</h2>
+<table>
+<tr><th>组件</th><th>用途</th><th>许可证</th></tr>
+<tr><td>OBS Studio / libobs</td><td>插件宿主与源注册</td><td>GNU GPL v2</td></tr>
+<tr><td>libcurl</td><td>拉取 MJPEG 流</td><td>curl License（MIT 风格）</td></tr>
+</table>
+
+<h2>四、MIT 许可证全文（本应用自身）</h2>
+<pre>MIT License
+
+Copyright (c) 2026 沈诗淳 (xxjsynjd)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.</pre>
+
+<h2>五、说明</h2>
+<p>本页由应用内置（<code>/licenses</code>），离线可用；隐私政策见 <a href="/privacy" style="color:#4f9cf2">/privacy</a>。</p>
+</main></body></html>

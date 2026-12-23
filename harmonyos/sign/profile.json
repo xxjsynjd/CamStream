@@ -1,0 +1,27 @@
+{
+  "version-name": "2.0.0",
+  "version-code": 2,
+  "app-distribution-type": "os_integration",
+  "uuid": "a3306f22-d523-446c-ab32-af5177fe445f",
+  "validity": {
+    "not-before": 1797942718,
+    "not-after": 2113389118
+  },
+  "type": "release",
+  "bundle-info": {
+    "developer-id": "xxjsynjd",
+    "distribution-certificate": "-----BEGIN CERTIFICATE-----\nMIICvjCCAaagAwIBAgIEFPk1wzANBgkqhkiG9w0BAQsFADBQMQswCQYDVQQGEwJD\nTjERMA8GA1UECgwIeHhqc3luamQxEjAQBgNVBAsMCUNhbVN0cmVhbTEaMBgGA1UE\nAwwRQ2FtU3RyZWFtIFJvb3QgQ0EwHhcNMjYxMjIzMTIzMTU2WhcNMzYxMjIwMTIz\nMTU2WjBQMQswCQYDVQQGEwJDTjERMA8GA1UECgwIeHhqc3luamQxEjAQBgNVBAsM\nCUNhbVN0cmVhbTEaMBgGA1UEAwwRQ2FtU3RyZWFtIFJlbGVhc2UwWTATBgcqhkjO\nPQIBBggqhkjOPQMBBwNCAARcMf8WyJffXXXwfd+5hvhYRIKS+xg96lBOMW6bo6dA\nAy4eyYN4IkneybgWp9Pkw0BEDldt5bZg9sr+dI0lhgjgo2swaTAdBgNVHQ4EFgQU\n5ooTlzRdNv0q95nDY98Nqa3HrckwCQYDVR0TBAIwADAOBgNVHQ8BAf8EBAMCB4Aw\nEwYDVR0lBAwwCgYIKwYBBQUHAwMwGAYMKwYBBAGPWwKCeAEDBAgwBgIBAQoBADAN\nBgkqhkiG9w0BAQsFAAOCAQEAlZjl5h3I/1hxKfraZfqme6841L1G1w9w6qyey1Uh\nOMQCU5+1ko8cgPg5EzcJJvWo3iUcLVDFVduHJK+H6oDdL0z/hLl+G9j7kLwqq2L5\nqu/wGhs9EP1p9KDk9P2IkKYSSE9CeyB4mZzKyb56+OjsKL9GsVTXQ35cMXWP4+yT\nVJYpUFzpnmgYqnOZy4vu0mw6EMaDaHeartqPJ3J+B4gz793YEFcufPNZXsBUZMmg\nd4exXKOvnK9Vg8IKfzUj1XaOTAA689XhL1gV3WZB96O/VKjengucVu54OB+PNzCj\no+n1PTYbxlsmrZrBUO/LAsrUq9wIS31N6jn4O7JJkHecWg==\n-----END CERTIFICATE-----\n",
+    "bundle-name": "com.xxjsynjd.camstream.madeby.doubao.designedby.shenshichun.by.termuxssh",
+    "apl": "normal",
+    "app-feature": "hos_normal_app"
+  },
+  "acls": {
+    "allowed-acls": [
+      ""
+    ]
+  },
+  "permissions": {
+    "restricted-permissions": []
+  },
+  "issuer": "pki_internal"
+}

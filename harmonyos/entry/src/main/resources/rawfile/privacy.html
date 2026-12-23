@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>CamStream 隐私政策</title>
+<style>body{margin:0;background:#0f1114;color:#d7dee8;font:14px/1.75 -apple-system,"Segoe UI","Noto Sans CJK SC",sans-serif}
+main{max-width:760px;margin:0 auto;padding:28px 20px 60px}h1{font-size:20px}h2{font-size:15px;margin-top:26px;color:#e0a458}
+p,li{color:#b9c3d0}small{color:#7f8b9c}</style></head><body><main>
+<h1>CamStream 隐私政策</h1>
+<small>适用于 CamStream 安卓端与 HarmonyOS 端 · 更新日期 2026-12-23</small>
+
+<h2>一、我们不收集任何数据</h2>
+<p>CamStream 是纯局域网工具：手机把摄像头画面通过 HTTP 直接推给你自己的电脑（OBS 等），
+不经过任何中转服务器，不上传、不落地到云端，也没有账号体系。</p>
+
+<h2>二、本机处理的权限</h2>
+<ul>
+<li><b>相机</b>：唯一目的是采集画面并编码成 JPEG 推给局域网内的客户端。关闭服务即停止采集。</li>
+<li><b>网络 / Wi-Fi 信息</b>：用于监听端口、显示本机 IP，供你在 OBS 里填写地址。</li>
+<li><b>通知（仅安卓端）</b>：前台服务常驻提示，以及新客户端取流时的授权提醒。</li>
+</ul>
+<p>以上权限都在系统授权框内由你逐项确认，可随时在系统设置里撤销。</p>
+
+<h2>三、本机保存的内容</h2>
+<p>端口、画质、分辨率、设备名、配对密钥、站点规则与设备授权记录，全部存在应用私有目录，
+不导出、不同步；卸载应用即全部删除。</p>
+
+<h2>四、局域网访问控制</h2>
+<p>默认没有密码也能连，但每个新客户端第一次取流都会在手机上弹窗询问，你可选择「允许」「仅本次」或「拒绝并拉黑」。
+已配对的客户端需带 HMAC-SHA256 签名，30 秒时间窗 + nonce 防重放；站点规则可按 IP / 端口 / 程序（UA）放行或拒绝。</p>
+
+<h2>五、第三方</h2>
+<p>无广告 SDK、无统计 SDK、无崩溃上报。所用开源组件清单见 <a href="/licenses" style="color:#4f9cf2">/licenses</a>。</p>
+
+<h2>六、联系</h2>
+<p>问题与漏洞反馈：GitHub <code>xxjsynjd/CamStream</code> Issues。</p>
+</main></body></html>

@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CamStream 控制台</title>
+<style>
+:root{--bg:#0f1114;--panel:#171b21;--line:#2a323c;--fg:#d7dee8;--dim:#7f8b9c;--ok:#4bbf8a;--warn:#e0a458;--bad:#e0685f;--acc:#4f9cf2}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.6 -apple-system,"Segoe UI","Noto Sans CJK SC",sans-serif}
+header{display:flex;align-items:center;gap:12px;padding:14px 18px;border-bottom:1px solid var(--line);background:#11161c}
+header h1{font-size:16px;margin:0;font-weight:600}
+header .sp{flex:1}
+.badge{font-size:12px;color:var(--dim)}
+.badge b{color:var(--ok);font-weight:600}
+main{max-width:1080px;margin:0 auto;padding:16px;display:grid;gap:14px;grid-template-columns:380px 1fr}
+@media(max-width:860px){main{grid-template-columns:1fr}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px}
+.card h2{font-size:13px;margin:0 0 10px;color:var(--dim);font-weight:600;letter-spacing:.4px}
+#shot{width:100%;border-radius:8px;background:#000;aspect-ratio:16/9;object-fit:contain}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:6px 10px;font-size:13px}
+.kv span:nth-child(odd){color:var(--dim)}
+button{background:#232b35;color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:7px 12px;font-size:13px;cursor:pointer}
+button:hover{border-color:#3b4757}
+button.pri{background:var(--warn);color:#141414;border-color:transparent;font-weight:600}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+pre{margin:0;padding:10px;background:#0e1217;border-radius:8px;height:220px;overflow:auto;font-size:12px;color:#8b96a5;white-space:pre-wrap}
+input,select{background:#0e1217;color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:6px 8px;font-size:13px;width:100%}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line)}
+th{color:var(--dim);font-weight:500}
+.tag{font-size:11px;padding:1px 7px;border-radius:99px;border:1px solid var(--line)}
+.tag.allow{color:var(--ok);border-color:#2c5b48}.tag.deny{color:var(--bad);border-color:#5b2c2c}.tag.ask{color:var(--warn);border-color:#5b4a2c}
+</style></head><body>
+<header><h1>CamStream · 控制台</h1><span class="badge" id="ver">连接中…</span><span class="sp"></span>
+<span class="badge">状态 <b id="st">-</b></span></header>
+<main>
+  <section class="card">
+    <h2>实时画面</h2>
+    <img id="shot" alt="snapshot">
+    <div class="row">
+      <button class="pri" onclick="snap()">刷新单帧</button>
+      <button onclick="toggleLive()" id="liveBtn">开始实时</button>
+    </div>
+    <p style="color:var(--dim);font-size:12px;margin:10px 0 0">
+      实时模式直接把 <code>/video</code> 塞进 img；单帧走 <code>/snapshot</code>。</p>
+  </section>
+
+  <section class="card">
+    <h2>设备</h2>
+    <div class="kv" id="kv"><span>读取中</span><span>…</span></div>
+    <div class="row">
+      <button onclick="genPair()">生成配对码</button>
+      <button onclick="loadLog()">刷新日志</button>
+    </div>
+    <div id="pairBox" style="margin-top:10px;color:var(--warn);font-size:13px"></div>
+  </section>
+
+  <section class="card" style="grid-column:1/-1">
+    <h2>站点规则（入站）</h2>
+    <table><thead><tr><th>#</th><th>名称</th><th>动作</th><th>地址</th><th>端口</th><th>状态</th></tr></thead>
+    <tbody id="rules"><tr><td colspan="6" style="color:var(--dim)">读取中…</td></tr></tbody></table>
+    <p style="color:var(--dim);font-size:12px;margin:8px 0 0">规则在 APP 内维护，这里只读展示；命中 DNY 的客户端直接收黑屏占位帧。</p>
+  </section>
+
+  <section class="card" style="grid-column:1/-1">
+    <h2>访问日志</h2><pre id="log">等待…</pre>
+  </section>
+</main>
+<script>
+const $=s=>document.querySelector(s);
+let live=false, timer=null;
+function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+function snap(){ $('#shot').src='/snapshot?t='+Date.now(); }
+function toggleLive(){
+  live=!live;
+  if(live){ $('#shot').src='/video?t='+Date.now(); $('#liveBtn').textContent='停止实时'; }
+  else { $('#liveBtn').textContent='开始实时'; snap(); }
+}
+async function cfg(){
+  try{
+    const r=await fetch('/api/config'); const j=await r.json();
+    $('#st').textContent = j.ok?'在线':'异常';
+    $('#ver').textContent = (j.name||'CamStream')+' · 端口 '+j.port;
+    const rows=[['设备名',j.name],['端口',j.port],['相机',j.camera===0?'主摄':'副摄'],['双路',j.dual?'开':'关'],
+      ['质量',j.quality],['分辨率',j.preset],['在线客户端',j.clients],['累计出帧',j.frames]];
+    $('#kv').innerHTML=rows.map(([k,v])=>'<span>'+esc(k)+'</span><span>'+esc(v)+'</span>').join('');
+  }catch(e){ $('#st').textContent='离线'; }
+}
+async function genPair(){
+  $('#pairBox').textContent='配对码请在 APP 首页点「生成配对码」（服务端不通过网页下发，避免被同网段嗅探）。';
+}
+async function loadLog(){
+  try{ const r=await fetch('/api/log/stream'); const t=await r.text(); $('#log').textContent=t||'（空）'; }catch(e){ $('#log').textContent='读取失败'; }
+}
+async function rules(){
+  try{
+    const r=await fetch('/api/rules'); const j=await r.json();
+    if(!j||!j.rules||j.rules.length===0){ $('#rules').innerHTML='<tr><td colspan="6" style="color:var(--dim)">暂无规则（默认每客户端弹授权）</td></tr>'; return; }
+    $('#rules').innerHTML=j.rules.map((x,i)=>'<tr><td>'+(i+1)+'</td><td>'+esc(x.name)+'</td><td><span class="tag '+
+      (x.action===1?'allow':x.action===2?'deny':'ask')+'">'+(x.action===1?'ALLOW':x.action===2?'DENY':'ASK')+
+      '</span></td><td>'+esc(x.addr||'*')+'</td><td>'+esc(x.ports||'*')+'</td><td>'+(x.enabled?'启用':'停用')+'</td></tr>').join('');
+  }catch(e){ $('#rules').innerHTML='<tr><td colspan="6" style="color:var(--dim)">读取失败</td></tr>'; }
+}
+cfg(); snap(); loadLog(); rules();
+timer=setInterval(()=>{ cfg(); if(!live) snap(); }, 4000);
+setInterval(loadLog, 6000);
+</script></body></html>

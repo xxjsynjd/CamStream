@@ -1,15 +1,6 @@
-# 构建产物
-android/out/
-android/build/
-*.apk
-*.keystore
-*.o
-*.so.tmp
-
-# 发布目录里的成品要保留
-!dist/*.apk
-!dist/*.so
-
-# TLS 私钥不进仓库（构建时生成）
-android/app/assets/server.p12
-android/app/assets/server.key
+dist/appdir/
+dist/*unsigned*
+harmonyos/entry/build/
+harmonyos/build/
+harmonyos/.hvigor/
+harmonyos/oh_modules/

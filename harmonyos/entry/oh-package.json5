@@ -1,0 +1,9 @@
+{
+  "name": "entry",
+  "version": "1.0.0",
+  "description": "CamStream 手机端入口模块",
+  "main": "",
+  "author": "沈诗淳",
+  "license": "GPL-2.0-or-later",
+  "dependencies": {}
+}
