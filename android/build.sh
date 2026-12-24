@@ -55,7 +55,7 @@ find "$APP/src" "$WORK/gen" -name "*.java" > "$WORK/sources.txt"
   -bootclasspath "$PLATFORM" \
   -d "$WORK/classes" \
   @"$WORK/sources.txt" > "$WORK/javac.log" 2>&1
-grep -v "bootstrap class path" "$WORK/javac.log" | head -20
+grep -v "bootstrap class path" "$WORK/javac.log" | head -20 || true
 
 echo "==> 4/6 dex"
 find "$WORK/classes" -name "*.class" > "$WORK/classes.txt"
