@@ -9,7 +9,6 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.LinearLayout;
-import android.widget.SeekBar;
 import android.widget.TextView;
 
 /**
@@ -119,7 +118,7 @@ public class AuthActivity extends Activity {
         why.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                new android.app.AlertDialog.Builder(AuthActivity.this)
+                new ObsDialog(AuthActivity.this)
                         .setTitle(L.t("aclWhy"))
                         .setMessage(L.t("aclWhyBody"))
                         .setPositiveButton(L.t("ok"), null)
@@ -168,19 +167,22 @@ public class AuthActivity extends Activity {
 
         final TextView label = new TextView(this);
         label.setText(levelName(cur));
+        label.setTextColor(PanelKit.TEXT);
+        label.setTextSize(13);
         box.addView(label);
 
-        SeekBar sb = new SeekBar(this);
+        /* 原来是系统 SeekBar（蓝线圆点），换 OBS 的圆角槽 + 圆角矩形把手 */
+        SliderBar sb = new SliderBar(this);
         sb.setMax(3);
         sb.setProgress(cur);
-        sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar s, int p, boolean fromUser) { label.setText(levelName(p)); }
-            @Override public void onStartTrackingTouch(SeekBar s) {}
-            @Override public void onStopTrackingTouch(SeekBar s) {}
+        sb.setOnChange(new SliderBar.OnChange() {
+            @Override public void onProgress(int p, boolean fromUser) { label.setText(levelName(p)); }
+            @Override public void onStart() {}
+            @Override public void onStop() {}
         });
         box.addView(sb);
 
-        new android.app.AlertDialog.Builder(this)
+        new ObsDialog(this)
                 .setTitle(L.t("aclWhen"))
                 .setView(box)
                 .setPositiveButton(L.t("ok"), new android.content.DialogInterface.OnClickListener() {

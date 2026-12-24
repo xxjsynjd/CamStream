@@ -11,6 +11,7 @@ import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
+import android.widget.RadioButton;
 import android.widget.TextView;
 
 /**
@@ -95,6 +96,18 @@ public final class PanelKit {
         c.setPadding(0, (int) (dp * 6), (int) (dp * 10), (int) (dp * 6));
     }
 
+    /** 系统 RadioButton → OBS 的圆环+实心点（逻辑仍由 RadioButton 自己管） */
+    public static void obsRadio(RadioButton r, float dp) {
+        r.setButtonDrawable(new DotState(dp));
+        if (Build.VERSION.SDK_INT >= 21) {
+            r.setButtonTintList(null);
+            r.setButtonTintMode(null);
+        }
+        r.setTextColor(TEXT);
+        r.setTextSize(13);
+        r.setPadding(0, (int) (dp * 6), (int) (dp * 10), (int) (dp * 6));
+    }
+
     /** 系统 EditText → OBS 的 QLineEdit */
     public static void obsInput(EditText e, float dp) {
         e.setBackground(inputBg(dp));
@@ -104,9 +117,28 @@ public final class PanelKit {
         e.setPadding((int) (dp * 10), (int) (dp * 7), (int) (dp * 10), (int) (dp * 7));
     }
 
+    /** 深色面板里的普通 TextView：原来是黑字的会看不见，按亮度判断后提成白色 */
+    public static void fixTextOnDark(View v) {
+        if (v instanceof TextView
+                && !(v instanceof Button)
+                && !(v instanceof CheckBox)
+                && !(v instanceof RadioButton)
+                && !(v instanceof EditText)) {
+            TextView tv = (TextView) v;
+            int c = tv.getCurrentTextColor();
+            float lum = (0.299f * Color.red(c) + 0.587f * Color.green(c) + 0.114f * Color.blue(c)) / 255f;
+            if (lum < 0.45f) tv.setTextColor(TEXT);
+        }
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) fixTextOnDark(g.getChildAt(i));
+        }
+    }
+
     /** 把一棵界面树里剩下的系统控件一次性套成 OBS 的样式 */
     public static void themeAll(View v, float dp) {
         if (v instanceof CheckBox) obsCheck((CheckBox) v, dp);
+        else if (v instanceof RadioButton) obsRadio((RadioButton) v, dp);
         else if (v instanceof Button) obsButton((Button) v, dp);
         else if (v instanceof EditText) obsInput((EditText) v, dp);
         if (v instanceof ViewGroup) {

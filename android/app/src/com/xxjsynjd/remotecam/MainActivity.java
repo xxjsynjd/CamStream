@@ -375,7 +375,7 @@ public class MainActivity extends Activity {
                 ed.setSingleLine(true);
                 ed.setText(player.dirValue().length() > 0 ? player.dirValue() : cfg.playerDir());
                 ed.setSelection(ed.getText().length());
-                new android.app.AlertDialog.Builder(MainActivity.this)
+                new ObsDialog(MainActivity.this)
                         .setTitle(L.t("libDir"))
                         .setMessage(L.t("dirHint"))
                         .setView(ed)
@@ -584,7 +584,7 @@ public class MainActivity extends Activity {
                 tv.setTextColor(Color.parseColor("#F0B429"));
                 tv.setPadding(0, pad, 0, pad);
                 tv.setTextIsSelectable(true);
-                new android.app.AlertDialog.Builder(MainActivity.this)
+                new ObsDialog(MainActivity.this)
                         .setTitle(L.t("pairTitle"))
                         .setView(tv)
                         .setMessage(L.t("pairMsg") + c)
@@ -1269,7 +1269,7 @@ public class MainActivity extends Activity {
             L.t("setImport"),
             L.t("setExport")
         };
-        new android.app.AlertDialog.Builder(this)
+        new ObsDialog(this)
             .setTitle(String.format(L.t("setsTitle"), cur, ps.count()))
             .setItems(items, new android.content.DialogInterface.OnClickListener() {
                 @Override public void onClick(android.content.DialogInterface d, int which) {
@@ -1293,7 +1293,7 @@ public class MainActivity extends Activity {
                             }
                         });
                     } else if (which == 2) {
-                        new android.app.AlertDialog.Builder(MainActivity.this)
+                        new ObsDialog(MainActivity.this)
                             .setMessage(String.format(L.t("delKeepOne"), cur))
                             .setPositiveButton(L.t("del"), new android.content.DialogInterface.OnClickListener() {
                                 @Override public void onClick(android.content.DialogInterface d, int w) {
@@ -1324,7 +1324,7 @@ public class MainActivity extends Activity {
         et.setSelection(def.length());
         et.setTextColor(Color.parseColor("#E5E7EB"));
         PanelKit.themeAll(et, getResources().getDisplayMetrics().density);
-        new android.app.AlertDialog.Builder(this)
+        new ObsDialog(this)
             .setTitle(title)
             .setView(et)
             .setPositiveButton(L.t("ok"), new android.content.DialogInterface.OnClickListener() {
@@ -1559,7 +1559,7 @@ public class MainActivity extends Activity {
         et.setInputType(android.text.InputType.TYPE_CLASS_TEXT
                 | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
         PanelKit.themeAll(et, getResources().getDisplayMetrics().density);
-        new android.app.AlertDialog.Builder(this)
+        new ObsDialog(this)
                 .setTitle(L.t("needPass"))
                 .setMessage(L.t("passHint"))
                 .setView(et)
@@ -1634,7 +1634,7 @@ public class MainActivity extends Activity {
             names[i] = n;
             labels[i] = n + "  ·  " + ("admin".equals(r) ? L.t("roleAdmin") : L.t("roleUser"));
         }
-        new android.app.AlertDialog.Builder(this)
+        new ObsDialog(this)
                 .setTitle(L.t("usersTitle"))
                 .setItems(labels, new android.content.DialogInterface.OnClickListener() {
                     @Override
@@ -1654,7 +1654,7 @@ public class MainActivity extends Activity {
 
     private void userOps(final Users us, final String name) {
         final String[] ops = {L.t("usersReset"), L.t("usersDel")};
-        new android.app.AlertDialog.Builder(this)
+        new ObsDialog(this)
                 .setTitle(name)
                 .setItems(ops, new android.content.DialogInterface.OnClickListener() {
                     @Override
@@ -1675,7 +1675,7 @@ public class MainActivity extends Activity {
                                 }
                             });
                         } else {
-                            new android.app.AlertDialog.Builder(MainActivity.this)
+                            new ObsDialog(MainActivity.this)
                                     .setTitle(L.t("usersDel"))
                                     .setMessage(name)
                                     .setPositiveButton(L.t("ok"), new android.content.DialogInterface.OnClickListener() {
@@ -1716,7 +1716,7 @@ public class MainActivity extends Activity {
         box.addView(passEd);
         box.addView(adminChk);
         PanelKit.themeAll(box, getResources().getDisplayMetrics().density);
-        new android.app.AlertDialog.Builder(this)
+        new ObsDialog(this)
                 .setTitle(L.t("usersAdd"))
                 .setView(box)
                 .setPositiveButton(L.t("ok"), new android.content.DialogInterface.OnClickListener() {

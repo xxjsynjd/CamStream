@@ -1,7 +1,6 @@
 package com.xxjsynjd.remotecam;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.app.ProgressDialog;
 import android.content.DialogInterface;
 import android.graphics.Color;
@@ -210,7 +209,7 @@ public class RulesActivity extends Activity {
             return;
         }
         final int count = selected.size();
-        new AlertDialog.Builder(this)
+        new ObsDialog(this)
                 .setTitle(L.t("rulesDel"))
                 .setMessage(L.t("rulesDeleteConfirm") + " " + count + " " + L.t("rulesDelUnit"))
                 .setPositiveButton(L.t("ok"), new DialogInterface.OnClickListener() {
@@ -236,7 +235,7 @@ public class RulesActivity extends Activity {
         if (r == null) return;
         final EditText et = new EditText(this);
         et.setText(r.name);
-        new AlertDialog.Builder(this)
+        new ObsDialog(this)
                 .setTitle(L.t("rulesRename"))
                 .setView(et)
                 .setPositiveButton(L.t("ok"), new DialogInterface.OnClickListener() {
@@ -345,7 +344,7 @@ public class RulesActivity extends Activity {
         en.setChecked(r.enabled);
         box.addView(en);
 
-        new AlertDialog.Builder(this)
+        new ObsDialog(this)
                 .setTitle((r.dir == Rules.IN ? L.t("rulesIn") : L.t("rulesOut"))
                         + " · " + (index >= 0 ? L.t("rulesEdit") : L.t("rulesNew")))
                 .setView(box)
@@ -376,7 +375,7 @@ public class RulesActivity extends Activity {
     /** 浏览：Termux 二进制清单（camctl binlist 生成）/ 本地文件 */
     private void browseFor(final EditText addr) {
         String[] src = {L.t("rulesBrowseTermux"), L.t("rulesBrowseLocal")};
-        new AlertDialog.Builder(this)
+        new ObsDialog(this)
                 .setTitle(L.t("rulesBrowse"))
                 .setItems(src, new DialogInterface.OnClickListener() {
                     @Override
@@ -492,7 +491,7 @@ public class RulesActivity extends Activity {
             dirs.add(Boolean.valueOf(isDir));
         }
         final String[] items = names.toArray(new String[names.size()]);
-        new AlertDialog.Builder(this)
+        new ObsDialog(this)
                 .setTitle(path)
                 .setItems(items, new DialogInterface.OnClickListener() {
                     @Override
@@ -530,7 +529,7 @@ public class RulesActivity extends Activity {
                 if (t.length() > 0) names.add(t);
             }
             final String[] items = names.toArray(new String[names.size()]);
-            new AlertDialog.Builder(this)
+            new ObsDialog(this)
                     .setTitle(L.t("rulesBrowseTermux") + " (" + items.length + ")")
                     .setItems(items, new DialogInterface.OnClickListener() {
                         @Override
@@ -562,7 +561,7 @@ public class RulesActivity extends Activity {
             names[i + 1] = fs[i].isDirectory() ? fs[i].getName() + "/" : fs[i].getName();
         }
         final File[] dirs = fs;
-        new AlertDialog.Builder(this)
+        new ObsDialog(this)
                 .setTitle(path)
                 .setItems(names, new DialogInterface.OnClickListener() {
                     @Override

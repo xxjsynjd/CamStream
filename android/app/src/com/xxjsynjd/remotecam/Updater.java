@@ -1,7 +1,6 @@
 package com.xxjsynjd.remotecam;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.app.DownloadManager;
 import android.content.Context;
 import android.content.DialogInterface;
@@ -177,7 +176,7 @@ public final class Updater {
             m.append("\n").append(notes.trim()).append("\n");
         }
 
-        AlertDialog.Builder b = new AlertDialog.Builder(act);
+        ObsDialog b = new ObsDialog(act);
         b.setTitle(L.t("availTitle"));
 
         /* 正文改成滚动文本：外层 ScrollView，内层 TextView 自己也能滚动（长按可选中复制） */

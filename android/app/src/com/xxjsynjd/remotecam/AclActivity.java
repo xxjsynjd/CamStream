@@ -1,7 +1,6 @@
 package com.xxjsynjd.remotecam;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.DialogInterface;
 import android.graphics.Color;
 import android.os.Bundle;
@@ -121,7 +120,7 @@ public class AclActivity extends Activity {
         final String[] items = {
                 L.t("aclSetAllow"), L.t("aclSetDeny"), L.t("aclRemove"), L.t("cancel")
         };
-        new AlertDialog.Builder(this)
+        new ObsDialog(this)
                 .setTitle(key)
                 .setItems(items, new DialogInterface.OnClickListener() {
                     @Override
@@ -137,7 +136,7 @@ public class AclActivity extends Activity {
     }
 
     private void confirmClear() {
-        new AlertDialog.Builder(this)
+        new ObsDialog(this)
                 .setTitle(L.t("aclClearAll"))
                 .setMessage(L.t("aclClearConfirm"))
                 .setPositiveButton(L.t("ok"), new DialogInterface.OnClickListener() {
