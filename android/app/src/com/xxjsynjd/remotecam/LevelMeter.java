@@ -91,7 +91,12 @@ public class LevelMeter extends View {
         int w = (int) (dp * (vertical ? 42 : 156));
         int h = (int) (dp * (vertical ? 200 : 40));
         int wm = MeasureSpec.getMode(wSpec), hm = MeasureSpec.getMode(hSpec);
-        if (wm == MeasureSpec.EXACTLY) w = MeasureSpec.getSize(wSpec);
+        if (wm == MeasureSpec.EXACTLY) {
+            w = MeasureSpec.getSize(wSpec);
+        } else if (!vertical && wm == MeasureSpec.AT_MOST) {
+            /* OBS 的横表是铺满整块面板宽度的，不是固定一小截 */
+            w = Math.max(MeasureSpec.getSize(wSpec), (int) (dp * 80));
+        }
         if (hm == MeasureSpec.EXACTLY) h = MeasureSpec.getSize(hSpec);
         setMeasuredDimension(w, h);
     }

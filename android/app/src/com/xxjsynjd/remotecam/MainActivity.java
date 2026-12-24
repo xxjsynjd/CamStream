@@ -808,8 +808,17 @@ public class MainActivity extends Activity {
         LinearLayout host = new LinearLayout(this);
         host.setOrientation(v ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
         host.setGravity(android.view.Gravity.TOP);
-        host.addView(audioColumn(AudioBus.MIC));
-        host.addView(audioColumn(AudioBus.PLAYER));
+        View micCol = audioColumn(AudioBus.MIC);
+        View plCol = audioColumn(AudioBus.PLAYER);
+        if (!v) {
+            /* 横表铺满：两块都占满宽度，上下叠 */
+            micCol.setLayoutParams(new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+            plCol.setLayoutParams(new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        }
+        host.addView(micCol);
+        host.addView(plCol);
         if (!v) return host;
         android.widget.HorizontalScrollView hsv = new android.widget.HorizontalScrollView(this);
         hsv.setHorizontalScrollBarEnabled(false);
@@ -835,7 +844,9 @@ public class MainActivity extends Activity {
         LevelMeter meter = new LevelMeter(this, src);
         meter.setVertical(bus.meterVertical());
         LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                bus.meterVertical() ? LinearLayout.LayoutParams.WRAP_CONTENT
+                        : LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
         mlp.topMargin = (int) (dp * 4);
         meter.setLayoutParams(mlp);
         col.addView(meter);
