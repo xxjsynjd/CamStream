@@ -56,19 +56,22 @@ public class MixIcon extends View {
 
     @Override
     protected void onMeasure(int wSpec, int hSpec) {
-        /* 缩到 46×34：并排两列时占宽更小，固定宽度也不会被父容器压半截 */
+        /* 46×34，但父容器给的上限更小时要跟着缩（AT_MOST 不能硬顶 46，否则会被父边界切一半） */
         int w = (int) (dp * 46);
         int h = (int) (dp * 34);
         int wm = MeasureSpec.getMode(wSpec), hm = MeasureSpec.getMode(hSpec);
         if (wm == MeasureSpec.EXACTLY) w = MeasureSpec.getSize(wSpec);
+        else if (wm == MeasureSpec.AT_MOST) w = Math.min(w, Math.max(MeasureSpec.getSize(wSpec), (int) (dp * 30)));
         if (hm == MeasureSpec.EXACTLY) h = MeasureSpec.getSize(hSpec);
+        else if (hm == MeasureSpec.AT_MOST) h = Math.min(h, Math.max(MeasureSpec.getSize(hSpec), (int) (dp * 24)));
         setMeasuredDimension(w, h);
     }
 
     @Override
     protected void onDraw(Canvas cv) {
         float w = getWidth(), h = getHeight();
-        bg.set(1 * dp, 1 * dp, w - 1 * dp, h - 1 * dp);
+        float pad = Math.min(w, h) * 0.04f;      /* 留一点内边距，别让描边贴着边界 */
+        bg.set(pad, pad, w - pad, h - pad);
         p.setStyle(Paint.Style.FILL);
         p.setColor(on ? C_ON_BG : C_OFF_BG);
         cv.drawRoundRect(bg, 10 * dp, 10 * dp, p);
@@ -80,7 +83,7 @@ public class MixIcon extends View {
         p.setStrokeCap(Paint.Cap.ROUND);
 
         float cx = w / 2f, cy = h / 2f;
-        float s = Math.min(w, h) * 0.30f;             /* 图标基准尺寸 */
+        float s = Math.min(w, h) * 0.27f;             /* 图标基准尺寸（略收，保证不顶边） */
 
         if (type == OUT) {
             /* 喇叭：矩形腔体 + 张开的喇叭口 + 两道声波 */

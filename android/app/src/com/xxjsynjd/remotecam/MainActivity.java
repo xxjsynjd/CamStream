@@ -897,6 +897,9 @@ public class MainActivity extends Activity {
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
             mlp.topMargin = (int) (dp * 4);
             meter.setLayoutParams(mlp);
+            LinearLayout.LayoutParams brp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            btnRow.setLayoutParams(brp);
             col.addView(meter);
             col.addView(btnRow);
             col.addView(db);
@@ -907,7 +910,7 @@ public class MainActivity extends Activity {
             mid.setGravity(android.view.Gravity.CENTER_VERTICAL);
 
             LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                    (int) (dp * 96), LinearLayout.LayoutParams.WRAP_CONTENT);
             btnRow.setLayoutParams(blp);
             mid.addView(btnRow);
 
