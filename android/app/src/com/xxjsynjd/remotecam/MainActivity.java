@@ -791,18 +791,30 @@ public class MainActivity extends Activity {
         title.setPadding(0, pad, 0, pad / 2);
         root.addView(title);
 
-        /* 照 OBS 混音器那样：每个音源一列竖表，横向并排；表拉得高，横向放不下就左右滑 */
-        android.widget.HorizontalScrollView hsv = new android.widget.HorizontalScrollView(this);
-        hsv.setHorizontalScrollBarEnabled(false);
-        LinearLayout strip = new LinearLayout(this);
-        strip.setOrientation(LinearLayout.HORIZONTAL);
-        strip.setGravity(android.view.Gravity.TOP);
-        strip.addView(audioColumn(AudioBus.MIC));
-        strip.addView(audioColumn(AudioBus.PLAYER));
-        hsv.addView(strip);
-        root.addView(hsv);
+        /* 竖表：每个音源一列、左右并排（OBS 混音器那样），放不下就左右滑；
+           横表：一条本来就宽，两个源上下叠，别硬塞成一排 */
+        audioWrap = new LinearLayout(this);
+        audioWrap.setOrientation(LinearLayout.VERTICAL);
+        audioWrap.addView(buildMeterArea());
+        root.addView(audioWrap);
 
         root.addView(mixerRow());        /* 所有音源最后面才是高级混音器入口 */
+    }
+
+    private LinearLayout audioWrap;
+
+    private View buildMeterArea() {
+        boolean v = AudioBus.get().meterVertical();
+        LinearLayout host = new LinearLayout(this);
+        host.setOrientation(v ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        host.setGravity(android.view.Gravity.TOP);
+        host.addView(audioColumn(AudioBus.MIC));
+        host.addView(audioColumn(AudioBus.PLAYER));
+        if (!v) return host;
+        android.widget.HorizontalScrollView hsv = new android.widget.HorizontalScrollView(this);
+        hsv.setHorizontalScrollBarEnabled(false);
+        hsv.addView(host);
+        return hsv;
     }
 
     private View audioColumn(final int src) {
@@ -907,8 +919,11 @@ public class MainActivity extends Activity {
             @Override public void onClick(View v) {
                 boolean nv = !AudioBus.get().meterVertical();
                 AudioBus.get().setMeterVertical(nv);
-                if (meterMic != null) meterMic.setVertical(nv);
-                if (meterPl != null) meterPl.setVertical(nv);
+                /* 竖表并排、横表上下叠，两种摆法不一样，整块重建最省事也最不容易错 */
+                if (audioWrap != null) {
+                    audioWrap.removeAllViews();
+                    audioWrap.addView(buildMeterArea());
+                }
             }
         });
         row.addView(meterIc);
