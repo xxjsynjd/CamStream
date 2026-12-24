@@ -5,3 +5,13 @@ harmonyos/build/
 harmonyos/.hvigor/
 harmonyos/oh_modules/
 entry/src/main/resources/rawfile/server.key
+
+# 构建中间产物
+android/build/
+android/out/
+dist/debug/
+obs-plugin/winbuild/rc.o
+
+# 签名密钥（不入库）
+android/app/assets/server.p12
+android/camstream.keystore
