@@ -1,6 +1,7 @@
 package com.xxjsynjd.remotecam;
 
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
@@ -8,20 +9,19 @@ import android.graphics.RectF;
 import android.view.View;
 
 /**
- * OBS 同款电平表（照 frontend/components/VolumeMeter.cpp 的绘制逻辑移植，竖向版，
- * 就是 OBS 音频混音器里那个样子）：
+ * OBS 同款电平表（照 frontend/components/VolumeMeter.cpp 移植，竖向，就是混音器里那个样子）。
  *
- *   · 两根声道条并排，整条先铺三层暗色底（-60…-20 绿 / -20…-9 黄 / -9…0 红），
- *     再按当前电平把亮色盖上去 —— OBS 是先画 backgroundCache 再画前景条
- *   · 刻度每 6 dB 一个，右边写数字 0、-6、-12 … -60（OBS 的 TICK_DB_INTERVAL）
- *   · 峰值条 ≥ 0 dB 时整条爆表红，红 1 秒（CLIP_FLASH_DURATION_MS）
- *   · 峰值保持线保持 20 秒；有效电平线 300 ms 积分
- *   · 底部 3 px 输入指示，按输入峰值落点取色
- * 立体声两个声道分开画，爆表只红那一条。
+ * 两遍绘制，跟 OBS 一模一样：
+ *   ① backgroundCache：整条铺三层暗色分段（-60…-20 暗绿、-20…-9 暗黄、-9…0 暗红）、
+ *      每 6 dB 的刻度和数字 0、-6 … -60 —— 预渲染成一张位图，尺寸/禁用色变了才重画；
+ *   ② paintEvent 每帧只在这张底图上盖亮条、峰值保持线、有效电平线、底部输入指示。
+ * 刷新节奏也照 OBS：它用一只 PreciseTimer 16 ms（约 60 fps）驱动所有表。
+ *
+ * 爆表：峰值 ≥ 0 dB 时整条亮红，红 1 秒（CLIP_FLASH_DURATION_MS）；两个声道分开画，只红那一条。
  */
 public class LevelMeter extends View {
 
-    /* OBS 的配色分「暗底」和「亮条」两套：底是整条铺满的分段色 */
+    /* OBS 的配色分「暗底」和「亮条」两套 */
     private static final int BG_NOMINAL = Color.rgb(0x1B, 0x40, 0x27);
     private static final int BG_WARNING = Color.rgb(0x40, 0x38, 0x1B);
     private static final int BG_ERROR = Color.rgb(0x40, 0x1F, 0x1F);
@@ -43,6 +43,9 @@ public class LevelMeter extends View {
     private final float dp;
     private AudioBus bus;
 
+    private Bitmap bgCache;
+    private boolean cacheDim = true;
+
     public LevelMeter(Context c, int src) {
         super(c);
         this.src = src;
@@ -59,45 +62,55 @@ public class LevelMeter extends View {
 
     @Override
     protected void onMeasure(int wSpec, int hSpec) {
-        int w = (int) (dp * 46);
-        int h = (int) (dp * 96);
-        setMeasuredDimension(w, h);
+        setMeasuredDimension((int) (dp * 46), (int) (dp * 96));
     }
 
-    @Override
-    protected void onDraw(Canvas cv) {
-        AudioBus b = bus();
-        boolean clip = b.snapshot(src, lv);
-        boolean dim = !b.isOutput(src) || b.isMuted(src);
+    private boolean lastClip;
 
-        float indicator = 3 * dp;                 /* 底部输入指示（OBS INDICATOR_THICKNESS） */
-        float barW = 9 * dp;
-        float barGap = 1 * dp;
-        float tickW = 4 * dp;
-        float labelW = 20 * dp;
+    /** 上一帧的峰值（dB，取两声道大的那个），给右边的数字用，避免再算一遍弹道 */
+    public float peakDb() { return Math.max(lv[0], lv[1]); }
 
-        float bottom = getHeight() - indicator - 2 * dp;
-        float top = 1 * dp;
-        float len = bottom - top;
+    public boolean lastClip() { return lastClip; }
+
+    /** UI 定时器每帧调这个：只有「禁用色」变了才丢底图重画 */
+    public void refresh() {
+        boolean dim = !bus().isOutput(src) || bus().isMuted(src);
+        if (dim != cacheDim) {
+            cacheDim = dim;
+            bgCache = null;
+        }
+        invalidate();
+    }
+
+    private void buildBackgroundCache() {
+        int w = getWidth(), h = getHeight();
+        if (w <= 0 || h <= 0) return;
+        if (bgCache != null && bgCache.getWidth() == w && bgCache.getHeight() == h) return;
+
+        bgCache = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        Canvas cv = new Canvas(bgCache);
+
+        float barW = 9 * dp, barGap = 1 * dp, tickW = 4 * dp;
         float barsLeft = 0.5f * dp;
         float barsRight = barsLeft + barW * 2 + barGap;
         float tickX = barsRight + 1 * dp;
         float labelX = tickX + tickW;
+        float indicator = 3 * dp;
+        float bottom = h - indicator - 2 * dp;
+        float top = 1 * dp;
+        float len = bottom - top;
 
-        int bgNominal = dim ? BG_NOMINAL_OFF : BG_NOMINAL;
-        int bgWarning = dim ? BG_WARNING_OFF : BG_WARNING;
-        int bgError = dim ? BG_ERROR_OFF : BG_ERROR;
-        int fgNominal = dim ? FG_OFF : FG_NOMINAL;
-        int fgWarning = dim ? FG_OFF : FG_WARNING;
-        int fgError = dim ? FG_OFF : FG_ERROR;
+        int bgNominal = cacheDim ? BG_NOMINAL_OFF : BG_NOMINAL;
+        int bgWarning = cacheDim ? BG_WARNING_OFF : BG_WARNING;
+        int bgError = cacheDim ? BG_ERROR_OFF : BG_ERROR;
 
         float warnY = top + len * (1f - (1f + AudioBus.WARN_DB / AudioBus.MIN_DB));
         float errY = top + len * (1f - (1f + AudioBus.ERR_DB / AudioBus.MIN_DB));
 
-        /* ---- 1. 整条铺暗色三段（OBS 的 backgroundCache） ---- */
+        /* 三层暗色分段：垫满整条 */
+        p.setStyle(Paint.Style.FILL);
         for (int c = 0; c < 2; c++) {
             float x = barsLeft + c * (barW + barGap);
-            p.setStyle(Paint.Style.FILL);
             p.setColor(bgError);
             rect.set(x, top, x + barW, bottom);
             cv.drawRect(rect, p);
@@ -109,20 +122,44 @@ public class LevelMeter extends View {
             cv.drawRect(rect, p);
         }
 
-        /* ---- 2. 刻度：每 6 dB 一根 2 px 线 + 数字（OBS 从 0 到 -60） ---- */
-        p.setStyle(Paint.Style.STROKE);
-        p.setStrokeWidth(1f);
+        /* 刻度 + 数字（0 到 -60，每 6 dB） */
         p.setColor(TICK_COLOR);
         for (int db = 0; db >= AudioBus.MIN_DB; db -= 6) {
             float y = top + len * (1f - (1f + db / AudioBus.MIN_DB));
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(1f);
             cv.drawLine(tickX, y, tickX + tickW, y, p);
             p.setStyle(Paint.Style.FILL);
             p.setTextAlign(Paint.Align.LEFT);
             cv.drawText(String.valueOf(db), labelX, y + 2.6f * dp, p);
-            p.setStyle(Paint.Style.STROKE);
         }
+    }
 
-        /* ---- 3. 前景亮条 + 峰值保持线 + 有效电平线 ---- */
+    @Override
+    protected void onDraw(Canvas cv) {
+        buildBackgroundCache();
+        if (bgCache != null) cv.drawBitmap(bgCache, 0, 0, null);
+
+        AudioBus b = bus();
+        boolean clip = b.snapshot(src, lv);
+        lastClip = clip;
+        boolean dim = !b.isOutput(src) || b.isMuted(src);
+
+        float barW = 9 * dp, barGap = 1 * dp;
+        float barsLeft = 0.5f * dp;
+        float indicator = 3 * dp;
+        float bottom = getHeight() - indicator - 2 * dp;
+        float top = 1 * dp;
+        float len = bottom - top;
+
+        int fgNominal = dim ? FG_OFF : FG_NOMINAL;
+        int fgWarning = dim ? FG_OFF : FG_WARNING;
+        int fgError = dim ? FG_OFF : FG_ERROR;
+
+        float warnY = top + len * (1f - (1f + AudioBus.WARN_DB / AudioBus.MIN_DB));
+        float errY = top + len * (1f - (1f + AudioBus.ERR_DB / AudioBus.MIN_DB));
+
+        p.setStyle(Paint.Style.FILL);
         for (int c = 0; c < 2; c++) {
             float x = barsLeft + c * (barW + barGap);
             float peak = lv[c];
@@ -130,24 +167,19 @@ public class LevelMeter extends View {
             float mag = lv[4 + c];
 
             if (clip) {
-                p.setStyle(Paint.Style.FILL);
                 p.setColor(FG_CLIP);
                 rect.set(x, top, x + barW, bottom);
                 cv.drawRect(rect, p);
             } else {
                 float peakY = top + len * (1f - (1f + peak / AudioBus.MIN_DB));
-                p.setStyle(Paint.Style.FILL);
-                /* 绿：底 → -20 dB */
                 p.setColor(fgNominal);
                 rect.set(x, Math.max(peakY, warnY), x + barW, bottom);
                 cv.drawRect(rect, p);
-                /* 黄：-20 → -9 dB */
                 if (peakY < warnY) {
                     p.setColor(fgWarning);
                     rect.set(x, Math.max(peakY, errY), x + barW, warnY);
                     cv.drawRect(rect, p);
                 }
-                /* 红：-9 → 0 dB */
                 if (peakY < errY) {
                     p.setColor(fgError);
                     rect.set(x, peakY, x + barW, errY);
@@ -155,17 +187,15 @@ public class LevelMeter extends View {
                 }
             }
 
-            /* 峰值保持线：3 px，落哪一档用哪一档的颜色 */
+            /* 峰值保持线（3 px） */
             float holdY = top + len * (1f - (1f + hold / AudioBus.MIN_DB));
             if (holdY < bottom - 3 * dp) {
-                int hc = AudioBus.peakColor(hold, fgNominal, fgWarning, fgError, FG_CLIP);
-                p.setStyle(Paint.Style.FILL);
-                p.setColor(hc);
+                p.setColor(AudioBus.peakColor(hold, fgNominal, fgWarning, fgError, FG_CLIP));
                 rect.set(x, holdY - 1.5f * dp, x + barW, holdY + 1.5f * dp);
                 cv.drawRect(rect, p);
             }
 
-            /* 有效电平线（OBS magnitudeColor） */
+            /* 有效电平线 */
             float magY = top + len * (1f - (1f + mag / AudioBus.MIN_DB));
             if (magY < bottom - 3 * dp) {
                 p.setColor(dim ? Color.rgb(0x55, 0x5B, 0x66) : MAG_COLOR);
@@ -174,12 +204,10 @@ public class LevelMeter extends View {
             }
         }
 
-        /* ---- 4. 底部输入指示（OBS 的 input indicator） ---- */
+        /* 底部输入指示：按输入峰值落点取色 */
         float inDb = Math.max(lv[2], lv[3]);
-        int ic = AudioBus.peakColor(inDb, fgNominal, fgWarning, fgError, FG_CLIP);
-        p.setStyle(Paint.Style.FILL);
-        p.setColor(ic);
-        rect.set(barsLeft, getHeight() - indicator, barsRight, getHeight());
+        p.setColor(AudioBus.peakColor(inDb, fgNominal, fgWarning, fgError, FG_CLIP));
+        rect.set(barsLeft, getHeight() - indicator, barsLeft + barW * 2 + barGap, getHeight());
         cv.drawRect(rect, p);
     }
 }

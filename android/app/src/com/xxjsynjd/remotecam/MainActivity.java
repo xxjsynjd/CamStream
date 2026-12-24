@@ -903,21 +903,27 @@ public class MainActivity extends Activity {
         if (monPl != null) monPl.setOn(bus.isMonitor(AudioBus.PLAYER));
     }
 
+    /* 刷新节奏照 OBS：它是一只 16 ms 的 PreciseTimer 驱动所有表（约 60 fps），
+       50 ms 那种 20 fps 看着就是一跳一跳的 */
+    private int audioTickN;
+
     private final Runnable audioTick = new Runnable() {
         @Override public void run() {
-            if (meterMic != null) meterMic.invalidate();
-            if (meterPl != null) meterPl.invalidate();
-            if (dbMic != null) dbMic.setText(dbLabel(AudioBus.MIC));
-            if (dbPl != null) dbPl.setText(dbLabel(AudioBus.PLAYER));
-            if (audioTickOn) audioTicker.postDelayed(this, 50);
+            if (meterMic != null) meterMic.refresh();
+            if (meterPl != null) meterPl.refresh();
+            /* 数字没必要 60 fps 刷，约每 64 ms 一次，省掉 setText 的布局开销 */
+            if ((++audioTickN & 3) == 0) {
+                if (dbMic != null) dbMic.setText(dbLabel(meterMic));
+                if (dbPl != null) dbPl.setText(dbLabel(meterPl));
+            }
+            if (audioTickOn) audioTicker.postDelayed(this, 16);
         }
     };
 
-    private String dbLabel(int src) {
-        float[] v = new float[6];
-        boolean clip = AudioBus.get().snapshot(src, v);
-        if (clip) return "CLIP";
-        float peak = Math.max(v[0], v[1]);
+    private String dbLabel(LevelMeter m) {
+        if (m == null) return "";
+        if (m.lastClip()) return "CLIP";
+        float peak = m.peakDb();
         if (peak <= AudioBus.MIN_DB + 0.01f) return "-∞ dB";
         return String.format(java.util.Locale.US, "%.1f dB", peak);
     }

@@ -384,8 +384,8 @@ public final class AudioBus {
             }, "cam-monitor");
             mixThread.setDaemon(true);
             mixThread.start();
-            DiagLog.log("监听：已开启（" + RATE + "Hz 双声道，缓冲 " + bufBytes
-                    + " 字节，一次性写 40 ms）");
+            DiagLog.log("监听：已开启（" + RATE + "Hz 双声道，AudioTrack 缓冲 " + bufBytes
+                    + " 字节，20 ms 一块，起步垫 120 ms）");
         } catch (Throwable t) {
             DiagLog.log("监听：开启失败 " + t);
             track = null;
@@ -411,7 +411,7 @@ public final class AudioBus {
     private volatile long monUnderrun;
 
     private void mixLoop() {
-        final int frames = 1920;                   /* 40 ms 一块，少醒几次 */
+        final int frames = 960;                    /* 20 ms 一块，与生产端颗粒对齐 */
         short[] mix = new short[frames * CH];
         short[] tmp = new short[frames * CH];
         long lastLog = System.currentTimeMillis();
@@ -421,9 +421,9 @@ public final class AudioBus {
             java.util.Arrays.fill(mix, (short) 0);
             for (int s = 0; s < SRC_COUNT; s++) {
                 if (!monOn[s] || muted[s]) continue;
-                /* 同步偏移之外再压 60 ms 起步缓冲：生产端一拍一拍来，消费端差一点就空转出静音，
-                   听感上就是「一顿一顿」。这 60 ms 就是抗抖动的垫子。 */
-                int delay = (syncMs[s] + 60) * RATE / 1000;
+                /* 同步偏移之外再压 120 ms 起步缓冲：生产端一拍一拍来，消费端差一点就空转出静音，
+                   听感上就是「一顿一顿」。这 120 ms 是抗抖动的垫子。 */
+                int delay = (syncMs[s] + 120) * RATE / 1000;
                 int got = monRing[s].read(tmp, frames, delay);
                 if (got <= 0) {
                     monUnderrun++;
@@ -465,26 +465,37 @@ public final class AudioBus {
     /** 一路音源的监听环形缓冲（3 秒，够 2 秒同步偏移用），带延迟读取 */
     private static final class Mon {
         private final short[] buf = new short[RATE * 3 * CH];
-        private long w, r;
+        private long w;                        /* 已写入的总样本数 */
+        private long r = -1;                   /* 读取游标（绝对位置），-1 = 还没起读 */
+        private long delay;                    /* 起读时要跳过的延迟样本数 */
 
         synchronized void write(short[] a, int len) {
             for (int i = 0; i < len; i++) buf[(int) ((w + i) % buf.length)] = a[i];
             w += len;
-            if (w - r > buf.length) r = w - buf.length;
+            if (r >= 0 && w - r > buf.length) r = w - buf.length;   /* 落后太多就丢旧的 */
             notifyAll();
         }
 
+        /**
+         * 读一块。游标模型：起读时把游标定在 w - delay - need，之后就一路往前推；
+         * 欠载时把游标贴回最新（不原地干等），避免越积越晚、听着像一顿一顿。
+         */
         synchronized int read(short[] dst, int frames, int delaySamples) {
             int need = frames * CH;
-            long want = w - delaySamples - need;
-            if (want < 0) return 0;
-            if (want < r) want = r;
-            if (w - want < need) return 0;
-            for (int i = 0; i < need; i++) dst[i] = buf[(int) ((want + i) % buf.length)];
-            r = want + need;
+            delay = delaySamples;
+            if (r < 0 || r > w) r = Math.max(0, w - delay - need);
+            if (w - need < r) {
+                /* 没攒够：游标贴回最新可读位置，下次接着读最新的 */
+                r = Math.max(r, w - need);
+                if (r < 0) r = 0;
+                return 0;
+            }
+            for (int i = 0; i < need; i++) dst[i] = buf[(int) ((r + i) % buf.length)];
+            r += need;
+            if (r > w) r = w;
             return need;
         }
 
-        synchronized void clear() { r = w; }
+        synchronized void clear() { r = -1; }
     }
 }
