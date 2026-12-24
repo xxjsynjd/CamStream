@@ -7,6 +7,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
+import android.view.MotionEvent;
 import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
@@ -28,6 +29,8 @@ public class MainActivity extends Activity {
     private TextView playTime;
     private SliderBar posBar;
     private Fader faderMic, faderPl;
+    /* 长按弹菜单用：记下手指按在哪，菜单左上角就钉在那一点 */
+    private float lpX, lpY;
     private TextView gainMic, gainPl;
     private Button playBtn;
     private final android.os.Handler ticker = new android.os.Handler(android.os.Looper.getMainLooper());
@@ -977,6 +980,17 @@ public class MainActivity extends Activity {
             col.addView(db);
         }
 
+        col.setOnTouchListener(new View.OnTouchListener() {
+            @Override public boolean onTouch(View v, MotionEvent e) {
+                int a = e.getActionMasked();
+                if (a == MotionEvent.ACTION_DOWN || a == MotionEvent.ACTION_MOVE) {
+                    lpX = e.getRawX();
+                    lpY = e.getRawY();
+                }
+                return false;
+            }
+        });
+
         final int srcF = src;
         col.setOnLongClickListener(new View.OnLongClickListener() {
             @Override public boolean onLongClick(View v) {
@@ -1002,55 +1016,57 @@ public class MainActivity extends Activity {
         audioWrap.addView(buildMeterArea());
     }
 
-    /** 轨道上下文菜单（长按轨道）：隐藏 / 显示本轨、锁定 / 解锁音量 */
+    /** 轨道上下文菜单（长按轨道）：隐藏 / 显示本轨、锁定 / 解锁音量；菜单左上角钉在手指按下的点 */
     private void showTrackMenu(View anchor, final int src) {
         final AudioBus bus = AudioBus.get();
-        android.widget.PopupMenu pm = new android.widget.PopupMenu(this, anchor);
-        pm.getMenu().add(0, 1, 0, bus.isHidden(src) ? L.t("showTrack") : L.t("hideTrack"));
-        pm.getMenu().add(0, 2, 1, bus.isLocked(src) ? L.t("unlockVol") : L.t("lockVol"));
-        pm.setOnMenuItemClickListener(new android.widget.PopupMenu.OnMenuItemClickListener() {
-            @Override public boolean onMenuItemClick(android.view.MenuItem item) {
-                if (item.getItemId() == 1) {
+        java.util.List<MixerPopup.Item> items = new java.util.ArrayList<MixerPopup.Item>();
+        items.add(new MixerPopup.Item(1, bus.isHidden(src) ? L.t("showTrack") : L.t("hideTrack")));
+        items.add(new MixerPopup.Item(2, bus.isLocked(src) ? L.t("unlockVol") : L.t("lockVol")));
+        MixerPopup.show(this, anchor, lpX, lpY, items, new MixerPopup.OnPick() {
+            @Override public void onPick(int id) {
+                if (id == 1) {
                     bus.setHidden(src, !bus.isHidden(src));
                     rebuildAudio();
-                } else if (item.getItemId() == 2) {
+                } else if (id == 2) {
                     bus.setLocked(src, !bus.isLocked(src));
                     rebuildAudio();
                 }
-                return true;
             }
-        });
-        pm.show();
+        }, null);
     }
 
-    /** 所有轨道下面的「选项」按钮：子菜单里列出被隐藏的轨道，点一下放回来 */
-    private void showMixerOptions(View anchor) {
+    /** 所有轨道下面的「选项」按钮：一级菜单里挂「显示隐藏轨道」子菜单，二级才列出被隐藏的轨道 */
+    private void showMixerOptions(final View anchor) {
+        int[] loc = new int[2];
+        anchor.getLocationOnScreen(loc);
+        java.util.List<MixerPopup.Item> items = new java.util.ArrayList<MixerPopup.Item>();
+        items.add(new MixerPopup.Item(100, L.t("showHidden"), true, true));
+        MixerPopup.show(this, anchor, loc[0], loc[1] + anchor.getHeight(), items, null,
+                new MixerPopup.OnSub() {
+                    @Override public void onSub(int id, float x, float y) {
+                        if (id == 100) showHiddenTracks(anchor, x, y);
+                    }
+                });
+    }
+
+    private void showHiddenTracks(View anchor, float x, float y) {
         final AudioBus bus = AudioBus.get();
-        android.widget.PopupMenu pm = new android.widget.PopupMenu(this, anchor);
-        android.view.SubMenu sub = pm.getMenu().addSubMenu(0, 100, 0, L.t("showHidden"));
-        boolean any = false;
+        java.util.List<MixerPopup.Item> items = new java.util.ArrayList<MixerPopup.Item>();
         for (int i = 0; i < AudioBus.SRC_COUNT; i++) {
             if (bus.isHidden(i)) {
-                sub.add(0, 200 + i, i, i == AudioBus.MIC ? L.t("srcMic") : L.t("srcPlayer"));
-                any = true;
+                items.add(new MixerPopup.Item(200 + i,
+                        i == AudioBus.MIC ? L.t("srcMic") : L.t("srcPlayer")));
             }
         }
-        if (!any) {
-            android.view.MenuItem none = sub.add(0, 999, 0, L.t("noHidden"));
-            none.setEnabled(false);
-        }
-        pm.setOnMenuItemClickListener(new android.widget.PopupMenu.OnMenuItemClickListener() {
-            @Override public boolean onMenuItemClick(android.view.MenuItem item) {
-                int id = item.getItemId();
+        if (items.isEmpty()) items.add(new MixerPopup.Item(999, L.t("noHidden"), false, false));
+        MixerPopup.show(this, anchor, x, y, items, new MixerPopup.OnPick() {
+            @Override public void onPick(int id) {
                 if (id >= 200 && id < 200 + AudioBus.SRC_COUNT) {
                     bus.setHidden(id - 200, false);
                     rebuildAudio();
-                    return true;
                 }
-                return false;
             }
-        });
-        pm.show();
+        }, null);
     }
 
     private View mixerRow() {
