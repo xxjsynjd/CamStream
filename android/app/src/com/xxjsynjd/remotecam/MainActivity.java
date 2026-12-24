@@ -841,15 +841,9 @@ public class MainActivity extends Activity {
         name.setTextSize(12);
         col.addView(name);
 
+        final boolean vert = bus.meterVertical();
         LevelMeter meter = new LevelMeter(this, src);
-        meter.setVertical(bus.meterVertical());
-        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
-                bus.meterVertical() ? LinearLayout.LayoutParams.WRAP_CONTENT
-                        : LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT);
-        mlp.topMargin = (int) (dp * 4);
-        meter.setLayoutParams(mlp);
-        col.addView(meter);
+        meter.setVertical(vert);
 
         TextView db = new TextView(this);
         db.setTextColor(Color.parseColor("#8A93A0"));
@@ -860,8 +854,6 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         dlp.topMargin = (int) (dp * 2);
         db.setLayoutParams(dlp);
-        col.addView(db);
-
         LinearLayout btnRow = new LinearLayout(this);
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
         btnRow.setGravity(android.view.Gravity.CENTER);
@@ -892,7 +884,40 @@ public class MainActivity extends Activity {
             }
         });
         btnRow.addView(monIc);
-        col.addView(btnRow);
+
+        if (vert) {
+            /* 竖表：按钮放在表最低的那一侧（下方），完整摆在表宽里，不被裁 */
+            LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            mlp.topMargin = (int) (dp * 4);
+            meter.setLayoutParams(mlp);
+            col.addView(meter);
+            col.addView(btnRow);
+            col.addView(db);
+        } else {
+            /* 横表：最低的一侧是左边（0 dB 在右、-60 dB 在左），按钮就摆表左边一排 */
+            LinearLayout mid = new LinearLayout(this);
+            mid.setOrientation(LinearLayout.HORIZONTAL);
+            mid.setGravity(android.view.Gravity.CENTER_VERTICAL);
+
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            btnRow.setLayoutParams(blp);
+            mid.addView(btnRow);
+
+            LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            mlp.leftMargin = (int) (dp * 6);
+            meter.setLayoutParams(mlp);
+            mid.addView(meter);
+
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            rlp.topMargin = (int) (dp * 4);
+            mid.setLayoutParams(rlp);
+            col.addView(mid);
+            col.addView(db);
+        }
 
         if (src == AudioBus.MIC) {
             outMic = outIc; monMic = monIc; meterMic = meter; dbMic = db;
