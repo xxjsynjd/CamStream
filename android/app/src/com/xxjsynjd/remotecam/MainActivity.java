@@ -48,6 +48,13 @@ public class MainActivity extends Activity {
     private boolean playerPlaying;
     private boolean playerHasTrack;
 
+    /* 音频总线（输出/监听/电平表） */
+    private LevelMeter meterMic, meterPl;
+    private TextView dbMic, dbPl;
+    private MixIcon outMic, monMic, outPl, monPl;
+    private final android.os.Handler audioTicker = new android.os.Handler(android.os.Looper.getMainLooper());
+    private boolean audioTickOn;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -349,6 +356,10 @@ public class MainActivity extends Activity {
             @Override public void onStopTrackingTouch(SeekBar bar) { }
         });
         root.addView(volBar);
+
+        /* ---------------- 音频总线：每路音源的输出 / 监听 + OBS 同款电平表 ---------------- */
+        AudioBus.init(this);
+        buildAudioSection(root, pad);
 
         Button rescanBtn = new Button(this);
         rescanBtn.setText(L.t("rescanLib"));
@@ -765,11 +776,160 @@ public class MainActivity extends Activity {
     private boolean playerRunning() { return player != null && player.isPlayingNow(); }
     private String playerNowName() { return player == null ? "" : player.nowName(); }
 
+    /* ---------------- 音频区：每路音源的输出 / 监听 + OBS 同款电平表 ---------------- */
+
+    private void buildAudioSection(LinearLayout root, int pad) {
+        TextView title = new TextView(this);
+        title.setText(L.t("audioBus"));
+        title.setTextColor(Color.parseColor("#9AA3B2"));
+        title.setTextSize(13);
+        title.setPadding(0, pad, 0, pad / 2);
+        root.addView(title);
+
+        root.addView(audioRow(AudioBus.MIC));
+        root.addView(audioRow(AudioBus.PLAYER));
+        root.addView(mixerRow());        /* 所有音源最后面才是高级混音器入口 */
+    }
+
+    private View audioRow(final int src) {
+        final AudioBus bus = AudioBus.get();
+        float dp = getResources().getDisplayMetrics().density;
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        row.setPadding(0, (int) (dp * 3), 0, (int) (dp * 3));
+
+        final MixIcon outIc = new MixIcon(this, MixIcon.OUT);
+        outIc.setOn(bus.isOutput(src));
+        outIc.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                bus.setOutput(src, !bus.isOutput(src));
+                outIc.setOn(bus.isOutput(src));
+            }
+        });
+        row.addView(outIc);
+
+        final MixIcon monIc = new MixIcon(this, MixIcon.MON);
+        monIc.setOn(bus.isMonitor(src));
+        monIc.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                boolean on = !bus.isMonitor(src);
+                bus.setMonitor(src, on);
+                monIc.setOn(on);
+                if (on && src == AudioBus.MIC) {
+                    /* 真话实说：麦克风直接出声必然啸叫 */
+                    Toast.makeText(MainActivity.this, L.t("micMonitorWarn"),
+                            Toast.LENGTH_LONG).show();
+                }
+            }
+        });
+        row.addView(monIc);
+
+        LinearLayout mid = new LinearLayout(this);
+        mid.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        mlp.leftMargin = (int) (dp * 8);
+        mlp.rightMargin = (int) (dp * 6);
+        mid.setLayoutParams(mlp);
+
+        TextView name = new TextView(this);
+        name.setText(src == AudioBus.MIC ? L.t("srcMic") : L.t("srcPlayer"));
+        name.setTextColor(Color.parseColor("#DDDDDD"));
+        name.setTextSize(12);
+        mid.addView(name);
+
+        LevelMeter meter = new LevelMeter(this, src);
+        mid.addView(meter);
+
+        TextView db = new TextView(this);
+        db.setTextColor(Color.parseColor("#8A93A0"));
+        db.setTextSize(11);
+        db.setText("-∞ dB");
+        db.setGravity(android.view.Gravity.END);
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams((int) (dp * 62),
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        db.setLayoutParams(dlp);
+
+        row.addView(mid);
+        row.addView(db);
+
+        if (src == AudioBus.MIC) {
+            outMic = outIc; monMic = monIc; meterMic = meter; dbMic = db;
+        } else {
+            outPl = outIc; monPl = monIc; meterPl = meter; dbPl = db;
+        }
+        return row;
+    }
+
+    private View mixerRow() {
+        float dp = getResources().getDisplayMetrics().density;
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        row.setPadding(0, (int) (dp * 6), 0, 0);
+
+        final MixIcon ic = new MixIcon(this, MixIcon.MIXER);
+        ic.setOn(true);                       /* 它是入口不是开关，常亮 */
+        row.addView(ic);
+
+        TextView tv = new TextView(this);
+        tv.setText(L.t("advMixer"));
+        tv.setTextColor(Color.parseColor("#E5E7EB"));
+        tv.setTextSize(13);
+        tv.setPadding((int) (dp * 8), 0, 0, 0);
+        row.addView(tv);
+
+        View.OnClickListener open = new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                AudioAdvancedPanel.show(MainActivity.this, new Runnable() {
+                    @Override public void run() { refreshAudioIcons(); }
+                });
+            }
+        };
+        ic.setOnClickListener(open);
+        tv.setOnClickListener(open);
+        row.setOnClickListener(open);
+        return row;
+    }
+
+    /** 混音器里改完开关后，把主界面图标同步回来 */
+    private void refreshAudioIcons() {
+        AudioBus bus = AudioBus.get();
+        if (outMic != null) outMic.setOn(bus.isOutput(AudioBus.MIC));
+        if (monMic != null) monMic.setOn(bus.isMonitor(AudioBus.MIC));
+        if (outPl != null) outPl.setOn(bus.isOutput(AudioBus.PLAYER));
+        if (monPl != null) monPl.setOn(bus.isMonitor(AudioBus.PLAYER));
+    }
+
+    private final Runnable audioTick = new Runnable() {
+        @Override public void run() {
+            if (meterMic != null) meterMic.invalidate();
+            if (meterPl != null) meterPl.invalidate();
+            if (dbMic != null) dbMic.setText(dbLabel(AudioBus.MIC));
+            if (dbPl != null) dbPl.setText(dbLabel(AudioBus.PLAYER));
+            if (audioTickOn) audioTicker.postDelayed(this, 50);
+        }
+    };
+
+    private String dbLabel(int src) {
+        float[] v = new float[6];
+        boolean clip = AudioBus.get().snapshot(src, v);
+        if (clip) return "CLIP";
+        float peak = Math.max(v[0], v[1]);
+        if (peak <= AudioBus.MIN_DB + 0.01f) return "-∞ dB";
+        return String.format(java.util.Locale.US, "%.1f dB", peak);
+    }
+
+
     @Override
     protected void onPause() {
         super.onPause();
         tickOn = false;
         ticker.removeCallbacksAndMessages(null);
+        audioTickOn = false;
+        audioTicker.removeCallbacksAndMessages(null);
     }
 
     @Override
@@ -779,6 +939,7 @@ public class MainActivity extends Activity {
         updateUi();
         refreshSets();
         if (!tickOn) { tickOn = true; ticker.post(tick); }
+        if (!audioTickOn) { audioTickOn = true; audioTicker.post(audioTick); }
         if (sdStatusView != null) {
             boolean ok = DiagLog.canWriteSd();
             sdStatusView.setText((ok ? L.t("sdOk")

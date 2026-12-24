@@ -11,7 +11,8 @@ import java.util.ArrayDeque;
 /**
  * PCM 播放引擎：自己解封装 + 解码成 PCM，绝不写 AudioTrack。
  *
- * 手机不出声 —— 声音只往 /api/audio 送，由 OBS 那边的插件当音频源放。
+ * 默认手机不出声 —— 声音只往 /api/audio 送，由 OBS 那边的插件当音频源放；
+ * 只有用户在音频区手动开「监听」时，才会另走 AudioTrack 出声。
  * 输出统一成 48 kHz / 双声道 / 16 bit 小端交错，插件端不用再重采样。
  *
  * 缓冲满了就丢最老的（没人拉流时按 1x 速度往前跑，进度不会卡住）；
@@ -243,6 +244,8 @@ public class Pcm {
                             carry = carryPhase[0];
                             if (out.length > 0) {
                                 applyVol(out);
+                                /* 进音频总线：电平表 + 监听环（音量滑块之后，跟 OBS 的 post-fader 一致） */
+                                AudioBus.get().tap(AudioBus.PLAYER, out, out.length);
                                 push(out);
                                 framesOut += out.length / CH;
                                 /* 早前漏了 baseMs：seek 过之后这里从 0 重新数，

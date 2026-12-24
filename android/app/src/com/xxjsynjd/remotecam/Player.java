@@ -269,6 +269,10 @@ public class Player {
                 continue;
             }
             byte[] b = new byte[buf.length * 2];
+            /* 输出模式关掉或静音时发静音；开着就按增益缩放（和监听那边同一把增益） */
+            if (!AudioBus.get().shapeOut(AudioBus.PLAYER, buf, buf.length)) {
+                java.util.Arrays.fill(buf, (short) 0);
+            }
             for (int i = 0; i < buf.length; i++) {
                 b[i * 2] = (byte) (buf[i] & 0xff);
                 b[i * 2 + 1] = (byte) ((buf[i] >> 8) & 0xff);

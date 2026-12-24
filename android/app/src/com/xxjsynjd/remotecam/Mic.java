@@ -10,7 +10,7 @@ import java.io.OutputStream;
  * 手机麦克风输入：AudioRecord 采 MIC → 重采样成 48k/双声道/16bit LE → 环形缓冲，
  * 由 HttpServer 的 GET /api/mic 按 50ms 一块（19200 字节）吐给 OBS 插件。
  *
- * 和 Player 一样：绝不写 AudioTrack，声音只走网络，手机扬声器不发声。
+ * 和 Player 一样：默认绝不写 AudioTrack，声音只走网络；只有用户在音频区手动开「监听」才出声。
  */
 public final class Mic {
 
@@ -164,7 +164,11 @@ public final class Mic {
                 t -= 1.0;
                 prev = cur;
             }
-            if (oc > 0) push(out, oc);
+            if (oc > 0) {
+                /* 进总线：算电平（OBS 口径的 post-fader）、灌监听环 */
+                AudioBus.get().tap(AudioBus.MIC, out, oc);
+                push(out, oc);
+            }
         }
 
         try { r.stop(); } catch (Throwable ignored) { }
@@ -217,6 +221,10 @@ public final class Mic {
             if (buf == null) {
                 if (!running) break;      /* 关掉了就别在这儿空转 */
                 continue;
+            }
+            /* 输出模式关掉或静音时发静音而不是断流：OBS 那边的音频源不会掉线 */
+            if (!AudioBus.get().shapeOut(AudioBus.MIC, buf, buf.length)) {
+                java.util.Arrays.fill(buf, (short) 0);
             }
             byte[] b = new byte[buf.length * 2];
             for (int i = 0; i < buf.length; i++) {

@@ -157,6 +157,17 @@ public final class L {
         M.put("prev", new String[]{"上一曲","Previous","Предыдущий","Précédent","前の曲","Vorheriger","Anterior","Anterior"});
         M.put("next", new String[]{"下一曲","Next","Следующий","Suivant","次の曲","Nächster","Siguiente","Próxima"});
         M.put("volume", new String[]{"音量","Volume","Громкость","Volume","音量","Lautstärke","Volumen","Volume"});
+        M.put("audioBus", new String[]{"音频（每路音源的输出 / 监听）","Audio (output / monitor per source)","Звук (выход / монитор для каждого источника)","Audio (sortie / écoute par source)","オーディオ（音源ごとの出力 / モニター）","Audio (Ausgabe / Monitor je Quelle)","Audio (salida / monitor por fuente)","Áudio (saída / monitor por fonte)"});
+        M.put("srcMic", new String[]{"麦克风","Microphone","Микрофон","Microphone","マイク","Mikrofon","Micrófono","Microfone"});
+        M.put("srcPlayer", new String[]{"播放器","Player","Плеер","Lecteur","プレーヤー","Player","Reproductor","Player"});
+        M.put("outMode", new String[]{"输出","Output","Выход","Sortie","出力","Ausgabe","Salida","Saída"});
+        M.put("monMode", new String[]{"监听","Monitor","Монитор","Écoute","モニター","Monitor","Monitor","Monitor"});
+        M.put("advMixer", new String[]{"高级混音器设置","Advanced mixer","Дополнительный микшер","Mixeur avancé","詳細ミキサー","Erweiterter Mixer","Mezclador avanzado","Mixer avançado"});
+        M.put("mixerTitle", new String[]{"高级混音器","Advanced mixer","Дополнительный микшер","Mixeur avancé","詳細ミキサー","Erweiterter Mixer","Mezclador avanzado","Mixer avançado"});
+        M.put("mixerTip", new String[]{"输出 = 这一路送去 OBS；监听 = 这一路在手机扬声器出声；同步偏移用来对齐音画。","Output = send this source to OBS; Monitor = play it on the phone speaker; Sync offset aligns audio with video.","Выход = отправить источник в OBS; Монитор = звук в динамике телефона; Смещение синхронизации выравнивает звук и видео.","Sortie = envoyer cette source vers OBS ; Écoute = la jouer sur le haut-parleur du téléphone ; le décalage de synchro aligne son et image.","出力 = この音源を OBS へ送る、モニター = スマホのスピーカーで鳴らす、同期オフセットは音ズレ補正。","Ausgabe = diese Quelle an OBS senden; Monitor = über den Handylautsprecher wiedergeben; Sync-Versatz gleicht Bild und Ton an.","Salida = enviar esta fuente a OBS; Monitor = reproducirla en el altavoz del móvil; el desfase de sincronía alinea audio y vídeo.","Saída = enviar esta fonte ao OBS; Monitor = tocar no alto-falante do celular; o deslocamento de sincronia alinha áudio e vídeo."});
+        M.put("muteSrc", new String[]{"静音","Mute","Без звука","Muet","ミュート","Stumm","Silenciar","Mudo"});
+        M.put("syncOffset", new String[]{"同步偏移(ms) ","Sync offset (ms) ","Смещение (мс) ","Décalage (ms) ","同期オフセット(ms) ","Sync-Versatz (ms) ","Desfase (ms) ","Deslocamento (ms) "});
+        M.put("micMonitorWarn", new String[]{"监听麦克风会啸叫，请戴耳机","Monitoring the mic will feed back — use headphones","Мониторинг микрофона даст свист — наденьте наушники","Écouter le micro provoque un larsen — mettez un casque","マイクをモニターするとハウリングします。ヘッドホンを使ってください","Mikrofon-Monitoring erzeugt Rückkopplung — Kopfhörer benutzen","Monitorear el micro acopla — usa auriculares","Monitorar o microfone gera microfonia — use fones"});
         M.put("usersBtn", new String[]{"用户与账号","Users & accounts","","","","","",""});
         M.put("usersTitle", new String[]{"账号（只有 APP 能建号）","Accounts (only this app can create users)","","","","","",""});
         M.put("usersAdd", new String[]{"新增账号","Add account","","","","","",""});

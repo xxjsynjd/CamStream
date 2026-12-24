@@ -1,0 +1,135 @@
+package com.xxjsynjd.remotecam;
+
+import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RectF;
+import android.view.View;
+
+/**
+ * 音频区的小图标按钮（不依赖 PNG/矢量资源，直接画）：
+ *   OUT   → 喇叭（输出模式：这一路送去 OBS）
+ *   MON   → 耳机（监听模式：这一路在手机扬声器出声）
+ *   MIXER → 三根推子（打开高级混音器设置）
+ * 开启时底色和图标一起点亮，关闭时灰掉。
+ */
+public class MixIcon extends View {
+
+    public static final int OUT = 0;
+    public static final int MON = 1;
+    public static final int MIXER = 2;
+
+    private static final int C_ON = Color.rgb(0x2E, 0xC4, 0x6B);
+    private static final int C_ON_BG = Color.rgb(0x14, 0x30, 0x1F);
+    private static final int C_OFF = Color.rgb(0x7A, 0x82, 0x8E);
+    private static final int C_OFF_BG = Color.rgb(0x1E, 0x22, 0x2A);
+    private static final int C_WARN = Color.rgb(0xF2, 0xC4, 0x4C);
+    /* C_WARN 留给以后带告警语义的图标用（例如麦克风监听啸叫提示） */
+
+    private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Path path = new Path();
+    private final RectF oval = new RectF();
+    private final RectF bg = new RectF();
+    private final float dp;
+    private final int type;
+    private boolean on;
+
+    public MixIcon(Context c, int type) {
+        super(c);
+        this.type = type;
+        this.dp = getResources().getDisplayMetrics().density;
+        setClickable(true);
+        setFocusable(true);
+    }
+
+    public void setOn(boolean v) {
+        if (on != v) {
+            on = v;
+            invalidate();
+        }
+    }
+
+    public boolean isOn() { return on; }
+
+    @Override
+    protected void onMeasure(int wSpec, int hSpec) {
+        int w = (int) (dp * 52);
+        int h = (int) (dp * 40);
+        int wm = MeasureSpec.getMode(wSpec), hm = MeasureSpec.getMode(hSpec);
+        if (wm == MeasureSpec.EXACTLY) w = MeasureSpec.getSize(wSpec);
+        if (hm == MeasureSpec.EXACTLY) h = MeasureSpec.getSize(hSpec);
+        setMeasuredDimension(w, h);
+    }
+
+    @Override
+    protected void onDraw(Canvas cv) {
+        float w = getWidth(), h = getHeight();
+        bg.set(1 * dp, 1 * dp, w - 1 * dp, h - 1 * dp);
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(on ? C_ON_BG : C_OFF_BG);
+        cv.drawRoundRect(bg, 10 * dp, 10 * dp, p);
+
+        p.setColor(on ? C_ON : C_OFF);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(1.8f * dp);
+        p.setStrokeJoin(Paint.Join.ROUND);
+        p.setStrokeCap(Paint.Cap.ROUND);
+
+        float cx = w / 2f, cy = h / 2f;
+        float s = Math.min(w, h) * 0.30f;             /* 图标基准尺寸 */
+
+        if (type == OUT) {
+            /* 喇叭：矩形腔体 + 张开的喇叭口 + 两道声波 */
+            path.reset();
+            path.moveTo(cx - s * 1.05f, cy - s * 0.42f);
+            path.lineTo(cx - s * 0.45f, cy - s * 0.42f);
+            path.lineTo(cx + s * 0.20f, cy - s * 1.02f);
+            path.lineTo(cx + s * 0.20f, cy + s * 1.02f);
+            path.lineTo(cx - s * 0.45f, cy + s * 0.42f);
+            path.lineTo(cx - s * 1.05f, cy + s * 0.42f);
+            path.close();
+            p.setStyle(Paint.Style.FILL);
+            cv.drawPath(path, p);
+            p.setStyle(Paint.Style.STROKE);
+            for (int i = 0; i < 2; i++) {
+                float r = s * (0.55f + i * 0.42f);
+                oval.set(cx + s * 0.20f - r, cy - r, cx + s * 0.20f + r, cy + r);
+                cv.drawArc(oval, -42, 84, false, p);
+            }
+            if (!on) {
+                /* 关闭时补一道斜杠，别跟“正在输出”混了 */
+                p.setColor(C_OFF);
+                cv.drawLine(cx - s * 1.15f, cy - s * 1.15f, cx + s * 1.15f, cy + s * 1.15f, p);
+            }
+        } else if (type == MON) {
+            /* 耳机：头梁弧 + 两个耳罩 */
+            oval.set(cx - s * 1.0f, cy - s * 1.05f, cx + s * 1.0f, cy + s * 0.95f);
+            cv.drawArc(oval, 180, 180, false, p);
+            p.setStyle(Paint.Style.FILL);
+            RectF e1 = new RectF(cx - s * 1.18f, cy - s * 0.18f, cx - s * 0.62f, cy + s * 0.85f);
+            RectF e2 = new RectF(cx + s * 0.62f, cy - s * 0.18f, cx + s * 1.18f, cy + s * 0.85f);
+            cv.drawRoundRect(e1, s * 0.22f, s * 0.22f, p);
+            cv.drawRoundRect(e2, s * 0.22f, s * 0.22f, p);
+            if (!on) {
+                p.setColor(C_OFF);
+                p.setStyle(Paint.Style.STROKE);
+                cv.drawLine(cx - s * 1.15f, cy - s * 1.15f, cx + s * 1.15f, cy + s * 1.15f, p);
+            }
+        } else {
+            /* 推子：三根竖轨 + 三个滑块（高低错开） */
+            float[] knobY = {cy + s * 0.45f, cy - s * 0.55f, cy + s * 0.05f};
+            for (int i = 0; i < 3; i++) {
+                float x = cx + (i - 1) * s * 0.75f;
+                cv.drawLine(x, cy - s * 1.0f, x, cy + s * 1.0f, p);
+            }
+            p.setStyle(Paint.Style.FILL);
+            for (int i = 0; i < 3; i++) {
+                float x = cx + (i - 1) * s * 0.75f;
+                oval.set(x - s * 0.26f, knobY[i] - s * 0.16f, x + s * 0.26f, knobY[i] + s * 0.16f);
+                cv.drawRoundRect(oval, s * 0.16f, s * 0.16f, p);
+            }
+        }
+    }
+}
