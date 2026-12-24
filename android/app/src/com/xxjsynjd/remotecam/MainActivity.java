@@ -31,6 +31,8 @@ public class MainActivity extends Activity {
     private Fader faderMic, faderPl;
     /* 长按弹菜单用：记下手指按在哪，菜单左上角就钉在那一点 */
     private float lpX, lpY;
+    /* 「显示隐藏轨道」只是临时把它们摆出来，不改它们被隐藏的状态（OBS 的 Show Hidden 同理） */
+    private boolean showHiddenTracks;
     private TextView gainMic, gainPl;
     private Button playBtn;
     private final android.os.Handler ticker = new android.os.Handler(android.os.Looper.getMainLooper());
@@ -796,8 +798,10 @@ public class MainActivity extends Activity {
         AudioBus bus = AudioBus.get();
         boolean v = bus.meterVertical();
         boolean micH = bus.isHidden(AudioBus.MIC), plH = bus.isHidden(AudioBus.PLAYER);
+        boolean micOut = micH && !showHiddenTracks;   /* 真不显示 */
+        boolean plOut = plH && !showHiddenTracks;
 
-        if (micH && plH) {
+        if (micOut && plOut) {
             /* 两轨都被隐藏：留一句提示，恢复入口在下面那行「选项」里 */
             TextView tip = new TextView(this);
             tip.setText(L.t("allHidden"));
@@ -811,8 +815,8 @@ public class MainActivity extends Activity {
         LinearLayout host = new LinearLayout(this);
         host.setOrientation(v ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
         host.setGravity(android.view.Gravity.TOP);
-        View micCol = micH ? null : audioColumn(AudioBus.MIC);
-        View plCol = plH ? null : audioColumn(AudioBus.PLAYER);
+        View micCol = micOut ? null : audioColumn(AudioBus.MIC);
+        View plCol = plOut ? null : audioColumn(AudioBus.PLAYER);
         if (!v) {
             /* 横表铺满：还在的轨道都占满宽度，上下叠 */
             if (micCol != null) micCol.setLayoutParams(new LinearLayout.LayoutParams(
@@ -991,6 +995,9 @@ public class MainActivity extends Activity {
             }
         });
 
+        /* 被隐藏的轨道只是被临时摆出来：淡化，表示它仍然是隐藏状态 */
+        if (bus.isHidden(src) && showHiddenTracks) col.setAlpha(0.45f);
+
         final int srcF = src;
         col.setOnLongClickListener(new View.OnLongClickListener() {
             @Override public boolean onLongClick(View v) {
@@ -1035,38 +1042,21 @@ public class MainActivity extends Activity {
         }, null);
     }
 
-    /** 所有轨道下面的「选项」按钮：一级菜单里挂「显示隐藏轨道」子菜单，二级才列出被隐藏的轨道 */
+    /** 所有轨道下面的「选项」：就一项开关——把隐藏的轨道临时摆出来看，不动它们隐藏的状态 */
     private void showMixerOptions(final View anchor) {
         int[] loc = new int[2];
         anchor.getLocationOnScreen(loc);
         java.util.List<MixerPopup.Item> items = new java.util.ArrayList<MixerPopup.Item>();
-        items.add(new MixerPopup.Item(100, L.t("showHidden"), true, true));
-        MixerPopup.show(this, anchor, loc[0], loc[1] + anchor.getHeight(), items, null,
-                new MixerPopup.OnSub() {
-                    @Override public void onSub(int id, float x, float y) {
-                        if (id == 100) showHiddenTracks(anchor, x, y);
+        items.add(new MixerPopup.Item(100, L.t("showHidden"), true, false, showHiddenTracks));
+        MixerPopup.show(this, anchor, loc[0], loc[1] + anchor.getHeight(), items,
+                new MixerPopup.OnPick() {
+                    @Override public void onPick(int id) {
+                        if (id == 100) {
+                            showHiddenTracks = !showHiddenTracks;
+                            rebuildAudio();
+                        }
                     }
-                });
-    }
-
-    private void showHiddenTracks(View anchor, float x, float y) {
-        final AudioBus bus = AudioBus.get();
-        java.util.List<MixerPopup.Item> items = new java.util.ArrayList<MixerPopup.Item>();
-        for (int i = 0; i < AudioBus.SRC_COUNT; i++) {
-            if (bus.isHidden(i)) {
-                items.add(new MixerPopup.Item(200 + i,
-                        i == AudioBus.MIC ? L.t("srcMic") : L.t("srcPlayer")));
-            }
-        }
-        if (items.isEmpty()) items.add(new MixerPopup.Item(999, L.t("noHidden"), false, false));
-        MixerPopup.show(this, anchor, x, y, items, new MixerPopup.OnPick() {
-            @Override public void onPick(int id) {
-                if (id >= 200 && id < 200 + AudioBus.SRC_COUNT) {
-                    bus.setHidden(id - 200, false);
-                    rebuildAudio();
-                }
-            }
-        }, null);
+                }, null);
     }
 
     private View mixerRow() {

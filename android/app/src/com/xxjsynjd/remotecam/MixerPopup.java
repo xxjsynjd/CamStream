@@ -34,14 +34,20 @@ public final class MixerPopup {
         public final String label;
         public final boolean enabled;
         public final boolean sub;
+        public final boolean checked;      /* 勾选项（OBS 菜单里 checkable 的那一类） */
 
-        public Item(int id, String label) { this(id, label, true, false); }
+        public Item(int id, String label) { this(id, label, true, false, false); }
 
         public Item(int id, String label, boolean enabled, boolean sub) {
+            this(id, label, enabled, sub, false);
+        }
+
+        public Item(int id, String label, boolean enabled, boolean sub, boolean checked) {
             this.id = id;
             this.label = label;
             this.enabled = enabled;
             this.sub = sub;
+            this.checked = checked;
         }
     }
 
@@ -78,7 +84,8 @@ public final class MixerPopup {
             final Item it = items.get(i);
 
             TextView tv = new TextView(act);
-            tv.setText(it.sub ? it.label + "  \u203A" : it.label);
+            String text = (it.checked ? "\u2713  " : "    ") + it.label;   /* 勾选位固定占宽，未勾也缩进 */
+            tv.setText(it.sub ? text + "  \u203A" : text);
             tv.setTextSize(13);
             tv.setTextColor(it.enabled ? C_TEXT : C_TEXT_OFF);
             tv.setPadding((int) (dp * 12), (int) (dp * 7), (int) (dp * 12), (int) (dp * 7));
