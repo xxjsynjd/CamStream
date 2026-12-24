@@ -21,6 +21,7 @@ public class MixIcon extends View {
     public static final int MON = 1;
     public static final int MIXER = 2;
     public static final int METER = 3;      /* 电平表横/竖切换 */
+    public static final int OPTS = 4;       /* 混音器选项（显示隐藏轨道等） */
 
     private static final int C_ON = Color.rgb(0x2E, 0xC4, 0x6B);
     private static final int C_ON_BG = Color.rgb(0x14, 0x30, 0x1F);
@@ -141,6 +142,13 @@ public class MixIcon extends View {
             path.lineTo(cx + s * 0.62f, cy - s * 0.10f);
             path.close();
             cv.drawPath(path, p);
+        } else if (type == OPTS) {
+            /* 选项：三条左对齐、长短不一的横线（菜单/列表的意思） */
+            float[] lens = {s * 1.90f, s * 1.25f, s * 1.60f};
+            for (int i = 0; i < 3; i++) {
+                float y = cy + (i - 1) * s * 0.66f;
+                cv.drawLine(cx - s * 0.95f, y, cx - s * 0.95f + lens[i], y, p);
+            }
         } else {
             /* 推子：三根竖轨 + 三个滑块（高低错开） */
             float[] knobY = {cy + s * 0.45f, cy - s * 0.55f, cy + s * 0.05f};

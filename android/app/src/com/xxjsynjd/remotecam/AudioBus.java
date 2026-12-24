@@ -61,6 +61,9 @@ public final class AudioBus {
     private final boolean[] monOn = {false, false};
     private final boolean[] muted = {false, false};
     private final float[] gainDb = {0f, 0f};
+    /* 混音器轨道状态：隐藏（不占位置）/ 锁定音量（推子和面板都不许改） */
+    private final boolean[] hid = {false, false};
+    private final boolean[] lock = {false, false};
     private final int[] syncMs = {0, 0};
 
     private SharedPreferences prefs;
@@ -95,6 +98,8 @@ public final class AudioBus {
                 outOn[s] = prefs.getBoolean("out" + s, true);
                 muted[s] = prefs.getBoolean("mute" + s, false);
                 gainDb[s] = prefs.getFloat("gain" + s, 0f);
+                hid[s] = prefs.getBoolean("hide" + s, false);
+                lock[s] = prefs.getBoolean("lock" + s, false);
                 syncMs[s] = prefs.getInt("sync" + s, 0);
                 meterVertical = prefs.getBoolean("meterVertical", true);
                 /* 监听不跨启动恢复：上次忘了关，下次一开 APP 就啸叫/漏音 */
@@ -113,6 +118,8 @@ public final class AudioBus {
                     .putBoolean("mon" + src, monOn[src])
                     .putBoolean("mute" + src, muted[src])
                     .putFloat("gain" + src, gainDb[src])
+                    .putBoolean("hide" + src, hid[src])
+                    .putBoolean("lock" + src, lock[src])
                     .putInt("sync" + src, syncMs[src])
                     .apply();
         } catch (Throwable ignored) {
@@ -165,7 +172,24 @@ public final class AudioBus {
 
     public float gainDb(int src) { return gainDb[src]; }
 
+    /** 轨道在混音器里是否被隐藏（OBS 混音器右键 Hide 的同一件事） */
+    public boolean isHidden(int src) { return hid[src]; }
+
+    public void setHidden(int src, boolean on) {
+        hid[src] = on;
+        save(src);
+    }
+
+    /** 音量锁定：锁上以后推子/面板拖都改不动，但电平表照常跑 */
+    public boolean isLocked(int src) { return lock[src]; }
+
+    public void setLocked(int src, boolean on) {
+        lock[src] = on;
+        save(src);
+    }
+
     public void setGainDb(int src, float db) {
+        if (lock[src]) return;          /* 锁了就不给改，UI 只是跟着这条真相走 */
         if (db < GAIN_MIN_DB) db = GAIN_MIN_DB;
         if (db > GAIN_MAX_DB) db = GAIN_MAX_DB;
         gainDb[src] = db;

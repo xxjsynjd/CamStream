@@ -75,6 +75,7 @@ public final class AudioAdvancedPanel {
         SliderBar gain = new SliderBar(act);      /* OBS 那种圆角槽 + 圆角矩形把手 */
         gain.setMax(132);       /* -60.0 … +6.0 dB，步进 0.5 */
         gain.setProgress(Math.round((bus.gainDb(src) - AudioBus.GAIN_MIN_DB) / 0.5f));
+        gain.setEnabled(!bus.isLocked(src));   /* 锁定音量时面板里也不给动 */
         gain.setOnChange(new SliderBar.OnChange() {
             @Override public void onProgress(int p, boolean fromUser) {
                 if (!fromUser) return;

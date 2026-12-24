@@ -790,21 +790,35 @@ public class MainActivity extends Activity {
     private LinearLayout audioWrap;
 
     private View buildMeterArea() {
-        boolean v = AudioBus.get().meterVertical();
+        AudioBus bus = AudioBus.get();
+        boolean v = bus.meterVertical();
+        boolean micH = bus.isHidden(AudioBus.MIC), plH = bus.isHidden(AudioBus.PLAYER);
+
+        if (micH && plH) {
+            /* 两轨都被隐藏：留一句提示，恢复入口在下面那行「选项」里 */
+            TextView tip = new TextView(this);
+            tip.setText(L.t("allHidden"));
+            tip.setTextColor(Color.parseColor("#8A93A0"));
+            tip.setTextSize(12);
+            int pad = (int) (getResources().getDisplayMetrics().density * 8);
+            tip.setPadding(0, pad, 0, pad);
+            return tip;
+        }
+
         LinearLayout host = new LinearLayout(this);
         host.setOrientation(v ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
         host.setGravity(android.view.Gravity.TOP);
-        View micCol = audioColumn(AudioBus.MIC);
-        View plCol = audioColumn(AudioBus.PLAYER);
+        View micCol = micH ? null : audioColumn(AudioBus.MIC);
+        View plCol = plH ? null : audioColumn(AudioBus.PLAYER);
         if (!v) {
-            /* 横表铺满：两块都占满宽度，上下叠 */
-            micCol.setLayoutParams(new LinearLayout.LayoutParams(
+            /* 横表铺满：还在的轨道都占满宽度，上下叠 */
+            if (micCol != null) micCol.setLayoutParams(new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-            plCol.setLayoutParams(new LinearLayout.LayoutParams(
+            if (plCol != null) plCol.setLayoutParams(new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         }
-        host.addView(micCol);
-        host.addView(plCol);
+        if (micCol != null) host.addView(micCol);
+        if (plCol != null) host.addView(plCol);
         if (!v) return host;
         android.widget.HorizontalScrollView hsv = new android.widget.HorizontalScrollView(this);
         hsv.setHorizontalScrollBarEnabled(false);
@@ -838,6 +852,7 @@ public class MainActivity extends Activity {
         /* 每源一根音量推子：跟「高级混音器」里那个 dB 滑块是同一个 AudioBus.gainDb */
         final Fader fader = new Fader(this, vert);
         fader.syncDb(bus.gainDb(src));
+        fader.setEnabled(!bus.isLocked(src));     /* 锁了音量：推子不接手势、把手变灰 */
         fader.setOnDb(new Fader.OnDb() {
             @Override public void onDb(float db) {
                 bus.setGainDb(src, db);
@@ -962,6 +977,14 @@ public class MainActivity extends Activity {
             col.addView(db);
         }
 
+        final int srcF = src;
+        col.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override public boolean onLongClick(View v) {
+                showTrackMenu(v, srcF);
+                return true;
+            }
+        });
+
         if (src == AudioBus.MIC) {
             outMic = outIc; monMic = monIc; meterMic = meter; dbMic = db;
             faderMic = fader; gainMic = gainTxt;
@@ -970,6 +993,64 @@ public class MainActivity extends Activity {
             faderPl = fader; gainPl = gainTxt;
         }
         return col;
+    }
+
+    /** 音频区整块重建：隐藏/显示轨道、切横竖表都走这里 */
+    private void rebuildAudio() {
+        if (audioWrap == null) return;
+        audioWrap.removeAllViews();
+        audioWrap.addView(buildMeterArea());
+    }
+
+    /** 轨道上下文菜单（长按轨道）：隐藏 / 显示本轨、锁定 / 解锁音量 */
+    private void showTrackMenu(View anchor, final int src) {
+        final AudioBus bus = AudioBus.get();
+        android.widget.PopupMenu pm = new android.widget.PopupMenu(this, anchor);
+        pm.getMenu().add(0, 1, 0, bus.isHidden(src) ? L.t("showTrack") : L.t("hideTrack"));
+        pm.getMenu().add(0, 2, 1, bus.isLocked(src) ? L.t("unlockVol") : L.t("lockVol"));
+        pm.setOnMenuItemClickListener(new android.widget.PopupMenu.OnMenuItemClickListener() {
+            @Override public boolean onMenuItemClick(android.view.MenuItem item) {
+                if (item.getItemId() == 1) {
+                    bus.setHidden(src, !bus.isHidden(src));
+                    rebuildAudio();
+                } else if (item.getItemId() == 2) {
+                    bus.setLocked(src, !bus.isLocked(src));
+                    rebuildAudio();
+                }
+                return true;
+            }
+        });
+        pm.show();
+    }
+
+    /** 所有轨道下面的「选项」按钮：子菜单里列出被隐藏的轨道，点一下放回来 */
+    private void showMixerOptions(View anchor) {
+        final AudioBus bus = AudioBus.get();
+        android.widget.PopupMenu pm = new android.widget.PopupMenu(this, anchor);
+        android.view.SubMenu sub = pm.getMenu().addSubMenu(0, 100, 0, L.t("showHidden"));
+        boolean any = false;
+        for (int i = 0; i < AudioBus.SRC_COUNT; i++) {
+            if (bus.isHidden(i)) {
+                sub.add(0, 200 + i, i, i == AudioBus.MIC ? L.t("srcMic") : L.t("srcPlayer"));
+                any = true;
+            }
+        }
+        if (!any) {
+            android.view.MenuItem none = sub.add(0, 999, 0, L.t("noHidden"));
+            none.setEnabled(false);
+        }
+        pm.setOnMenuItemClickListener(new android.widget.PopupMenu.OnMenuItemClickListener() {
+            @Override public boolean onMenuItemClick(android.view.MenuItem item) {
+                int id = item.getItemId();
+                if (id >= 200 && id < 200 + AudioBus.SRC_COUNT) {
+                    bus.setHidden(id - 200, false);
+                    rebuildAudio();
+                    return true;
+                }
+                return false;
+            }
+        });
+        pm.show();
     }
 
     private View mixerRow() {
@@ -993,6 +1074,17 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         row.addView(tv);
 
+        /* 混音器选项：子菜单里管被隐藏的轨道怎么恢复 */
+        final MixIcon optIc = new MixIcon(this, MixIcon.OPTS);
+        optIc.setOn(true);
+        optIc.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { showMixerOptions(v); }
+        });
+        LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        olp.rightMargin = (int) (dp * 8);
+        row.addView(optIc, olp);
+
         /* 电平表横/竖切换（图标按钮） */
         final MixIcon meterIc = new MixIcon(this, MixIcon.METER);
         meterIc.setOn(true);
@@ -1001,10 +1093,7 @@ public class MainActivity extends Activity {
                 boolean nv = !AudioBus.get().meterVertical();
                 AudioBus.get().setMeterVertical(nv);
                 /* 竖表并排、横表上下叠，两种摆法不一样，整块重建最省事也最不容易错 */
-                if (audioWrap != null) {
-                    audioWrap.removeAllViews();
-                    audioWrap.addView(buildMeterArea());
-                }
+                rebuildAudio();
             }
         });
         row.addView(meterIc);
@@ -1056,10 +1145,12 @@ public class MainActivity extends Activity {
     };
 
     private String gainLabel(int src) {
-        float g = AudioBus.get().gainDb(src);
-        if (g <= AudioBus.GAIN_MIN_DB + 0.01f) return "-\u221e dB";
+        AudioBus bus = AudioBus.get();
+        String lock = bus.isLocked(src) ? L.t("lockTag") : "";
+        float g = bus.gainDb(src);
+        if (g <= AudioBus.GAIN_MIN_DB + 0.01f) return lock + "-\u221e dB";
         String s = String.format(java.util.Locale.US, "%.1f dB", g);
-        return g > 0.01f ? "+" + s : s;
+        return lock + (g > 0.01f ? "+" + s : s);
     }
 
     private String dbLabel(LevelMeter m) {

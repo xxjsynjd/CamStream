@@ -27,6 +27,7 @@ public class Fader extends View {
     private final Paint fillP = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint tickP = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint knobP = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint knobOff = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF r = new RectF();
 
     private final float dp;
@@ -47,6 +48,8 @@ public class Fader extends View {
         tickP.setStrokeWidth(Math.max(1f, dp));
         tickP.setColor(Color.parseColor("#5B6273"));
         knobP.setColor(Color.parseColor("#FFFFFF"));
+        knobOff.setColor(Color.parseColor("#969696"));   /* QSS handle:disabled 的 --white5 */
+        knobOff.setStyle(Paint.Style.FILL);
         knobP.setStyle(Paint.Style.FILL);
         setFocusable(true);
     }
@@ -118,7 +121,7 @@ public class Fader extends View {
             cv.drawRoundRect(r, thick / 2, thick / 2, fillP);
             float kw = Math.min(getWidth() - dp * 2, dp * 10), kh = dp * 20;
             r.set(cx - kw / 2, ky - kh / 2, cx + kw / 2, ky + kh / 2);
-            cv.drawRoundRect(r, dp * 4, dp * 4, knobP);
+            cv.drawRoundRect(r, dp * 4, dp * 4, isEnabled() ? knobP : knobOff);
         } else {
             float cy = getHeight() / 2f;
             float l = pad(), rt = getWidth() - pad();
@@ -134,11 +137,12 @@ public class Fader extends View {
             cv.drawRoundRect(r, thick / 2, thick / 2, fillP);
             float kw = dp * 20, kh = Math.min(getHeight() - dp * 2, dp * 10);
             r.set(kx - kw / 2, cy - kh / 2, kx + kw / 2, cy + kh / 2);
-            cv.drawRoundRect(r, dp * 4, dp * 4, knobP);
+            cv.drawRoundRect(r, dp * 4, dp * 4, isEnabled() ? knobP : knobOff);
         }
     }
 
     @Override public boolean onTouchEvent(MotionEvent e) {
+        if (!isEnabled()) return false;          /* 锁定音量时这根推子不接手势 */
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 dragging = true;
