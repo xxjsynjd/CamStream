@@ -846,6 +846,7 @@ public class MainActivity extends Activity {
         mid.addView(name);
 
         LevelMeter meter = new LevelMeter(this, src);
+        meter.setVertical(bus.meterVertical());
         mid.addView(meter);
 
         TextView db = new TextView(this);
@@ -884,7 +885,23 @@ public class MainActivity extends Activity {
         tv.setTextColor(Color.parseColor("#E5E7EB"));
         tv.setTextSize(13);
         tv.setPadding((int) (dp * 8), 0, 0, 0);
+        /* 让出剩余宽度，把切换按钮推到最右边 */
+        tv.setLayoutParams(new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         row.addView(tv);
+
+        /* 电平表横/竖切换（图标按钮） */
+        final MixIcon meterIc = new MixIcon(this, MixIcon.METER);
+        meterIc.setOn(true);
+        meterIc.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                boolean nv = !AudioBus.get().meterVertical();
+                AudioBus.get().setMeterVertical(nv);
+                if (meterMic != null) meterMic.setVertical(nv);
+                if (meterPl != null) meterPl.setVertical(nv);
+            }
+        });
+        row.addView(meterIc);
 
         View.OnClickListener open = new View.OnClickListener() {
             @Override public void onClick(View v) {

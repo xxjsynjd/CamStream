@@ -96,6 +96,7 @@ public final class AudioBus {
                 muted[s] = prefs.getBoolean("mute" + s, false);
                 gainDb[s] = prefs.getFloat("gain" + s, 0f);
                 syncMs[s] = prefs.getInt("sync" + s, 0);
+                meterVertical = prefs.getBoolean("meterVertical", true);
                 /* 监听不跨启动恢复：上次忘了关，下次一开 APP 就啸叫/漏音 */
                 monOn[s] = false;
             }
@@ -119,6 +120,17 @@ public final class AudioBus {
     }
 
     /* ---------------- 对外：开关 ---------------- */
+
+    /** 电平表横竖：跟 OBS 的 VolumeMeter::vertical 一个意思，记住用户的选择 */
+    private boolean meterVertical = true;
+
+    public boolean meterVertical() { return meterVertical; }
+
+    public void setMeterVertical(boolean v) {
+        meterVertical = v;
+        if (prefs == null) return;
+        try { prefs.edit().putBoolean("meterVertical", v).apply(); } catch (Throwable ignored) { }
+    }
 
     /** 输出模式：这一路送去 OBS */
     public boolean isOutput(int src) { return outOn[src]; }

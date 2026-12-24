@@ -9,17 +9,20 @@ import android.graphics.RectF;
 import android.view.View;
 
 /**
- * OBS 同款电平表 —— 逐行照 frontend/components/VolumeMeter.cpp 移植，竖向，就是混音器里那两根细条。
+ * OBS 同款电平表 —— 逐行照 frontend/components/VolumeMeter.cpp 移植。
  *
- * 颜色全部取源码头里那套默认值（VolumeMeter.cpp:291~318「Default meter settings」）：
+ * 颜色取源码默认值（VolumeMeter.cpp:291~318「Default meter settings」）：
  *   底图（暗）：nominal #267F26 / warning #7F7F26 / error #7F2626
  *   亮条      ：nominal #4CFF4C / warning #FFFF4C / error #FF4C4C
  *   clip 白 #FFFFFF，有效电平线 #000000，刻度 #000000
- * 尺寸也照原版：meterThickness 默认 3 px、doLayout 里 clamp(3, 6)；通道间距 +1 px；
- * INDICATOR_THICKNESS = 3 px 的输入指示，每声道各自一条。
+ * 尺寸也照原版：meterThickness clamp(3, 6)；通道间距 +1 px；输入指示 3 px，每声道各一条。
+ *
+ * dB→像素：OBS 是 position = meterLength - db*scale，scale = meterLength/(-60)，
+ * 也就是「从起点量起的长度」= len*(1 + db/60)：-60→0、-20→2/3、-9→0.85、0→整条。
  *
  * 两遍绘制：backgroundCache 位图预渲染三层暗底 + 刻度数字，之后每帧只盖亮条、
  * 峰值保持线（3 px，按落点取 nominal/warning/error）、有效电平线（3 px 黑）、输入指示。
+ * 横/竖两种摆法都照原版：竖表条沿 X 排列、长度轴向上；横表条沿 Y 排列、长度轴向右。
  */
 public class LevelMeter extends View {
 
@@ -40,10 +43,10 @@ public class LevelMeter extends View {
     private static final int FG_WARNING_OFF = Color.rgb(217, 217, 217);
     private static final int FG_ERROR_OFF = Color.rgb(113, 113, 113);
 
-    private static final int MAG_COLOR = Color.rgb(0x00, 0x00, 0x00); /* magnitudeColor 黑 */
-    private static final int TICK_COLOR = Color.rgb(0x00, 0x00, 0x00); /* majorTickColor 黑 */
-    private static final int TICK_SIZE = 2;                          /* TICK_SIZE px */
-    private static final int INDICATOR_THICKNESS = 3;                /* 输入指示 3 px */
+    private static final int MAG_COLOR = Color.rgb(0x00, 0x00, 0x00);
+    private static final int TICK_COLOR = Color.rgb(0x00, 0x00, 0x00);
+    private static final float TICK_SIZE = 2;                  /* OBS TICK_SIZE px */
+    private static final int INDICATOR_THICKNESS = 3;          /* 输入指示 3 px */
 
     private final Paint p = new Paint();
     private final RectF rect = new RectF();
@@ -54,6 +57,7 @@ public class LevelMeter extends View {
 
     private Bitmap bgCache;
     private boolean cacheDim = true;
+    private boolean vertical = true;
 
     public LevelMeter(Context c, int src) {
         super(c);
@@ -69,22 +73,36 @@ public class LevelMeter extends View {
         return bus;
     }
 
+    /** 横竖切换（对应 OBS 的 VolumeMeter::vertical） */
+    public void setVertical(boolean v) {
+        if (vertical == v) return;
+        vertical = v;
+        bgCache = null;
+        requestLayout();
+        invalidate();
+    }
+
+    public boolean isVertical() { return vertical; }
+
     @Override
     protected void onMeasure(int wSpec, int hSpec) {
-        setMeasuredDimension((int) (dp * 42), (int) (dp * 96));
+        int w = (int) (dp * (vertical ? 42 : 156));
+        int h = (int) (dp * (vertical ? 96 : 40));
+        int wm = MeasureSpec.getMode(wSpec), hm = MeasureSpec.getMode(hSpec);
+        if (wm == MeasureSpec.EXACTLY) w = MeasureSpec.getSize(wSpec);
+        if (hm == MeasureSpec.EXACTLY) h = MeasureSpec.getSize(hSpec);
+        setMeasuredDimension(w, h);
     }
 
     private boolean lastClip;
 
-    /** 上一帧峰值（dB，两声道取大的），给右边的数字用，避免再算一遍弹道 */
     public float peakDb() { return Math.max(lv[0], lv[1]); }
 
-    /** 有效电平（VU，300 ms 积分那条线）的 dB，两声道取大的 */
+    /** 有效电平（VU，300 ms 积分那条线）的 dB */
     public float magDb() { return Math.max(lv[4], lv[5]); }
 
     public boolean lastClip() { return lastClip; }
 
-    /** UI 定时器每帧调：只有「禁用色」变了才丢底图 */
     public void refresh() {
         boolean dim = !bus().isOutput(src) || bus().isMuted(src);
         if (dim != cacheDim) {
@@ -96,24 +114,42 @@ public class LevelMeter extends View {
 
     /* meterThickness：OBS doLayout 里 clamp(meterSize, 3, 6) */
     private float thickness() {
-        float avail = getWidth() - 26 * dp;          /* 扣掉刻度数字区 */
+        float avail = vertical ? (getWidth() - 26 * dp) : (getHeight() - 14 * dp);
         float t = (avail - dp) / 2f;
         if (t < 3 * dp) t = 3 * dp;
         if (t > 6 * dp) t = 6 * dp;
         return t;
     }
 
-    private float meterBottom() { return getHeight() - INDICATOR_THICKNESS * dp - 2 * dp; }
+    /** 长度轴的总长：竖表 = 高度-5dp，横表 = 宽度-5dp（OBS meterLength） */
+    private float barLen() { return (vertical ? getHeight() : getWidth()) - 5 * dp; }
 
-    /** dB → 距底部的高度（OBS: position = meterLength - db*scale） */
-    private float heightOf(float db) {
-        float len = meterBottom();
+    /** 横表条的起点 x（左边留 3 px 输入指示 + 2 px 边距） */
+    private float meterStart() { return 5 * dp; }
+
+    /** dB → 从起点量起的长度（OBS: length = meterLength - db*scale） */
+    private float lengthOf(float db) {
         if (db < AudioBus.MIN_DB) db = AudioBus.MIN_DB;
         if (db > 0) db = 0;
-        /* OBS: position = meterLength - db*scale, scale = meterLength/minimumLevel(-60)，
-           换成「距底部的高度」就是 len*(1 + db/60)：-60→0、-20→2/3、-9→0.85、0→整条。
-           注意这里除的是正的 60，不是 MIN_DB(-60)，除 MIN_DB 会把符号翻过来。 */
-        return len * (1f + db / 60f);
+        /* 除的是正的 60，不是 MIN_DB(-60)：-60→0、-20→2/3、-9→0.85、0→整条 */
+        return barLen() * (1f + db / 60f);
+    }
+
+    /** 按方向填一段长度（从起点量起），对应 OBS 的 fill() */
+    private void fillLen(Canvas cv, int c, float lenPx, int color) {
+        if (lenPx <= 0) return;
+        p.setColor(color);
+        float th = thickness(), gap = dp;
+        if (vertical) {
+            float x = c * (th + gap);
+            float b = barLen();
+            rect.set(x, b - lenPx, x + th, b);
+        } else {
+            float y = c * (th + gap);
+            float s = meterStart();
+            rect.set(s, y, s + lenPx, y + th);
+        }
+        cv.drawRect(rect, p);
     }
 
     private void buildBackgroundCache() {
@@ -126,42 +162,54 @@ public class LevelMeter extends View {
         p.setStyle(Paint.Style.FILL);
 
         float th = thickness();
-        float gap = dp;                                  /* 通道间 +1 px */
-        float bottom = meterBottom();
-        float tickX = th * 2 + gap;                       /* OBS: channels*(thickness+1)-1 */
+        float gap = dp;
+        float len = barLen();
 
         int bgNominal = cacheDim ? BG_NOMINAL_OFF : BG_NOMINAL;
         int bgWarning = cacheDim ? BG_WARNING_OFF : BG_WARNING;
         int bgError = cacheDim ? BG_ERROR_OFF : BG_ERROR;
 
-        float hWarn = heightOf(AudioBus.WARN_DB);
-        float hErr = heightOf(AudioBus.ERR_DB);
+        float hWarn = lengthOf(AudioBus.WARN_DB);
+        float hErr = lengthOf(AudioBus.ERR_DB);
 
-        /* 三层暗色：从底往上，error 铺满、叠 warning、再叠 nominal（跟 OBS 的 fillRect 三次一致） */
+        /* 三层暗色：整条 error → 叠 warning → 叠 nominal（跟 OBS 的 fillRect 三次一致） */
         for (int c = 0; c < 2; c++) {
-            float x = c * (th + gap);
-            p.setColor(bgError);
-            rect.set(x, bottom - bottom, x + th, bottom);
-            cv.drawRect(rect, p);
-            p.setColor(bgWarning);
-            rect.set(x, bottom - hErr, x + th, bottom);
-            cv.drawRect(rect, p);
-            p.setColor(bgNominal);
-            rect.set(x, bottom - hWarn, x + th, bottom);
-            cv.drawRect(rect, p);
+            fillLen(cv, c, len, bgError);
+            fillLen(cv, c, hErr, bgWarning);
+            fillLen(cv, c, hWarn, bgNominal);
         }
 
-        /* 刻度线 + 数字，0 到 -60，每 6 dB（paintVTicks） */
+        /* 刻度线 + 数字，0 到 -60，每 6 dB */
         p.setColor(TICK_COLOR);
-        p.setTextAlign(Paint.Align.LEFT);
-        float capH = -p.ascent() * 0.72f;   /* 近似 Qt 的 capHeight */
-        for (int db = 0; db >= AudioBus.MIN_DB; db -= 6) {
-            float y = bottom - heightOf(db);
-            rect.set(tickX, y - TICK_SIZE * dp / 2, tickX + TICK_SIZE * dp, y + TICK_SIZE * dp / 2);
-            cv.drawRect(rect, p);
-            String s = String.valueOf(db);
-            if (db == 0) cv.drawText(s, tickX + 10 * dp, y + capH, p);
-            else cv.drawText(s, tickX + 8 * dp, y + capH / 2, p);
+        float capH = -p.ascent() * 0.72f;      /* 近似 Qt 的 capHeight */
+        if (vertical) {
+            float tickX = th * 2 + gap;        /* OBS: channels*(thickness+1)-1 */
+            p.setTextAlign(Paint.Align.LEFT);
+            for (int db = 0; db >= AudioBus.MIN_DB; db -= 6) {
+                float y = len - lengthOf(db);
+                rect.set(tickX, y - TICK_SIZE * dp / 2, tickX + TICK_SIZE * dp, y + TICK_SIZE * dp / 2);
+                cv.drawRect(rect, p);
+                String s = String.valueOf(db);
+                if (db == 0) cv.drawText(s, tickX + 10 * dp, y + capH, p);
+                else cv.drawText(s, tickX + 8 * dp, y + capH / 2, p);
+            }
+        } else {
+            float tickY = th * 2 + gap;        /* OBS: channels*(thickness+1)-1 */
+            float baseY = tickY + 4 * dp + capH;
+            for (int db = 0; db >= AudioBus.MIN_DB; db -= 6) {
+                float x = meterStart() + lengthOf(db);
+                rect.set(x - TICK_SIZE * dp / 2, tickY, x + TICK_SIZE * dp / 2, tickY + TICK_SIZE * dp);
+                cv.drawRect(rect, p);
+                String s = String.valueOf(db);
+                if (db == 0) {
+                    p.setTextAlign(Paint.Align.RIGHT);   /* 别顶出右边界 */
+                    cv.drawText(s, x, baseY, p);
+                } else {
+                    p.setTextAlign(Paint.Align.CENTER);
+                    cv.drawText(s, x, baseY, p);
+                }
+            }
+            p.setTextAlign(Paint.Align.LEFT);
         }
     }
 
@@ -177,64 +225,49 @@ public class LevelMeter extends View {
 
         float th = thickness();
         float gap = dp;
-        float bottom = meterBottom();
+        float len = barLen();
+        float s = meterStart();
 
         int fgNominal = dim ? FG_NOMINAL_OFF : FG_NOMINAL;
         int fgWarning = dim ? FG_WARNING_OFF : FG_WARNING;
         int fgError = dim ? FG_ERROR_OFF : FG_ERROR;
 
-        float hWarn = heightOf(AudioBus.WARN_DB);
-        float hErr = heightOf(AudioBus.ERR_DB);
+        float hWarn = lengthOf(AudioBus.WARN_DB);
+        float hErr = lengthOf(AudioBus.ERR_DB);
 
         p.setStyle(Paint.Style.FILL);
         for (int c = 0; c < 2; c++) {
-            float x = c * (th + gap);
+            float a = c * (th + gap);          /* 竖：条的 x；横：条的 y */
             float peak = lv[c];
             float hold = lv[2 + c];
             float mag = lv[4 + c];
 
             if (clip) {
-                /* OBS：clipping 时 peakPosition 直接顶到 meterLength，整条填 error 亮红 */
-                p.setColor(fgError);
-                rect.set(x, 0, x + th, bottom);
-                cv.drawRect(rect, p);
+                /* OBS：clipping 时 peakPosition 顶到 meterLength，整条填 error 亮红 */
+                fillLen(cv, c, len, fgError);
             } else {
-                float hp = heightOf(peak);
-                /* 1) error 铺到峰值（整条从底起） */
-                if (hp > 0) {
-                    p.setColor(fgError);
-                    rect.set(x, bottom - hp, x + th, bottom);
-                    cv.drawRect(rect, p);
-                    /* 2) warning 叠到 min(峰值, -9) */
-                    float hw = Math.min(hp, hErr);
-                    if (hw > 0) {
-                        p.setColor(fgWarning);
-                        rect.set(x, bottom - hw, x + th, bottom);
-                        cv.drawRect(rect, p);
-                        /* 3) nominal 叠到 min(峰值, -20) */
-                        float hn = Math.min(hp, hWarn);
-                        if (hn > 0) {
-                            p.setColor(fgNominal);
-                            rect.set(x, bottom - hn, x + th, bottom);
-                            cv.drawRect(rect, p);
-                        }
-                    }
-                }
+                float hp = lengthOf(peak);
+                /* 1) error 铺到峰值 → 2) warning 叠到 min(峰值,-9) → 3) nominal 叠到 min(峰值,-20) */
+                fillLen(cv, c, hp, fgError);
+                fillLen(cv, c, Math.min(hp, hErr), fgWarning);
+                fillLen(cv, c, Math.min(hp, hWarn), fgNominal);
             }
 
-            /* 峰值保持线：3 px，画在峰值位置上方，颜色按落点取 nominal/warning/error */
-            float hh = heightOf(hold);
+            /* 峰值保持线：3 px，画在峰值外侧（OBS: pos-3 起），颜色按落点取 */
+            float hh = lengthOf(hold);
             if (hh - 3 * dp > 0) {
                 p.setColor(hh >= hErr ? fgError : (hh >= hWarn ? fgWarning : fgNominal));
-                rect.set(x, bottom - hh - 3 * dp, x + th, bottom - hh);
+                if (vertical) rect.set(a, len - hh - 3 * dp, a + th, len - hh);
+                else rect.set(s + hh - 3 * dp, a, s + hh, a + th);
                 cv.drawRect(rect, p);
             }
 
             /* 有效电平线：3 px 黑（magnitudeColor） */
-            float hm = heightOf(mag);
+            float hm = lengthOf(mag);
             if (hm - 3 * dp >= 0) {
                 p.setColor(MAG_COLOR);
-                rect.set(x, bottom - hm - 3 * dp, x + th, bottom - hm);
+                if (vertical) rect.set(a, len - hm - 3 * dp, a + th, len - hm);
+                else rect.set(s + hm - 3 * dp, a, s + hm, a + th);
                 cv.drawRect(rect, p);
             }
 
@@ -246,7 +279,8 @@ public class LevelMeter extends View {
                     : (inDb < AudioBus.ERR_DB ? FG_WARNING
                     : (inDb < 0f ? FG_ERROR : FG_CLIP))));
             p.setColor(inColor);
-            rect.set(x, getHeight() - INDICATOR_THICKNESS * dp, x + th, getHeight());
+            if (vertical) rect.set(a, getHeight() - INDICATOR_THICKNESS * dp, a + th, getHeight());
+            else rect.set(0, a, INDICATOR_THICKNESS * dp, a + th);
             cv.drawRect(rect, p);
         }
     }

@@ -20,6 +20,7 @@ public class MixIcon extends View {
     public static final int OUT = 0;
     public static final int MON = 1;
     public static final int MIXER = 2;
+    public static final int METER = 3;      /* 电平表横/竖切换 */
 
     private static final int C_ON = Color.rgb(0x2E, 0xC4, 0x6B);
     private static final int C_ON_BG = Color.rgb(0x14, 0x30, 0x1F);
@@ -117,6 +118,25 @@ public class MixIcon extends View {
                 p.setStyle(Paint.Style.STROKE);
                 cv.drawLine(cx - s * 1.15f, cy - s * 1.15f, cx + s * 1.15f, cy + s * 1.15f, p);
             }
+        } else if (type == METER) {
+            /* 横竖切换：一根竖条 + 一根横条 + 右上角的旋转箭头 */
+            p.setStyle(Paint.Style.FILL);
+            RectF vbar = new RectF(cx - s * 1.05f, cy - s * 1.02f, cx - s * 0.58f, cy + s * 0.30f);
+            RectF hbar = new RectF(cx - s * 1.05f, cy + s * 0.52f, cx + s * 0.40f, cy + s * 0.98f);
+            cv.drawRoundRect(vbar, s * 0.12f, s * 0.12f, p);
+            cv.drawRoundRect(hbar, s * 0.12f, s * 0.12f, p);
+            /* 旋转箭头：右上四分之一弧 + 三角头 */
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(1.7f * dp);
+            oval.set(cx - s * 0.20f, cy - s * 1.05f, cx + s * 1.00f, cy + s * 0.15f);
+            cv.drawArc(oval, -90, 90, false, p);
+            p.setStyle(Paint.Style.FILL);
+            path.reset();
+            path.moveTo(cx + s * 0.95f, cy + s * 0.20f);
+            path.lineTo(cx + s * 1.12f, cy - s * 0.28f);
+            path.lineTo(cx + s * 0.62f, cy - s * 0.10f);
+            path.close();
+            cv.drawPath(path, p);
         } else {
             /* 推子：三根竖轨 + 三个滑块（高低错开） */
             float[] knobY = {cy + s * 0.45f, cy - s * 0.55f, cy + s * 0.05f};
