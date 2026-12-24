@@ -18,8 +18,8 @@ import android.widget.TextView;
  *  - 菜单位置由调用方给屏幕坐标，左上角就落在手指按下的地方，出界自动往回缩；
  *  - 项的外观照 Yami 主题 QMenu：底 --bg_window #1D1F26、外框 1px --border_color #3C404D、
  *    项圆角 4px、文字纯白；
- *  - 按下（相当于鼠标 hover）时整行刷成 QMenu::item:hover 的值：背景 --grey4 #3C404D
- *    + 1px --grey3 #464B59 边框，抬手复原；
+ *  - 按下（相当于桌面版的点选）时整行刷成 QMenu::item:selected 的值：背景 --primary #284CB8
+ *    + 1px --primary_light #476BD7 边框，抬手复原；
  *  - 禁用项文字用 --text_disabled（--white5 #969696），不响应。
  */
 public final class MixerPopup {
@@ -48,8 +48,9 @@ public final class MixerPopup {
     /* Yami 主题 QMenu 的实测值 */
     private static final int C_BG = Color.parseColor("#1D1F26");            /* --bg_window (grey7) */
     private static final int C_BORDER = Color.parseColor("#3C404D");        /* --border_color (grey4) */
-    private static final int C_HOVER_BG = Color.parseColor("#3C404D");      /* QMenu::item:hover background */
-    private static final int C_HOVER_BORDER = Color.parseColor("#464B59");  /* QMenu::item:hover border (grey3) */
+    /* 点上去 = QMenu::item:selected：底 --primary(--blue3 #284CB8)、边框 --primary_light(--blue2 #476BD7) */
+    private static final int C_SEL_BG = Color.parseColor("#284CB8");
+    private static final int C_SEL_BORDER = Color.parseColor("#476BD7");
     private static final int C_TEXT = Color.parseColor("#FFFFFF");          /* --text */
     private static final int C_TEXT_OFF = Color.parseColor("#969696");      /* --text_disabled (white5) */
 
@@ -92,19 +93,19 @@ public final class MixerPopup {
             normal.setCornerRadius(corner);
             normal.setStroke(hair, Color.TRANSPARENT);
 
-            final GradientDrawable hover = new GradientDrawable();
-            hover.setColor(C_HOVER_BG);
-            hover.setCornerRadius(corner);
-            hover.setStroke(hair, C_HOVER_BORDER);
+            final GradientDrawable sel = new GradientDrawable();
+            sel.setColor(C_SEL_BG);
+            sel.setCornerRadius(corner);
+            sel.setStroke(hair, C_SEL_BORDER);
 
             tv.setBackground(normal);
 
             if (it.enabled) {
-                /* 手指按下去 = 鼠标悬停：整行高亮，抬手复原 */
+                /* 手指按下去 = OBS 的 item:selected：整行刷蓝，抬手复原 */
                 tv.setOnTouchListener(new View.OnTouchListener() {
                     @Override public boolean onTouch(View v, MotionEvent e) {
                         int a = e.getActionMasked();
-                        if (a == MotionEvent.ACTION_DOWN) v.setBackground(hover);
+                        if (a == MotionEvent.ACTION_DOWN) v.setBackground(sel);
                         else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL)
                             v.setBackground(normal);
                         return false;               /* 消费留给 click 判定 */
