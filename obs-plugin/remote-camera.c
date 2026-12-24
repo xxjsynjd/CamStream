@@ -121,6 +121,7 @@ static void rc_set_recv_timeout(rc_sock_t fd, int sec)
 static const char *rc_tr(const char *zh);
 static const char *rc_pass_header(void);
 static const char *rc_tok_header(void);
+static const char *rc_web_tok_header(void);
 static void rc_tok_clear(void);
 static void rc_ensure_login(const char *host, int port, bool tls);
 
@@ -963,18 +964,19 @@ static void *rc_cfg_thread(void *param)
 	}
 
 	char req[8192];
-	/* 账号模式：没有令牌就先登录（同一台服务端、同一线程里做，失败也不阻塞 UI） */
+	/* 没令牌就先登录（账号或网页口令，同一台服务端、同一线程里做，失败也不阻塞 UI） */
 	rc_ensure_login(r->host, r->port, r->tls);
 	const char *tok_hdr = rc_tok_header();
-	blog(LOG_INFO, "[remote-camera] 配置下发 %s（令牌 %s）", r->path,
-	     tok_hdr[0] ? "已带" : "缺失");
+	const char *web_hdr = rc_web_tok_header();
+	blog(LOG_INFO, "[remote-camera] 配置下发 %s（账号令牌 %s ｜ 网页令牌 %s）", r->path,
+	     tok_hdr[0] ? "已带" : "缺失", web_hdr[0] ? "已带" : "缺失");
 	int n = snprintf(req, sizeof(req),
 			 "GET %s HTTP/1.0\r\nHost: %s:%d\r\n"
 			 "User-Agent: obs-remote-camera/1.0\r\n"
-			 "%s%s%s%s"
+			 "%s%s%s%s%s"
 			 "Connection: close\r\n\r\n",
 			 r->path, r->host, r->port, rc_manifest_header(),
-			 tok_hdr, rc_pass_header(), rc_pair_headers(r->path));
+			 tok_hdr, web_hdr, rc_pass_header(), rc_pair_headers(r->path));
 	if (n > 0 && rc_io_wr(fd, req, (size_t)n) == n) {
 		char resp[1024];
 		rc_ssize_t got = rc_io_rd(fd, resp, sizeof(resp) - 1);
@@ -1134,24 +1136,30 @@ static const char *rc_pass_header(void)
 	return hdr;
 }
 
-/* ---- 控制台登录（与网页 page.html 同一套，不再走老的 /api/login 账号模式）----
- *   GET /api/web/login?pass=<控制台登录密码>  →  纯文本 "token=<hex>\n"
- * 之后所有请求带 X-Web-Token。
+/* ---- 登录与令牌（两条路并存，跟网页的两套写法对齐）----
+ * 1) 账号登录（APP 内置网页 index.html 那套）：
+ *      GET /api/login?user=<账号>&pass=<密码>  → JSON {"ok":true,"token":"..."}
+ *      头部 X-Cam-Token，12 小时，令牌落盘（重启 OBS 不用重登）
+ * 2) 网页登录（Termux 独立网页 page.html 那套）：
+ *      GET /api/web/login?pass=<控制台登录密码> → 纯文本 "token=<hex>\n"
+ *      头部 X-Web-Token，8 小时，不落盘（服务端只留当前一个，重登即作废）
+ *    先用空口令试一次（APP 没设控制台密码的机器会直接发令牌），失败再输密码。
  *
- * 网页的做法是先用空口令试一次（APP 没设控制台密码的机器会直接发令牌），
- * 只有失败才让用户输密码；插件照抄这个顺序，所以「没设密码」的机器不需要
- * 在属性页填任何东西也能直接读配置、取设备列表。
- * 令牌 8 小时（服务端 WebAuth 的口径），且服务端只留当前一个：
- * 重新登录 / 网页重新配对都会作废旧令牌，这里看到 login required 就清掉重登。
+ * index.html 的 api() 是两个头一起带，插件照做：谁有令牌就带谁，
+ * 哪个令牌都拿不到才算登录失败（看到 login required 就两把一起清掉重登）。
  */
 static pthread_mutex_t g_tok_lock = PTHREAD_MUTEX_INITIALIZER;
 static char g_cam_user[64] = "";
 static char g_cam_pwd[160] = "";
-static char g_cam_tok[128] = "";
-/* 令牌签发时间（epoch 秒）：服务端令牌 8 小时有效，落盘后重启 OBS 不用重新登录，
-   过期了才重新换。0 表示不知道签发时间（老版本的 credentials.txt 没有这一行）。 */
+static char g_cam_tok[128] = "";    /* 账号令牌：/api/login 换来的，X-Cam-Token */
+static char g_web_tok[160] = "";    /* 网页令牌：/api/web/login 换来的，X-Web-Token */
+/* 令牌签发时间（epoch 秒）：账号令牌 12 小时、网页令牌 8 小时，
+   落盘后重启 OBS 不用重新登录，过期了才重新换。0 表示不知道签发时间
+   （老版本的 credentials.txt 没有这一行）。 */
 static long g_cam_tok_ts = 0;
-#define RC_TOK_TTL (8 * 3600)
+static long g_web_tok_ts = 0;
+#define RC_TOK_TTL (12 * 3600)
+#define RC_WEB_TOK_TTL (8 * 3600)
 
 /* 上一次登录尝试的人话结果：属性页第二行直接显示，不用去翻日志 */
 static pthread_mutex_t g_login_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -1315,18 +1323,35 @@ static void rc_tok_clear(void)
 	pthread_mutex_lock(&g_tok_lock);
 	g_cam_tok[0] = '\0';
 	g_cam_tok_ts = 0;
+	g_web_tok[0] = '\0';
+	g_web_tok_ts = 0;
 	pthread_mutex_unlock(&g_tok_lock);
 	rc_cred_file_save();   /* 磁盘上那份令牌也跟着作废，免得重启又拿旧令牌去撞 */
 }
 
-/* 返回 "X-Web-Token: xxx\r\n" 或空串（网页 page.html 用的是同一个头） */
+/* 返回 "X-Cam-Token: xxx\r\n" 或空串（账号令牌，APP 内置网页 index.html 用的就是它） */
 static const char *rc_tok_header(void)
 {
 	static char hdr[192];
 
 	pthread_mutex_lock(&g_tok_lock);
 	if (g_cam_tok[0])
-		snprintf(hdr, sizeof(hdr), "X-Web-Token: %s\r\n", g_cam_tok);
+		snprintf(hdr, sizeof(hdr), "X-Cam-Token: %s\r\n", g_cam_tok);
+	else
+		hdr[0] = '\0';
+	pthread_mutex_unlock(&g_tok_lock);
+	return hdr;
+}
+
+/* 返回 "X-Web-Token: xxx\r\n" 或空串（网页令牌，page.html 那套）。
+ * index.html 的 api() 是两个头一起带，插件照做：服务端两个都认，谁有就用谁。 */
+static const char *rc_web_tok_header(void)
+{
+	static char hdr[192];
+
+	pthread_mutex_lock(&g_tok_lock);
+	if (g_web_tok[0])
+		snprintf(hdr, sizeof(hdr), "X-Web-Token: %s\r\n", g_web_tok);
 	else
 		hdr[0] = '\0';
 	pthread_mutex_unlock(&g_tok_lock);
@@ -1422,16 +1447,15 @@ static bool rc_web_login_once(const char *host, int port, bool tls,
 		body = body ? body + 4 : resp;
 		if (rc_web_tok_parse(body, tok, sizeof tok)) {
 			pthread_mutex_lock(&g_tok_lock);
-			snprintf(g_cam_tok, sizeof(g_cam_tok), "%s", tok);
-			g_cam_tok_ts = (long)time(NULL);
+			snprintf(g_web_tok, sizeof(g_web_tok), "%s", tok);
+			g_web_tok_ts = (long)time(NULL);
 			pthread_mutex_unlock(&g_tok_lock);
-			/* 登录态落盘：重启 OBS / 换场景都不用再登一次 */
-			rc_cred_file_save();
+			/* 网页令牌不落盘：服务端只留当前一个，重登即作废，存下来反而会拿旧令牌去撞 */
 			blog(LOG_INFO,
-			     "[remote-camera] 网页同款登录成功（口令%s，令牌 %d 位，已写入凭据文件）",
+			     "[remote-camera] 网页登录成功（口令%s，令牌 %d 位）",
 			     (pass && *pass) ? "非空" : "为空", (int)strlen(tok));
 			if (msg && msgcap)
-				snprintf(msg, msgcap, "已登录（令牌 %d 位，已落盘）",
+				snprintf(msg, msgcap, "已按网页那套登录（令牌 %d 位）",
 					 (int)strlen(tok));
 			ok = true;
 		} else {
@@ -1457,26 +1481,135 @@ static bool rc_web_login_once(const char *host, int port, bool tls,
 	return ok;
 }
 
-/* 登录一次：先空口令（APP 没设控制台密码的机器会直接发令牌），失败再用属性页里那把。
- * 老版本要的「服务端账号」现在不用填了 —— 网页那套只认控制台登录密码。 */
+/* 账号登录（与 APP 内置网页 index.html 一致）：
+ *   GET /api/login?user=<账号>&pass=<密码> → {"ok":true,"token":"...","role":"..."}
+ * 令牌 12 小时，请求头 X-Cam-Token。必须在后台线程里调（会阻塞）。 */
+static bool rc_user_login(const char *host, int port, bool tls,
+			  const char *user, const char *pwd,
+			  char *msg, size_t msgcap)
+{
+	char eu[256], ep[640], req[1400], resp[2048];
+	rc_sock_t fd;
+	size_t total = 0;
+	bool ok = false;
+
+	rc_urlenc(user ? user : "", eu, sizeof eu);
+	rc_urlenc(pwd ? pwd : "", ep, sizeof ep);
+
+	fd = rc_connect(NULL, host, port, 3, false);
+	if (fd == RC_INVALID_SOCK) {
+		if (msg && msgcap)
+			snprintf(msg, msgcap, "连不上服务端（地址/端口/防火墙）");
+		return false;
+	}
+	if (tls && !rc_tls_attach(fd, host)) {
+		RC_CLOSE(fd);
+		if (msg && msgcap)
+			snprintf(msg, msgcap, "%s", rc_tls_last_reason());
+		return false;
+	}
+
+	int n = snprintf(req, sizeof(req),
+			 "GET /api/login?user=%s&pass=%s HTTP/1.0\r\n"
+			 "Host: %s:%d\r\n"
+			 "User-Agent: obs-remote-camera/1.2\r\n"
+			 "Connection: close\r\n\r\n",
+			 eu, ep, host, port);
+	if (n > 0 && n < (int)sizeof(req) && rc_io_wr(fd, req, (size_t)n) == n) {
+		while (total < sizeof(resp) - 1) {
+			rc_ssize_t got = rc_io_rd(fd, resp + total,
+						  sizeof(resp) - 1 - total);
+			if (got <= 0)
+				break;
+			total += (size_t)got;
+		}
+		resp[total] = '\0';
+		char *tk = strstr(resp, "\"token\":\"");
+		if (tk) {
+			tk += 9;
+			char tmp[160];
+			size_t i = 0;
+			while (*tk && *tk != '"' && i < sizeof(tmp) - 1)
+				tmp[i++] = *tk++;
+			tmp[i] = '\0';
+			if (i > 0) {
+				pthread_mutex_lock(&g_tok_lock);
+				snprintf(g_cam_tok, sizeof(g_cam_tok), "%s", tmp);
+				g_cam_tok_ts = (long)time(NULL);
+				pthread_mutex_unlock(&g_tok_lock);
+				/* 登录态落盘：重启 OBS / 换场景都不用再登一次 */
+				rc_cred_file_save();
+				blog(LOG_INFO,
+				     "[remote-camera] 账号登录成功 %s（令牌 %d 位，已写入凭据文件）",
+				     user, (int)i);
+				if (msg && msgcap)
+					snprintf(msg, msgcap,
+						 "已登录账号 %s（令牌 %d 位，已落盘）",
+						 user, (int)i);
+				ok = true;
+			}
+		} else {
+			char *body = strstr(resp, "\r\n\r\n");
+			body = body ? body + 4 : "no response";
+			blog(LOG_WARNING, "[remote-camera] 账号登录失败 %s → %s", user,
+			     body);
+			if (msg && msgcap)
+				snprintf(msg, msgcap, "账号或密码不对（服务端回：%.80s）",
+					 body);
+		}
+	}
+	rc_tls_detach(fd);
+	RC_CLOSE(fd);
+	return ok;
+}
+
+/* 登录一次，两条路都走（就是网页的两套：APP 内置 index.html 用账号，page.html 用控制台口令）：
+ *   1. 属性页填了账号 → 先走 /api/login 账号登录（带角色，12 小时）
+ *   2. 没账号或账号登不进 → 走 /api/web/login：先空口令（没设密码的机器直接发令牌），
+ *      失败再拿属性页那把当控制台登录密码试（8 小时）
+ * 只要拿到任意一个令牌就算成功，后续请求两个头一起带。 */
 static bool rc_login(const char *host, int port, bool tls)
 {
-	char pwd[160], msg[240];
-	bool ok;
+	char user[64], pwd[160], msg[240];
+	bool ok = false;
 
 	pthread_mutex_lock(&g_tok_lock);
+	snprintf(user, sizeof(user), "%s", g_cam_user);
 	snprintf(pwd, sizeof(pwd), "%s", g_cam_pwd);
 	pthread_mutex_unlock(&g_tok_lock);
 
 	msg[0] = '\0';
-	ok = rc_web_login_once(host, port, tls, "", msg, sizeof msg);
-	if (!ok && pwd[0]) {
-		char msg2[240];
-		msg2[0] = '\0';
-		ok = rc_web_login_once(host, port, tls, pwd, msg2, sizeof msg2);
-		/* 带密码那次的说法更准（是密码错还是连不上），优先用它 */
-		if (msg2[0])
-			snprintf(msg, sizeof msg, "%s", msg2);
+
+	if (user[0]) {
+		char m2[240];
+		m2[0] = '\0';
+		if (rc_user_login(host, port, tls, user, pwd, m2, sizeof m2))
+			ok = true;
+		else if (m2[0])
+			snprintf(msg, sizeof msg, "%s", m2);
+	}
+
+	if (!ok) {
+		char m3[240];
+		m3[0] = '\0';
+		if (rc_web_login_once(host, port, tls, "", m3, sizeof m3)) {
+			ok = true;
+			if (!msg[0] && m3[0])
+				snprintf(msg, sizeof msg, "%s", m3);
+		} else if (pwd[0]) {
+			/* 这格在账号模式里是账号密码，在网页模式里就是控制台登录密码 */
+			char m4[240];
+			m4[0] = '\0';
+			if (rc_web_login_once(host, port, tls, pwd, m4, sizeof m4)) {
+				ok = true;
+				if (!msg[0] && m4[0])
+					snprintf(msg, sizeof msg, "%s", m4);
+			} else if (m4[0]) {
+				snprintf(msg, sizeof msg, "%s", m4);
+			}
+		} else if (m3[0]) {
+			snprintf(msg, sizeof msg, "%s", m3);
+		}
 	}
 	rc_login_msg(msg[0] ? msg : "登录没成（服务端没回 token）");
 	return ok;
@@ -1487,7 +1620,7 @@ static void rc_ensure_login(const char *host, int port, bool tls)
 {
 	bool has;
 	pthread_mutex_lock(&g_tok_lock);
-	has = g_cam_tok[0] != '\0';
+	has = g_cam_tok[0] != '\0' || g_web_tok[0] != '\0';
 	pthread_mutex_unlock(&g_tok_lock);
 	if (!has)
 		rc_login(host, port, tls);
@@ -1535,10 +1668,10 @@ static int rc_cam_try(const char *host, int port, bool tls,
 	len = snprintf(req, sizeof(req),
 		       "GET /cameras HTTP/1.0\r\nHost: %s:%d\r\n"
 		       "User-Agent: obs-remote-camera/1.0\r\n"
-		       "%s%s%s%s"
+		       "%s%s%s%s%s"
 		       "Connection: close\r\n\r\n",
 		       host, port, rc_manifest_header(),
-		       rc_tok_header(), rc_pass_header(),
+		       rc_tok_header(), rc_web_tok_header(), rc_pass_header(),
 		       rc_pair_headers("/cameras"));
 	if (len > 0 && len < (int)sizeof(req) &&
 	    rc_io_wr(fd, req, (size_t)len) == len) {
@@ -1854,7 +1987,8 @@ static void rc_path_with_token(const char *path, char *out, size_t cap)
 	char tok[160];
 
 	pthread_mutex_lock(&g_tok_lock);
-	snprintf(tok, sizeof(tok), "%s", g_cam_tok);
+	/* /video 的 wt 只认网页令牌（WebAuth）；账号令牌挂头上就够 */
+	snprintf(tok, sizeof(tok), "%s", g_web_tok[0] ? g_web_tok : "");
 	pthread_mutex_unlock(&g_tok_lock);
 
 	if (!tok[0] || !path || !*path || strstr(path, "wt=")) {
@@ -1886,9 +2020,10 @@ static void rc_run_http(struct rc_data *ctx, const char *host, int port,
 			 "Host: %s:%d\r\n"
 			 "User-Agent: obs-remote-camera/1.0\r\n"
 			 "Accept: */*\r\n"
-			 "%s%s"
+			 "%s%s%s%s"
 			 "Connection: close\r\n\r\n",
-			 path, host, port, rc_manifest_header(), rc_pair_headers(path));
+			 path, host, port, rc_manifest_header(),
+			 rc_tok_header(), rc_web_tok_header(), rc_pair_headers(path));
 	if (rc_io_wr(fd, req, (size_t)n) != n) {
 		blog(LOG_WARNING, "[remote-camera] 发送 HTTP 请求失败");
 		if (rc_untrack_fd(ctx, fd, false)) { rc_tls_detach(fd); RC_CLOSE(fd); }
@@ -2106,9 +2241,9 @@ static void *rc_log_thread(void *param)
 			 "GET /api/log/stream HTTP/1.1\r\n"
 			 "Host: camstream\r\n"
 			 "User-Agent: obs-remote-camera/1.0\r\n"
-			 "%sAccept: text/plain\r\n"
+			 "%s%s%sAccept: text/plain\r\n"
 			 "Connection: close\r\n\r\n",
-			 rc_manifest_header());
+			 rc_manifest_header(), rc_tok_header(), rc_web_tok_header());
 		if (rc_io_wr(fd, req, strlen(req)) <= 0) {
 			if (rc_untrack_fd(ctx, fd, true)) { rc_tls_detach(fd); RC_CLOSE(fd); }
 			rc_nap_log(ctx, 3000);
@@ -2642,9 +2777,11 @@ static void *rc_audio_thread(void *param)
 				 "Host: %s:%d\r\n"
 				 "User-Agent: obs-remote-camera/1.0\r\n"
 				 "Accept: audio/L16\r\n"
-				 "%s%s"
+				 "%s%s%s%s"
 				 "Connection: close\r\n\r\n",
-				 host, port, rc_manifest_header(), rc_pair_headers("/api/audio"));
+				 host, port, rc_manifest_header(),
+				 rc_tok_header(), rc_web_tok_header(),
+				 rc_pair_headers("/api/audio"));
 		if (n <= 0 || rc_io_wr(fd, req, (size_t)n) != n) {
 			rc_untrack_audio(ctx, fd);
 			rc_tls_detach(fd);
@@ -2784,7 +2921,7 @@ static void *rc_create(obs_data_t *settings, obs_source_t *source)
 	{
 		bool need;
 		pthread_mutex_lock(&g_tok_lock);
-		need = !g_cam_tok[0];   /* 网页那套不需要账号：没令牌就登一次 */
+		need = !g_cam_tok[0] && !g_web_tok[0];   /* 账号令牌、网页令牌都没有才登 */
 		pthread_mutex_unlock(&g_tok_lock);
 		if (need)
 			rc_login_async(ctx, "create");
@@ -3040,7 +3177,7 @@ static void rc_update(void *data, obs_data_t *settings)
 	{
 		bool need;
 		pthread_mutex_lock(&g_tok_lock);
-		need = !g_cam_tok[0];   /* 网页那套不需要账号：没令牌就登一次 */
+		need = !g_cam_tok[0] && !g_web_tok[0];   /* 账号令牌、网页令牌都没有才登 */
 		pthread_mutex_unlock(&g_tok_lock);
 		if (need)
 			rc_login_async(ctx, "update");
@@ -3126,27 +3263,36 @@ static obs_properties_t *rc_get_properties(void *data)
 		long now = (long)time(NULL);
 		pthread_mutex_lock(&g_tok_lock);
 		snprintf(who, sizeof who, "%s",
-			 g_cam_pwd[0] ? "已填（走控制台登录密码）" : "未填（空口令先试）");
+			 g_cam_user[0] ? g_cam_user : "（空，走网页控制台口令）");
 		if (g_cam_tok[0]) {
 			long left = g_cam_tok_ts > 0
 					    ? RC_TOK_TTL - (now - g_cam_tok_ts)
 					    : RC_TOK_TTL;
 			if (left < 0)
 				left = 0;
-			snprintf(tok_st, sizeof tok_st, "已登录（令牌剩 %ld 分钟）",
-				 left / 60);
+			snprintf(tok_st, sizeof tok_st,
+				 "账号令牌已登录（剩 %ld 分钟）%s", left / 60,
+				 g_web_tok[0] ? "＋网页令牌" : "");
+		} else if (g_web_tok[0]) {
+			long left = g_web_tok_ts > 0
+					    ? RC_WEB_TOK_TTL - (now - g_web_tok_ts)
+					    : RC_WEB_TOK_TTL;
+			if (left < 0)
+				left = 0;
+			snprintf(tok_st, sizeof tok_st,
+				 "网页令牌已登录（剩 %ld 分钟）", left / 60);
 		} else {
 			snprintf(tok_st, sizeof tok_st,
 				 "未登录（还没换过令牌，看下面「立即登录」的结果）");
 		}
 		pthread_mutex_unlock(&g_tok_lock);
-		snprintf(st, sizeof st, "登录状态：%s ｜ 控制台口令：%s", tok_st, who);
+		snprintf(st, sizeof st, "登录状态：%s ｜ 账号：%s", tok_st, who);
 		obs_properties_add_text(props, "login_state", st, OBS_TEXT_INFO);
 	}
 
 	obs_properties_add_button(
 		props, "do_login",
-		rc_tr("立即登录（按网页那套换令牌并落盘，不用等画面起来）"),
+		rc_tr("立即登录（有账号走账号登录，没账号走控制台口令，都不用等画面起来）"),
 		rc_on_login_clicked);
 
 	/* 第二行：上一次登录尝试到底成没成、卡在哪 —— 不用去翻 OBS 日志 */
@@ -3210,11 +3356,11 @@ static obs_properties_t *rc_get_properties(void *data)
 
 	obs_properties_add_text(
 		props, "cfg_user",
-		rc_tr("服务端账号（旧版账号模式用；网页那套不用它，留空即可）"),
+		rc_tr("服务端账号（APP 里建的账号；填了就走 /api/login。留空则走网页控制台口令）"),
 		OBS_TEXT_DEFAULT);
 	obs_properties_add_text(
 		props, "cfg_pwd",
-		rc_tr("控制台登录密码（网页控制台那把口令；留空=沿用已保存的。没设密码的机器留空即可，插件会先空口令试一次）"),
+		rc_tr("服务端密码 / 控制台登录密码（填了账号时是账号密码；账号留空时当作网页控制台那把口令。都留空则先空口令试一次）"),
 		OBS_TEXT_PASSWORD);
 
 	obs_property_t *cam = rc_add_cfg_list(props, "cfg_cam",
