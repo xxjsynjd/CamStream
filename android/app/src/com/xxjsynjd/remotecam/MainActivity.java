@@ -791,19 +791,58 @@ public class MainActivity extends Activity {
         title.setPadding(0, pad, 0, pad / 2);
         root.addView(title);
 
-        root.addView(audioRow(AudioBus.MIC));
-        root.addView(audioRow(AudioBus.PLAYER));
+        /* 照 OBS 混音器那样：每个音源一列竖表，横向并排；表拉得高，横向放不下就左右滑 */
+        android.widget.HorizontalScrollView hsv = new android.widget.HorizontalScrollView(this);
+        hsv.setHorizontalScrollBarEnabled(false);
+        LinearLayout strip = new LinearLayout(this);
+        strip.setOrientation(LinearLayout.HORIZONTAL);
+        strip.setGravity(android.view.Gravity.TOP);
+        strip.addView(audioColumn(AudioBus.MIC));
+        strip.addView(audioColumn(AudioBus.PLAYER));
+        hsv.addView(strip);
+        root.addView(hsv);
+
         root.addView(mixerRow());        /* 所有音源最后面才是高级混音器入口 */
     }
 
-    private View audioRow(final int src) {
+    private View audioColumn(final int src) {
         final AudioBus bus = AudioBus.get();
         float dp = getResources().getDisplayMetrics().density;
 
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        row.setPadding(0, (int) (dp * 3), 0, (int) (dp * 3));
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setGravity(android.view.Gravity.CENTER_HORIZONTAL);
+        col.setPadding((int) (dp * 4), (int) (dp * 3), (int) (dp * 10), (int) (dp * 3));
+
+        TextView name = new TextView(this);
+        name.setText(src == AudioBus.MIC ? L.t("srcMic") : L.t("srcPlayer"));
+        name.setTextColor(Color.parseColor("#DDDDDD"));
+        name.setTextSize(12);
+        col.addView(name);
+
+        LevelMeter meter = new LevelMeter(this, src);
+        meter.setVertical(bus.meterVertical());
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        mlp.topMargin = (int) (dp * 4);
+        meter.setLayoutParams(mlp);
+        col.addView(meter);
+
+        TextView db = new TextView(this);
+        db.setTextColor(Color.parseColor("#8A93A0"));
+        db.setTextSize(10);
+        db.setText("PK -∞\nVU -∞");
+        db.setGravity(android.view.Gravity.CENTER);
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        dlp.topMargin = (int) (dp * 2);
+        db.setLayoutParams(dlp);
+        col.addView(db);
+
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        btnRow.setGravity(android.view.Gravity.CENTER);
+        btnRow.setPadding(0, (int) (dp * 2), 0, 0);
 
         final MixIcon outIc = new MixIcon(this, MixIcon.OUT);
         outIc.setOn(bus.isOutput(src));
@@ -813,7 +852,7 @@ public class MainActivity extends Activity {
                 outIc.setOn(bus.isOutput(src));
             }
         });
-        row.addView(outIc);
+        btnRow.addView(outIc);
 
         final MixIcon monIc = new MixIcon(this, MixIcon.MON);
         monIc.setOn(bus.isMonitor(src));
@@ -829,44 +868,15 @@ public class MainActivity extends Activity {
                 }
             }
         });
-        row.addView(monIc);
-
-        LinearLayout mid = new LinearLayout(this);
-        mid.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        mlp.leftMargin = (int) (dp * 8);
-        mlp.rightMargin = (int) (dp * 6);
-        mid.setLayoutParams(mlp);
-
-        TextView name = new TextView(this);
-        name.setText(src == AudioBus.MIC ? L.t("srcMic") : L.t("srcPlayer"));
-        name.setTextColor(Color.parseColor("#DDDDDD"));
-        name.setTextSize(12);
-        mid.addView(name);
-
-        LevelMeter meter = new LevelMeter(this, src);
-        meter.setVertical(bus.meterVertical());
-        mid.addView(meter);
-
-        TextView db = new TextView(this);
-        db.setTextColor(Color.parseColor("#8A93A0"));
-        db.setTextSize(11);
-        db.setText("-∞ dB");
-        db.setGravity(android.view.Gravity.END);
-        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams((int) (dp * 62),
-                LinearLayout.LayoutParams.WRAP_CONTENT);
-        db.setLayoutParams(dlp);
-
-        row.addView(mid);
-        row.addView(db);
+        btnRow.addView(monIc);
+        col.addView(btnRow);
 
         if (src == AudioBus.MIC) {
             outMic = outIc; monMic = monIc; meterMic = meter; dbMic = db;
         } else {
             outPl = outIc; monPl = monIc; meterPl = meter; dbPl = db;
         }
-        return row;
+        return col;
     }
 
     private View mixerRow() {
@@ -949,7 +959,7 @@ public class MainActivity extends Activity {
         if (m.lastClip()) return "PK CLIP";
         String pk = peak <= AudioBus.MIN_DB + 0.01f ? "-∞" : String.format(java.util.Locale.US, "%.1f", peak);
         String vu = mag <= AudioBus.MIN_DB + 0.01f ? "-∞" : String.format(java.util.Locale.US, "%.1f", mag);
-        return "PK " + pk + " / VU " + vu;
+        return "PK " + pk + "\nVU " + vu;
     }
 
 
