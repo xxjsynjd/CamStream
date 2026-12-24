@@ -359,8 +359,8 @@ public final class AudioBus {
             int min = AudioTrack.getMinBufferSize(RATE,
                     AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT);
             if (min <= 0) min = RATE / 5 * CH * 2;
-            /* 缓冲给小了必然一顿一顿：至少 4 倍最小缓冲，且不小于 125 ms */
-            int bufBytes = Math.max(min * 4, RATE * CH * 2 / 8 + 1);
+            /* 缓冲小了会顿，大了就「慢半拍」：取 2 倍最小缓冲、且不小于 100 ms */
+            int bufBytes = Math.max(min * 2, RATE * CH * 2 / 10 + 1);
             track = new AudioTrack(AudioManager.STREAM_MUSIC, RATE,
                     AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT,
                     bufBytes, AudioTrack.MODE_STREAM);
@@ -385,10 +385,25 @@ public final class AudioBus {
             mixThread.setDaemon(true);
             mixThread.start();
             DiagLog.log("监听：已开启（" + RATE + "Hz 双声道，AudioTrack 缓冲 " + bufBytes
-                    + " 字节，20 ms 一块，起步垫 120 ms）");
+                    + " 字节，20 ms 一块，起步垫 50 ms）");
         } catch (Throwable t) {
             DiagLog.log("监听：开启失败 " + t);
             track = null;
+        }
+    }
+
+    /** 暂停/跳转时调：清掉环里和 AudioTrack 里还没播出去的，立刻安静 */
+    public void flushMonitor() {
+        monRing[0].clear();
+        monRing[1].clear();
+        lastMix = null;
+        AudioTrack t = track;
+        if (t != null) {
+            try {
+                t.pause();
+                t.flush();
+                t.play();
+            } catch (Throwable ignored) { }
         }
     }
 
@@ -410,6 +425,8 @@ public final class AudioBus {
 
     private volatile long monUnderrun;
 
+    private short[] lastMix;
+
     private void mixLoop() {
         final int frames = 960;                    /* 20 ms 一块，与生产端颗粒对齐 */
         short[] mix = new short[frames * CH];
@@ -419,16 +436,18 @@ public final class AudioBus {
             AudioTrack t = track;
             if (t == null) break;
             java.util.Arrays.fill(mix, (short) 0);
+            boolean anyData = false;
             for (int s = 0; s < SRC_COUNT; s++) {
                 if (!monOn[s] || muted[s]) continue;
-                /* 同步偏移之外再压 120 ms 起步缓冲：生产端一拍一拍来，消费端差一点就空转出静音，
-                   听感上就是「一顿一顿」。这 120 ms 是抗抖动的垫子。 */
-                int delay = (syncMs[s] + 120) * RATE / 1000;
+                /* 同步偏移之外再压 50 ms 起步缓冲：太大就「慢半拍」（点了播放要等半天才出声、
+                   暂停了还拖着尾音），太小又容易一顿一顿，50 ms 是折中。 */
+                int delay = (syncMs[s] + 50) * RATE / 1000;
                 int got = monRing[s].read(tmp, frames, delay);
                 if (got <= 0) {
                     monUnderrun++;
                     continue;
                 }
+                anyData = true;
                 float g = (float) Math.pow(10.0, gainDb[s] / 20.0);
                 if (Math.abs(g - 1f) < 0.001f) {
                     for (int i = 0; i < got; i++) {
@@ -453,6 +472,13 @@ public final class AudioBus {
                     DiagLog.log("监听：缓冲欠载 " + monUnderrun
                             + " 次（声音断块就是它；持续涨就说明生产端跟不上）");
                 }
+            }
+            if (!anyData) {
+                /* 这一块谁都没数据：重复上一块，别吐静音（20 ms 的硬断口听感就是「咔」） */
+                if (lastMix != null) System.arraycopy(lastMix, 0, mix, 0, mix.length);
+            } else {
+                if (lastMix == null) lastMix = new short[mix.length];
+                System.arraycopy(mix, 0, lastMix, 0, mix.length);
             }
             try {
                 t.write(mix, 0, mix.length);       /* 阻塞写，自带实时节拍 */

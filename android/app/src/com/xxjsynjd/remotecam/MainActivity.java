@@ -325,6 +325,11 @@ public class MainActivity extends Activity {
                 if (playerPlaying) player.pause();
                 else if (playerHasTrack) player.resume();
                 else player.play(-1);
+                /* 立刻回显，别等 tick 那 250 ms —— 不然就是「点了没反应」 */
+                playerPlaying = !playerPlaying;
+                playBtn.setText(playerPlaying ? ("⏸ " + L.t("pause")) : ("▶ " + L.t("play")));
+                ticker.removeCallbacks(tick);
+                ticker.post(tick);
             }
         });
         plRow.addView(playBtn, new LinearLayout.LayoutParams(0,
@@ -767,7 +772,7 @@ public class MainActivity extends Activity {
                 if (volBar != null && volBar.getProgress() != player.volumeValue()
                         && !volBar.isPressed()) volBar.setProgress(player.volumeValue());
             } catch (Throwable ignored) { }
-            if (tickOn) ticker.postDelayed(this, 500);
+            if (tickOn) ticker.postDelayed(this, 250);
         }
     };
 
@@ -922,10 +927,12 @@ public class MainActivity extends Activity {
 
     private String dbLabel(LevelMeter m) {
         if (m == null) return "";
-        if (m.lastClip()) return "CLIP";
         float peak = m.peakDb();
-        if (peak <= AudioBus.MIN_DB + 0.01f) return "-∞ dB";
-        return String.format(java.util.Locale.US, "%.1f dB", peak);
+        float mag = m.magDb();
+        if (m.lastClip()) return "PK CLIP";
+        String pk = peak <= AudioBus.MIN_DB + 0.01f ? "-∞" : String.format(java.util.Locale.US, "%.1f", peak);
+        String vu = mag <= AudioBus.MIN_DB + 0.01f ? "-∞" : String.format(java.util.Locale.US, "%.1f", mag);
+        return "PK " + pk + " / VU " + vu;
     }
 
 

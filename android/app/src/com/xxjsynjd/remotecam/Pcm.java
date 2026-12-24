@@ -65,10 +65,25 @@ public class Pcm {
         th = null;
     }
 
-    public void pause(boolean p) { paused = p; }
+    public void pause(boolean p) {
+        paused = p;
+        /* 暂停立刻安静：监听环和 AudioTrack 里还压着几十毫秒的旧块，
+           不清的话听感就是「按了暂停还拖着尾音」 */
+        if (p) {
+            try { AudioBus.get().flushMonitor(); } catch (Throwable ignored) { }
+            synchronized (this) { q.clear(); qFrames = 0; }
+        } else {
+            wakeT0 = -1;                 /* 恢复时重算时基，见 loop 里 */
+        }
+    }
+
+    private volatile long wakeT0 = -1;
     public boolean isPaused() { return paused; }
     public void setVolume(int v) { vol = Math.max(0, Math.min(100, v)) / 100f; }
-    public void seek(long ms) { seekReq = Math.max(0, ms); }
+    public void seek(long ms) {
+        seekReq = Math.max(0, ms);
+        try { AudioBus.get().flushMonitor(); } catch (Throwable ignored) { }
+    }
     public long posMs() { return posMs; }
     public long durMs() { return durMs; }
     public boolean eof() { return eof; }
@@ -194,8 +209,15 @@ public class Pcm {
                 }
 
                 if (paused) {
-                    try { Thread.sleep(60); } catch (Throwable ignored) { }
+                    try { Thread.sleep(30); } catch (Throwable ignored) { }
                     continue;
+                }
+                if (wakeT0 < 0) {
+                    /* 刚从暂停里回来：wallBase 还停在暂停那一刻，due 早就过期了，
+                       不管的话一恢复就全速解码「快进」。这里把时基重新钉到当前帧位置。
+                       顺带把解码器前面攒的那几帧丢掉，从下一帧开始。 */
+                    wakeT0 = System.currentTimeMillis();
+                    wallBase = wakeT0 - framesOut * 1000L / RATE;
                 }
 
                 if (!inDone) {
@@ -257,6 +279,9 @@ public class Pcm {
                                 long nap = due - System.currentTimeMillis();
                                 if (nap > 2 && nap < 600) {
                                     try { Thread.sleep(nap); } catch (Throwable ignored) { }
+                                } else if (nap < -150) {
+                                    /* 落后超过 150 ms 就别再追了：追就是「无缘无故快进」 */
+                                    wallBase = System.currentTimeMillis() - framesOut * 1000L / RATE;
                                 }
                             }
                         }

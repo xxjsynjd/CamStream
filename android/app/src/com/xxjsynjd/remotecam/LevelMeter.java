@@ -79,6 +79,9 @@ public class LevelMeter extends View {
     /** 上一帧峰值（dB，两声道取大的），给右边的数字用，避免再算一遍弹道 */
     public float peakDb() { return Math.max(lv[0], lv[1]); }
 
+    /** 有效电平（VU，300 ms 积分那条线）的 dB，两声道取大的 */
+    public float magDb() { return Math.max(lv[4], lv[5]); }
+
     public boolean lastClip() { return lastClip; }
 
     /** UI 定时器每帧调：只有「禁用色」变了才丢底图 */
