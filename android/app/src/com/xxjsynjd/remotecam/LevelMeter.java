@@ -86,8 +86,10 @@ public class LevelMeter extends View {
 
     @Override
     protected void onMeasure(int wSpec, int hSpec) {
+        /* 竖表照 OBS 那样是细长的：整条 dB 刻度拉开才有用（原来 96 dp 太挤），
+           主界面在 ScrollView 里，长出来的部分滚动看。横表本来就短。 */
         int w = (int) (dp * (vertical ? 42 : 156));
-        int h = (int) (dp * (vertical ? 96 : 40));
+        int h = (int) (dp * (vertical ? 200 : 40));
         int wm = MeasureSpec.getMode(wSpec), hm = MeasureSpec.getMode(hSpec);
         if (wm == MeasureSpec.EXACTLY) w = MeasureSpec.getSize(wSpec);
         if (hm == MeasureSpec.EXACTLY) h = MeasureSpec.getSize(hSpec);
