@@ -38,13 +38,15 @@ public class Fader extends View {
         super(c);
         this.vertical = vertical;
         dp = c.getResources().getDisplayMetrics().density;
-        slotP.setColor(Color.parseColor("#23272E"));
+        /* Yami 主题里混音器推子的槽是 --bg_window(#1D1F26)、已填充是 --blue2(#476BD7)，
+           把手竖版 10x20px、圆角 4px 纯白，刻度 #5B6273 每 10 dB 一道、长 12px 横跨槽中线 */
+        slotP.setColor(Color.parseColor("#1D1F26"));
         slotP.setStyle(Paint.Style.FILL);
-        fillP.setColor(Color.parseColor("#3E4A5A"));
+        fillP.setColor(Color.parseColor("#476BD7"));
         fillP.setStyle(Paint.Style.FILL);
         tickP.setStrokeWidth(Math.max(1f, dp));
-        tickP.setColor(Color.parseColor("#4A5058"));
-        knobP.setColor(Color.parseColor("#C8CDD6"));
+        tickP.setColor(Color.parseColor("#5B6273"));
+        knobP.setColor(Color.parseColor("#FFFFFF"));
         knobP.setStyle(Paint.Style.FILL);
         setFocusable(true);
     }
@@ -103,35 +105,27 @@ public class Fader extends View {
         if (vertical) {
             float cx = getWidth() / 2f;
             float top = pad(), bot = getHeight() - pad();
-            /* 刻度先画，槽盖在上面 */
-            int steps = (int) (RANGE / 6f);
-            for (int i = 0; i <= steps; i++) {
-                float d = AudioBus.GAIN_MIN_DB + i * 6f;
+            /* 刻度先画，槽不透明、盖在上面——照 OBS 就是这个顺序，最后只剩槽两侧露出各 3.5px */
+            float tickLen = dp * 12f;
+            for (int d = -10; d >= (int) AudioBus.GAIN_MIN_DB; d -= 10) {
                 float y = posOf(d);
-                boolean zero = Math.abs(d) < 0.01f;
-                tickP.setColor(Color.parseColor(zero ? "#9AA3B2" : "#4A5058"));
-                float len = zero ? dp * 7 : dp * 4;
-                cv.drawLine(cx - thick / 2 - dp * 2 - len, y, cx - thick / 2 - dp * 2, y, tickP);
+                cv.drawLine(cx - tickLen / 2f, y, cx + tickLen / 2f, y, tickP);
             }
             float ky = posOf(db);
             r.set(cx - thick / 2, top, cx + thick / 2, bot);
             cv.drawRoundRect(r, thick / 2, thick / 2, slotP);
             r.set(cx - thick / 2, ky, cx + thick / 2, bot);
             cv.drawRoundRect(r, thick / 2, thick / 2, fillP);
-            float kw = Math.min(getWidth() - dp * 2, dp * 16), kh = dp * 8;
+            float kw = Math.min(getWidth() - dp * 2, dp * 10), kh = dp * 20;
             r.set(cx - kw / 2, ky - kh / 2, cx + kw / 2, ky + kh / 2);
-            cv.drawRoundRect(r, dp * 3, dp * 3, knobP);
+            cv.drawRoundRect(r, dp * 4, dp * 4, knobP);
         } else {
             float cy = getHeight() / 2f;
             float l = pad(), rt = getWidth() - pad();
-            int steps = (int) (RANGE / 6f);
-            for (int i = 0; i <= steps; i++) {
-                float d = AudioBus.GAIN_MIN_DB + i * 6f;
+            float tickLen = dp * 12f;
+            for (int d = -10; d >= (int) AudioBus.GAIN_MIN_DB; d -= 10) {
                 float x = posOf(d);
-                boolean zero = Math.abs(d) < 0.01f;
-                tickP.setColor(Color.parseColor(zero ? "#9AA3B2" : "#4A5058"));
-                float len = zero ? dp * 6 : dp * 3;
-                cv.drawLine(x, cy + thick / 2 + dp * 1.5f, x, cy + thick / 2 + dp * 1.5f + len, tickP);
+                cv.drawLine(x, cy - tickLen / 2f, x, cy + tickLen / 2f, tickP);
             }
             float kx = posOf(db);
             r.set(l, cy - thick / 2, rt, cy + thick / 2);

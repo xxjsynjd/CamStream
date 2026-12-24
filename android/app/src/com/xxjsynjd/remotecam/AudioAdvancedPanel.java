@@ -73,7 +73,6 @@ public final class AudioAdvancedPanel {
         box.addView(gainVal);
 
         SliderBar gain = new SliderBar(act);      /* OBS 那种圆角槽 + 圆角矩形把手 */
-        gain.setFillColor(Color.parseColor("#2EC46B"));
         gain.setMax(132);       /* -60.0 … +6.0 dB，步进 0.5 */
         gain.setProgress(Math.round((bus.gainDb(src) - AudioBus.GAIN_MIN_DB) / 0.5f));
         gain.setOnChange(new SliderBar.OnChange() {

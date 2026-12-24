@@ -25,6 +25,7 @@ public class SliderBar extends View {
     private final Paint slotP = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint fillP = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint knobP = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint knobDown = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF r = new RectF();
     private final float dp;
 
@@ -36,9 +37,15 @@ public class SliderBar extends View {
     public SliderBar(Context c) {
         super(c);
         dp = c.getResources().getDisplayMetrics().density;
-        slotP.setColor(Color.parseColor("#2A2F38"));
-        fillP.setColor(Color.parseColor("#4A80D0"));
-        knobP.setColor(Color.parseColor("#C9CED8"));
+        /* 全部照 Yami 主题 QSS 的实际值：
+           groove 高 4px、圆角 2px、底色 --grey4 #3C404D；
+           sub-page/已填充 --blue2 #476BD7、圆角 2px；
+           handle 20x10px、圆角 --border_radius 4px、--white1 纯白，按下变 --white3 #D2D2D2 */
+        slotP.setColor(Color.parseColor("#3C404D"));
+        fillP.setColor(Color.parseColor("#476BD7"));
+        knobP.setColor(Color.parseColor("#FFFFFF"));
+        knobDown.setColor(Color.parseColor("#D2D2D2"));
+        knobDown.setStyle(Paint.Style.FILL);
         setFocusable(true);
     }
 
@@ -87,7 +94,7 @@ public class SliderBar extends View {
 
     @Override protected void onDraw(Canvas cv) {
         float cy = getHeight() / 2f;
-        float thick = dp * 6f, rad = thick / 2f;
+        float thick = dp * 4f, rad = dp * 2f;
         float l = padH(), rt = getWidth() - padH();
         float kx = posOf(progress);
 
@@ -97,10 +104,10 @@ public class SliderBar extends View {
             r.set(l, cy - thick / 2f, kx, cy + thick / 2f);
             cv.drawRoundRect(r, rad, rad, fillP);
         }
-        /* 把手：圆角矩形，宽度固定，槽高度内上下各露出一截 */
-        float kw = dp * 13f, kh = dp * 15f;
+        /* 把手：20x10px 的扁圆角矩形，槽只有 4px，上下各露 3px（QSS 里就是 margin: -3px 0） */
+        float kw = dp * 20f, kh = dp * 10f;
         r.set(kx - kw / 2f, cy - kh / 2f, kx + kw / 2f, cy + kh / 2f);
-        cv.drawRoundRect(r, dp * 4f, dp * 4f, knobP);
+        cv.drawRoundRect(r, dp * 4f, dp * 4f, dragging ? knobDown : knobP);
     }
 
     @Override public boolean onTouchEvent(MotionEvent e) {
