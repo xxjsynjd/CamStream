@@ -110,7 +110,10 @@ public class LevelMeter extends View {
         float len = meterBottom();
         if (db < AudioBus.MIN_DB) db = AudioBus.MIN_DB;
         if (db > 0) db = 0;
-        return len * db / AudioBus.MIN_DB;   /* 两边都是负/0，得正的高度 */
+        /* OBS: position = meterLength - db*scale, scale = meterLength/minimumLevel(-60)，
+           换成「距底部的高度」就是 len*(1 + db/60)：-60→0、-20→2/3、-9→0.85、0→整条。
+           注意这里除的是正的 60，不是 MIN_DB(-60)，除 MIN_DB 会把符号翻过来。 */
+        return len * (1f + db / 60f);
     }
 
     private void buildBackgroundCache() {
