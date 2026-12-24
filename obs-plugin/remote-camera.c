@@ -1266,34 +1266,45 @@ static void rc_cred_file_load(void)
 	char *nl2 = strchr(pwd, '\n');
 	if (nl2)
 		*nl2 = 0;
-	/* 第 3、4 行是令牌和签发时间（1.8.11 起）：有就恢复，重启 OBS 免登录 */
+	/* 第 3、4 行是网页令牌和签发时间，第 5 行要有 WEB 标记；
+	   没有标记的是老版本写在这儿的账号令牌——账号令牌现在不落盘，
+	   捡回来发出去只会 401，直接丢。 */
 	char *tok = nl2 ? nl2 + 1 : NULL;
 	char *ts = NULL;
+	char *mark = NULL;
 	if (tok) {
 		char *nl3 = strchr(tok, '\n');
 		if (nl3) {
 			*nl3 = 0;
 			ts = nl3 + 1;
 			char *nl4 = strchr(ts, '\n');
-			if (nl4)
+			if (nl4) {
 				*nl4 = 0;
+				mark = nl4 + 1;
+				char *nl5 = strchr(mark, '\n');
+				if (nl5)
+					*nl5 = 0;
+			}
 		}
 	}
 	long tsv = (ts && *ts) ? strtol(ts, NULL, 10) : 0;
-	bool fresh = tsv > 0 && (long)time(NULL) - tsv < RC_TOK_TTL;
+	bool is_web = mark && strcmp(mark, "WEB") == 0;
+	bool fresh = is_web && tsv > 0 && (long)time(NULL) - tsv < RC_WEB_TOK_TTL;
 	pthread_mutex_lock(&g_tok_lock);
 	if (!g_cam_user[0])
 		snprintf(g_cam_user, sizeof(g_cam_user), "%s", buf);
 	if (!g_cam_pwd[0])
 		snprintf(g_cam_pwd, sizeof(g_cam_pwd), "%s", pwd);
-	if (!g_cam_tok[0] && tok && *tok && fresh) {
-		snprintf(g_cam_tok, sizeof(g_cam_tok), "%s", tok);
-		g_cam_tok_ts = tsv;
+	if (!g_web_tok[0] && tok && *tok && fresh) {
+		snprintf(g_web_tok, sizeof(g_web_tok), "%s", tok);
+		g_web_tok_ts = tsv;
 	}
 	pthread_mutex_unlock(&g_tok_lock);
 	blog(LOG_INFO,
-	     "[remote-camera] 已从磁盘载入服务端凭据（账号 %s，令牌 %s）", buf,
-	     (tok && *tok && fresh) ? "随凭据一起恢复" : "无或已过期");
+	     "[remote-camera] 已从磁盘载入服务端凭据（账号 %s，网页令牌 %s）", buf,
+	     (tok && *tok && fresh)
+		     ? "随凭据一起恢复"
+		     : ((tok && *tok) ? "有但不可用（过期或旧格式）" : "无"));
 }
 
 static void rc_cred_file_save(void)
@@ -1308,8 +1319,11 @@ static void rc_cred_file_save(void)
 	if (!fp)
 		return;
 	pthread_mutex_lock(&g_tok_lock);
-	fprintf(fp, "%s\n%s\n%s\n%ld\n", g_cam_user, g_cam_pwd, g_cam_tok,
-		g_cam_tok[0] ? g_cam_tok_ts : 0L);
+	/* 第 3、4 行只放「网页令牌」（index.html 存 localStorage 的那把），
+	   第 5 行的 WEB 标记用来区分老版本写在这里的账号令牌。
+	   账号令牌按 sessionStorage 语义不落盘，第 3 行对它是空的。 */
+	fprintf(fp, "%s\n%s\n%s\n%ld\nWEB\n", g_cam_user, g_cam_pwd, g_web_tok,
+		g_web_tok[0] ? g_web_tok_ts : 0L);
 	pthread_mutex_unlock(&g_tok_lock);
 	fclose(fp);
 #ifndef _WIN32
@@ -1403,7 +1417,8 @@ static bool rc_web_tok_parse(const char *body, char *out, size_t cap)
 }
 
 /* 发一次网页同款登录：GET /api/web/login?pass=<口令> → 纯文本 "token=..."
- * 成功把令牌写进 g_cam_tok 并落盘；失败把服务端原话塞进 msg。
+ * 成功把令牌写进 g_web_tok 并落盘（对应 index.html 里那把存 localStorage 的
+ * WEB_TOKEN）；失败把服务端原话塞进 msg。
  * 必须在后台线程里调（会阻塞）。 */
 static bool rc_web_login_once(const char *host, int port, bool tls,
 			      const char *pass, char *msg, size_t msgcap)
@@ -1537,14 +1552,15 @@ static bool rc_user_login(const char *host, int port, bool tls,
 				snprintf(g_cam_tok, sizeof(g_cam_tok), "%s", tmp);
 				g_cam_tok_ts = (long)time(NULL);
 				pthread_mutex_unlock(&g_tok_lock);
-				/* 登录态落盘：重启 OBS / 换场景都不用再登一次 */
-				rc_cred_file_save();
+				/* 与网页 index.html 对齐：账号令牌同 sessionStorage，
+				   只在本次运行有效、不落盘；重启靠属性页存的账号密码自动重登 */
+				rc_cred_file_save();   /* 只回写账号密码，令牌不写 */
 				blog(LOG_INFO,
-				     "[remote-camera] 账号登录成功 %s（令牌 %d 位，已写入凭据文件）",
+				     "[remote-camera] 账号登录成功 %s（令牌 %d 位，仅本次运行有效）",
 				     user, (int)i);
 				if (msg && msgcap)
 					snprintf(msg, msgcap,
-						 "已登录账号 %s（令牌 %d 位，已落盘）",
+						 "已登录账号 %s（令牌 %d 位，本次运行有效）",
 						 user, (int)i);
 				ok = true;
 			}
@@ -1580,6 +1596,13 @@ static bool rc_login(const char *host, int port, bool tls)
 
 	msg[0] = '\0';
 
+	if (!user[0]) {
+		/* 网页 index.html 的登录框第一格就是账号，账号是必填项。
+		   插件这边把话说明白，再留口令兜底（page.html 那套只认口令）。 */
+		snprintf(msg, sizeof msg,
+			 "账号必填：账号那格空着，改配置 / 设备列表都过不了；只填口令只能看画面");
+	}
+
 	if (user[0]) {
 		char m2[240];
 		m2[0] = '\0';
@@ -1610,6 +1633,12 @@ static bool rc_login(const char *host, int port, bool tls)
 		} else if (m3[0]) {
 			snprintf(msg, sizeof msg, "%s", m3);
 		}
+	}
+
+	if (ok && !user[0]) {
+		/* 只有网页令牌：读状态、拉流可以，改配置仍会被 /api/config 拒 */
+		snprintf(msg, sizeof msg,
+			 "网页令牌已登录（未填账号：改配置 / 设备列表不可用）");
 	}
 	rc_login_msg(msg[0] ? msg : "登录没成（服务端没回 token）");
 	return ok;
@@ -3263,7 +3292,7 @@ static obs_properties_t *rc_get_properties(void *data)
 		long now = (long)time(NULL);
 		pthread_mutex_lock(&g_tok_lock);
 		snprintf(who, sizeof who, "%s",
-			 g_cam_user[0] ? g_cam_user : "（空，走网页控制台口令）");
+			 g_cam_user[0] ? g_cam_user : "（空｜账号必填，留空改配置不可用）");
 		if (g_cam_tok[0]) {
 			long left = g_cam_tok_ts > 0
 					    ? RC_TOK_TTL - (now - g_cam_tok_ts)
@@ -3356,11 +3385,11 @@ static obs_properties_t *rc_get_properties(void *data)
 
 	obs_properties_add_text(
 		props, "cfg_user",
-		rc_tr("服务端账号（APP 里建的账号；填了就走 /api/login。留空则走网页控制台口令）"),
+		rc_tr("服务端账号（必填，和 APP 内置网页登录第一格一样；留空则改配置/设备列表都不可用，只能靠网页控制台口令看画面）"),
 		OBS_TEXT_DEFAULT);
 	obs_properties_add_text(
 		props, "cfg_pwd",
-		rc_tr("服务端密码 / 控制台登录密码（填了账号时是账号密码；账号留空时当作网页控制台那把口令。都留空则先空口令试一次）"),
+		rc_tr("服务端密码（账号的密码；账号留空时这一格当网页控制台口令用）"),
 		OBS_TEXT_PASSWORD);
 
 	obs_property_t *cam = rc_add_cfg_list(props, "cfg_cam",
