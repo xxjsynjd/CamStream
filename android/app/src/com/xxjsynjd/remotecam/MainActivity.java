@@ -41,9 +41,7 @@ public class MainActivity extends Activity {
     private android.widget.ListView playList;
     private PlaylistAdapter playAdapter;
     private TextView listTitle;
-    private android.widget.Spinner setSpin;
-    private android.widget.ArrayAdapter<String> setAdapter;
-    private boolean setsReady;                       /* 初始化时别把 Spinner 的自动选中当成用户操作 */
+    private Combo setSpin;
     private boolean m3uImportAsNewSet;               /* M3U8 导入目标：新集合 / 直接换队列 */
     private long lastRotateAt;                       /* 上次自动轮换时刻 */
     private int lastCycleIdx = -1;                   /* 整轮模式：上一拍的曲目序号 */
@@ -161,38 +159,18 @@ public class MainActivity extends Activity {
         LinearLayout setRow = new LinearLayout(this);
         setRow.setOrientation(LinearLayout.HORIZONTAL);
 
-        setAdapter = new android.widget.ArrayAdapter<String>(this,
-                android.R.layout.simple_spinner_item) {
-            @Override public android.view.View getView(int pos, android.view.View conv,
-                                                        android.view.ViewGroup parent) {
-                android.view.View v = super.getView(pos, conv, parent);
-                if (v instanceof TextView) ((TextView) v).setTextColor(Color.parseColor("#E5E7EB"));
-                return v;
-            }
-            @Override public android.view.View getDropDownView(int pos, android.view.View conv,
-                                                               android.view.ViewGroup parent) {
-                android.view.View v = super.getDropDownView(pos, null, parent);
-                if (v instanceof TextView) {
-                    ((TextView) v).setTextColor(Color.parseColor("#111318"));
-                    ((TextView) v).setTextSize(15);
-                }
-                return v;
-            }
-        };
-        setSpin = new android.widget.Spinner(this);
-        setSpin.setAdapter(setAdapter);
+        /* OBS 的 QComboBox：自绘圆角框 + 自绘下拉菜单，不用系统 Spinner */
+        setSpin = new Combo(this);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        slp.rightMargin = (int) (getResources().getDisplayMetrics().density * 8);
         setSpin.setLayoutParams(slp);
-        setSpin.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
-            @Override public void onItemSelected(android.widget.AdapterView<?> av, android.view.View v,
-                                                  int pos, long id) {
-                if (!setsReady) return;
-                String name = setAdapter.getItem(pos);
+        setSpin.setOnPick(new Combo.OnPick() {
+            @Override public void onPick(int pos) {
+                String name = setSpin.nameAt(pos);
                 if (name == null || name.equals(PlaylistStore.get(MainActivity.this).currentName())) return;
                 applySet(name);
             }
-            @Override public void onNothingSelected(android.widget.AdapterView<?> av) { }
         });
         setRow.addView(setSpin);
 
@@ -1216,15 +1194,12 @@ public class MainActivity extends Activity {
 
     /** 刷新集合下拉（增删改名后调） */
     private void refreshSets() {
-        if (setSpin == null || setAdapter == null) return;
+        if (setSpin == null) return;
         PlaylistStore ps = PlaylistStore.get(this);
-        setsReady = false;
-        setAdapter.clear();
-        for (String n : ps.names()) setAdapter.add(n);
-        setAdapter.notifyDataSetChanged();
-        int i = setAdapter.getCount() == 0 ? -1 : ps.names().indexOf(ps.currentName());
-        if (i >= 0) setSpin.setSelection(i, false);
-        setsReady = true;
+        java.util.List<String> names = ps.names();
+        setSpin.setItems(names.toArray(new String[names.size()]));
+        int i = names.indexOf(ps.currentName());
+        if (i >= 0) setSpin.setSelected(i);
         if (listTitle != null) refreshPlayList();
     }
 

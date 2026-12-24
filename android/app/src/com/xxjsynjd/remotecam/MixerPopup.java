@@ -73,6 +73,14 @@ public final class MixerPopup {
                             float screenX, float screenY,
                             final java.util.List<Item> items,
                             final OnPick pick, final OnSub sub) {
+        show(act, anchor, screenX, screenY, items, pick, sub, 0);
+    }
+
+    /** minWidth > 0 时整个弹层至少这么宽，且每一项都撑满（下拉框就用这个） */
+    public static void show(final Activity act, final View anchor,
+                            float screenX, float screenY,
+                            final java.util.List<Item> items,
+                            final OnPick pick, final OnSub sub, final int minWidth) {
         final float dp = act.getResources().getDisplayMetrics().density;
 
         LinearLayout box = new LinearLayout(act);
@@ -102,7 +110,9 @@ public final class MixerPopup {
             tv.setPadding((int) (dp * 12), (int) (dp * 7), (int) (dp * 12), (int) (dp * 7));
 
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    minWidth > 0 ? ViewGroup.LayoutParams.MATCH_PARENT
+                                 : ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
             if (i > 0) lp.topMargin = Math.max(1, (int) (dp * 1.5f));
             tv.setLayoutParams(lp);
 
@@ -148,6 +158,7 @@ public final class MixerPopup {
         box.measure(View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
                 View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
         int w = box.getMeasuredWidth(), h = box.getMeasuredHeight();
+        if (minWidth > 0 && w < minWidth) w = minWidth;
 
         PopupWindow pop = new PopupWindow(box, w, h, true);
         pop.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
