@@ -2,13 +2,19 @@ package com.xxjsynjd.remotecam;
 
 import android.content.Context;
 import android.graphics.Color;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
-import android.graphics.drawable.Drawable;
+import android.os.Build;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.CheckBox;
+import android.widget.EditText;
 import android.widget.TextView;
 
 /**
- * 面板控件照 Yami 主题的实际值（都从 Yami.obt 的变量表里取的）：
+ * 控件样式表：值都从 Yami.obt 的变量表里取的。
  *   对话框底  --bg_window(--grey7) #1D1F26
  *   输入框/按钮底 --input_bg(--grey4) #3C404D，圆角 --border_radius 4px
  *   输入框 focus：底 #1D1F26 + 1px --primary(#284CB8)
@@ -18,6 +24,7 @@ import android.widget.TextView;
 public final class PanelKit {
 
     public static final int BG_WINDOW = Color.parseColor("#1D1F26");
+    public static final int GREY6 = Color.parseColor("#272A33");
     public static final int GREY4 = Color.parseColor("#3C404D");
     public static final int GREY3 = Color.parseColor("#464B59");
     public static final int BORDER = Color.parseColor("#3C404D");
@@ -52,12 +59,59 @@ public final class PanelKit {
         return s;
     }
 
-    /** 面板里的小节分隔线，同 QMenu::separator：1px --border_color */
-    public static TextView sectionLabel(Context c, String text, float dp) {
+    /** 面板里的小字标签 */
+    public static TextView sectionLabel(Context c, String text) {
         TextView tv = new TextView(c);
         tv.setText(text);
         tv.setTextColor(TEXT_MUTED);
         tv.setTextSize(12);
         return tv;
+    }
+
+    /** 系统 Button → OBS 的 QPushButton（不做全大写转换，保持 i18n 原文） */
+    public static void obsButton(Button b, float dp) {
+        b.setAllCaps(false);
+        b.setBackground(buttonBg(dp));
+        b.setTextColor(TEXT);
+        b.setTextSize(13);
+        b.setMinimumWidth(0);
+        b.setMinWidth(0);
+        b.setMinimumHeight(0);
+        b.setPadding((int) (dp * 14), (int) (dp * 9), (int) (dp * 14), (int) (dp * 9));
+        if (Build.VERSION.SDK_INT >= 21) {
+            b.setStateListAnimator(null);   /* 去掉 Material 按钮按下时那层抬升阴影 */
+        }
+    }
+
+    /** 系统 CheckBox → OBS 的方框+勾；勾选状态逻辑仍由系统 CheckBox 自己管 */
+    public static void obsCheck(CheckBox c, float dp) {
+        c.setButtonDrawable(new MarkState(dp));
+        if (Build.VERSION.SDK_INT >= 21) {
+            c.setButtonTintList(null);      /* 不然指示器会被 colorAccent 染成蓝色 */
+            c.setButtonTintMode(null);
+        }
+        c.setTextColor(TEXT);
+        c.setTextSize(13);
+        c.setPadding(0, (int) (dp * 6), (int) (dp * 10), (int) (dp * 6));
+    }
+
+    /** 系统 EditText → OBS 的 QLineEdit */
+    public static void obsInput(EditText e, float dp) {
+        e.setBackground(inputBg(dp));
+        e.setTextColor(TEXT);
+        e.setHintTextColor(TEXT_MUTED);
+        e.setTextSize(13);
+        e.setPadding((int) (dp * 10), (int) (dp * 7), (int) (dp * 10), (int) (dp * 7));
+    }
+
+    /** 把一棵界面树里剩下的系统控件一次性套成 OBS 的样式 */
+    public static void themeAll(View v, float dp) {
+        if (v instanceof CheckBox) obsCheck((CheckBox) v, dp);
+        else if (v instanceof Button) obsButton((Button) v, dp);
+        else if (v instanceof EditText) obsInput((EditText) v, dp);
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) themeAll(g.getChildAt(i), dp);
+        }
     }
 }

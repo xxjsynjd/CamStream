@@ -665,6 +665,8 @@ public class MainActivity extends Activity {
         sv.setBackgroundColor(Color.parseColor("#111318"));
         sv.setFillViewport(true);
         sv.addView(root);
+        /* 剩下的系统控件（按钮 / 勾选框 / 输入框）一次性换成 OBS 的样式 */
+        PanelKit.themeAll(root, getResources().getDisplayMetrics().density);
         setContentView(sv);
     }
 
@@ -1321,6 +1323,7 @@ public class MainActivity extends Activity {
         et.setText(def);
         et.setSelection(def.length());
         et.setTextColor(Color.parseColor("#E5E7EB"));
+        PanelKit.themeAll(et, getResources().getDisplayMetrics().density);
         new android.app.AlertDialog.Builder(this)
             .setTitle(title)
             .setView(et)
@@ -1555,6 +1558,7 @@ public class MainActivity extends Activity {
         et.setSingleLine(true);
         et.setInputType(android.text.InputType.TYPE_CLASS_TEXT
                 | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        PanelKit.themeAll(et, getResources().getDisplayMetrics().density);
         new android.app.AlertDialog.Builder(this)
                 .setTitle(L.t("needPass"))
                 .setMessage(L.t("passHint"))
@@ -1711,6 +1715,7 @@ public class MainActivity extends Activity {
         box.addView(nameEd);
         box.addView(passEd);
         box.addView(adminChk);
+        PanelKit.themeAll(box, getResources().getDisplayMetrics().density);
         new android.app.AlertDialog.Builder(this)
                 .setTitle(L.t("usersAdd"))
                 .setView(box)
