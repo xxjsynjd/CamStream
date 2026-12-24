@@ -822,6 +822,8 @@ public class MainActivity extends Activity {
         if (!v) return host;
         android.widget.HorizontalScrollView hsv = new android.widget.HorizontalScrollView(this);
         hsv.setHorizontalScrollBarEnabled(false);
+        hsv.setFillViewport(true);
+        hsv.setClipToPadding(false);
         hsv.addView(host);
         return hsv;
     }
@@ -833,7 +835,9 @@ public class MainActivity extends Activity {
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setGravity(android.view.Gravity.CENTER_HORIZONTAL);
-        col.setPadding((int) (dp * 4), (int) (dp * 3), (int) (dp * 10), (int) (dp * 3));
+        col.setPadding((int) (dp * 4), (int) (dp * 3), (int) (dp * 8), (int) (dp * 3));
+        col.setClipChildren(false);          /* 按钮别被容器边界切掉 */
+        col.setClipToPadding(false);
 
         TextView name = new TextView(this);
         name.setText(src == AudioBus.MIC ? L.t("srcMic") : L.t("srcPlayer"));
@@ -857,7 +861,9 @@ public class MainActivity extends Activity {
         LinearLayout btnRow = new LinearLayout(this);
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
         btnRow.setGravity(android.view.Gravity.CENTER);
-        btnRow.setPadding(0, (int) (dp * 2), 0, 0);
+        btnRow.setPadding(0, (int) (dp * 3), 0, 0);
+        btnRow.setClipChildren(false);
+        btnRow.setClipToPadding(false);
 
         final MixIcon outIc = new MixIcon(this, MixIcon.OUT);
         outIc.setOn(bus.isOutput(src));

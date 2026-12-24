@@ -56,8 +56,9 @@ public class MixIcon extends View {
 
     @Override
     protected void onMeasure(int wSpec, int hSpec) {
-        int w = (int) (dp * 52);
-        int h = (int) (dp * 40);
+        /* 缩到 46×34：并排两列时占宽更小，固定宽度也不会被父容器压半截 */
+        int w = (int) (dp * 46);
+        int h = (int) (dp * 34);
         int wm = MeasureSpec.getMode(wSpec), hm = MeasureSpec.getMode(hSpec);
         if (wm == MeasureSpec.EXACTLY) w = MeasureSpec.getSize(wSpec);
         if (hm == MeasureSpec.EXACTLY) h = MeasureSpec.getSize(hSpec);
