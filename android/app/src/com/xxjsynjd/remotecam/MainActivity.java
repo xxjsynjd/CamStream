@@ -28,7 +28,8 @@ public class MainActivity extends Activity {
     private TextView nowPlaying;
     private TextView playTime;
     private SeekBar posBar;
-    private SeekBar volBar;
+    private Fader faderMic, faderPl;
+    private TextView gainMic, gainPl;
     private Button playBtn;
     private final android.os.Handler ticker = new android.os.Handler(android.os.Looper.getMainLooper());
     private boolean tickOn;
@@ -344,23 +345,9 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         root.addView(plRow);
 
-        TextView volLabel = new TextView(this);
-        volLabel.setTextColor(Color.parseColor("#9AA3B2"));
-        volLabel.setTextSize(12);
-        volLabel.setText(L.t("volume"));
-        root.addView(volLabel);
-
-        volBar = new SeekBar(this);
-        volBar.setMax(100);
-        volBar.setProgress(player.volumeValue());
-        volBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar bar, int p, boolean fromUser) {
-                if (fromUser) player.volume(p);
-            }
-            @Override public void onStartTrackingTouch(SeekBar bar) { }
-            @Override public void onStopTrackingTouch(SeekBar bar) { }
-        });
-        root.addView(volBar);
+        /* 顶部那根全局音量滑块已经拿掉了：音量现在归每个音源自己的推子（见 audioColumn），
+           推子和「高级混音器」里那个增益滑块写的是同一个 AudioBus.gainDb，天然联动。
+           播放器内核音量固定满档，音量只由 AudioBus 那一路增益决定，避免两个旋钮叠着调。 */
 
         /* ---------------- 音频总线：每路音源的输出 / 监听 + OBS 同款电平表 ---------------- */
         AudioBus.init(this);
@@ -769,8 +756,8 @@ public class MainActivity extends Activity {
                         lastCycleIdx = pi2;
                     }
                 }
-                if (volBar != null && volBar.getProgress() != player.volumeValue()
-                        && !volBar.isPressed()) volBar.setProgress(player.volumeValue());
+                if (gainMic != null) gainMic.setText(gainLabel(AudioBus.MIC));
+                if (gainPl != null) gainPl.setText(gainLabel(AudioBus.PLAYER));
             } catch (Throwable ignored) { }
             if (tickOn) ticker.postDelayed(this, 250);
         }
@@ -849,6 +836,28 @@ public class MainActivity extends Activity {
         LevelMeter meter = new LevelMeter(this, src);
         meter.setVertical(vert);
 
+        /* 每源一根音量推子：跟「高级混音器」里那个 dB 滑块是同一个 AudioBus.gainDb */
+        final Fader fader = new Fader(this, vert);
+        fader.syncDb(bus.gainDb(src));
+        fader.setOnDb(new Fader.OnDb() {
+            @Override public void onDb(float db) {
+                bus.setGainDb(src, db);
+                TextView g = src == AudioBus.MIC ? gainMic : gainPl;
+                if (g != null) g.setText(gainLabel(src));
+            }
+        });
+
+        final TextView gainTxt = new TextView(this);
+        gainTxt.setText(gainLabel(src));
+        gainTxt.setTextColor(Color.parseColor("#8A93A0"));
+        gainTxt.setTextSize(11);
+    gainTxt.setGravity(android.view.Gravity.CENTER);
+        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        glp.topMargin = (int) (dp * 1);
+        gainTxt.setLayoutParams(glp);
+        col.addView(gainTxt);
+
         TextView db = new TextView(this);
         db.setTextColor(Color.parseColor("#8A93A0"));
         db.setTextSize(10);
@@ -892,18 +901,34 @@ public class MainActivity extends Activity {
         btnRow.addView(monIc);
 
         if (vert) {
-            /* 竖表：按钮放在表最低的那一侧（下方），完整摆在表宽里，不被裁 */
+            /* 竖表：推子在表左侧并排（OBS 混音器就是槽在表旁边、同高），按钮放表最低那一侧 */
+            LinearLayout mrow = new LinearLayout(this);
+            mrow.setOrientation(LinearLayout.HORIZONTAL);
+            mrow.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            mrow.setClipChildren(false);
+            mrow.setClipToPadding(false);
+
+            mrow.addView(fader, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
             LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            mlp.topMargin = (int) (dp * 4);
+            mlp.leftMargin = (int) (dp * 4);
             meter.setLayoutParams(mlp);
+            mrow.addView(meter);
+
             /* 这里必须是 WRAP_CONTENT：MATCH_PARENT 会让列宽先被「表 42 dp」定死，
                两个 46 dp 的按钮就被压进 42 dp 里、溢出到相邻列，看起来像少了一个。
-               WRAP 之后列宽由按钮行撑到 92 dp，表在列内居中。 */
+               WRAP 之后列宽由按钮行撑到 92 dp。 */
             LinearLayout.LayoutParams brp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
             btnRow.setLayoutParams(brp);
-            col.addView(meter);
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            rlp.topMargin = (int) (dp * 2);
+            mrow.setLayoutParams(rlp);
+
+            col.addView(mrow);
             col.addView(btnRow);
             col.addView(db);
         } else {
@@ -928,13 +953,22 @@ public class MainActivity extends Activity {
             rlp.topMargin = (int) (dp * 4);
             mid.setLayoutParams(rlp);
             col.addView(mid);
+
+            /* 横表时推子横过来，摆在表下面一条，值域与步进不变 */
+            LinearLayout.LayoutParams f2 = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            f2.topMargin = (int) (dp * 6);
+            col.addView(fader, f2);
+
             col.addView(db);
         }
 
         if (src == AudioBus.MIC) {
             outMic = outIc; monMic = monIc; meterMic = meter; dbMic = db;
+            faderMic = fader; gainMic = gainTxt;
         } else {
             outPl = outIc; monPl = monIc; meterPl = meter; dbPl = db;
+            faderPl = fader; gainPl = gainTxt;
         }
         return col;
     }
@@ -996,6 +1030,10 @@ public class MainActivity extends Activity {
         if (monMic != null) monMic.setOn(bus.isMonitor(AudioBus.MIC));
         if (outPl != null) outPl.setOn(bus.isOutput(AudioBus.PLAYER));
         if (monPl != null) monPl.setOn(bus.isMonitor(AudioBus.PLAYER));
+        if (faderMic != null) faderMic.syncDb(bus.gainDb(AudioBus.MIC));
+        if (faderPl != null) faderPl.syncDb(bus.gainDb(AudioBus.PLAYER));
+        if (gainMic != null) gainMic.setText(gainLabel(AudioBus.MIC));
+        if (gainPl != null) gainPl.setText(gainLabel(AudioBus.PLAYER));
     }
 
     /* 刷新节奏照 OBS：它是一只 16 ms 的 PreciseTimer 驱动所有表（约 60 fps），
@@ -1010,10 +1048,20 @@ public class MainActivity extends Activity {
             if ((++audioTickN & 3) == 0) {
                 if (dbMic != null) dbMic.setText(dbLabel(meterMic));
                 if (dbPl != null) dbPl.setText(dbLabel(meterPl));
+                AudioBus b = AudioBus.get();
+                if (faderMic != null) faderMic.syncDb(b.gainDb(AudioBus.MIC));
+                if (faderPl != null) faderPl.syncDb(b.gainDb(AudioBus.PLAYER));
             }
             if (audioTickOn) audioTicker.postDelayed(this, 16);
         }
     };
+
+    private String gainLabel(int src) {
+        float g = AudioBus.get().gainDb(src);
+        if (g <= AudioBus.GAIN_MIN_DB + 0.01f) return "-\u221e dB";
+        String s = String.format(java.util.Locale.US, "%.1f dB", g);
+        return g > 0.01f ? "+" + s : s;
+    }
 
     private String dbLabel(LevelMeter m) {
         if (m == null) return "";
