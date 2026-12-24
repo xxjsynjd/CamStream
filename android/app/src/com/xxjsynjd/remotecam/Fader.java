@@ -116,7 +116,7 @@ public class Fader extends View {
             cv.drawRoundRect(r, thick / 2, thick / 2, slotP);
             r.set(cx - thick / 2, ky, cx + thick / 2, bot);
             cv.drawRoundRect(r, thick / 2, thick / 2, fillP);
-            float kw = Math.min(getWidth() - dp * 2, dp * 10), kh = dp * 20;
+            float kw = Math.min(getWidth() - dp * 2, dp * 20), kh = dp * 10;
             r.set(cx - kw / 2, ky - kh / 2, cx + kw / 2, ky + kh / 2);
             cv.drawRoundRect(r, dp * 4, dp * 4, knobP);
         } else {
@@ -132,9 +132,9 @@ public class Fader extends View {
             cv.drawRoundRect(r, thick / 2, thick / 2, slotP);
             r.set(l, cy - thick / 2, kx, cy + thick / 2);
             cv.drawRoundRect(r, thick / 2, thick / 2, fillP);
-            float kw = dp * 6, kh = Math.min(getHeight() - dp * 2, dp * 18);
+            float kw = dp * 10, kh = Math.min(getHeight() - dp * 2, dp * 20);
             r.set(kx - kw / 2, cy - kh / 2, kx + kw / 2, cy + kh / 2);
-            cv.drawRoundRect(r, dp * 3, dp * 3, knobP);
+            cv.drawRoundRect(r, dp * 4, dp * 4, knobP);
         }
     }
 
