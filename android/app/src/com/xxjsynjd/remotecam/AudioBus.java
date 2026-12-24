@@ -180,6 +180,8 @@ public final class AudioBus {
      * 也就是把增益和静音都算进去），顺便灌进监听环形缓冲。
      */
     public void tap(int src, short[] buf, int len) {
+        lastTapAt[src] = System.currentTimeMillis();
+        srcSilent[src] = false;
         if (buf == null || len < CH) return;
         int frames = len / CH;
 
@@ -396,7 +398,7 @@ public final class AudioBus {
     public void flushMonitor() {
         monRing[0].clear();
         monRing[1].clear();
-        lastMix = null;
+        for (int i = 0; i < SRC_COUNT; i++) lastSrc[i] = null;
         AudioTrack t = track;
         if (t != null) {
             try {
@@ -425,18 +427,28 @@ public final class AudioBus {
 
     private volatile long monUnderrun;
 
-    private short[] lastMix;
+    /* 每路各自记：暂停/播完后不能拿「上一块」一直循环，那听起来就是一个采样点嗡嗡响 */
+    private final boolean[] srcSilent = new boolean[SRC_COUNT];
+    private final long[] lastTapAt = new long[SRC_COUNT];
+    private final short[][] lastSrc = new short[SRC_COUNT][];
+
+    /** 某一路暂时没有数据（暂停/播完/断流）：立刻算静音，别再重放上一块 */
+    public void setSrcSilent(int src, boolean silent) {
+        srcSilent[src] = silent;
+        if (silent) lastSrc[src] = null;
+    }
 
     private void mixLoop() {
         final int frames = 960;                    /* 20 ms 一块，与生产端颗粒对齐 */
         short[] mix = new short[frames * CH];
         short[] tmp = new short[frames * CH];
         long lastLog = System.currentTimeMillis();
+        final int[] got4 = new int[SRC_COUNT];
         while (mixRun) {
             AudioTrack t = track;
             if (t == null) break;
             java.util.Arrays.fill(mix, (short) 0);
-            boolean anyData = false;
+            java.util.Arrays.fill(got4, 0);
             for (int s = 0; s < SRC_COUNT; s++) {
                 if (!monOn[s] || muted[s]) continue;
                 /* 同步偏移之外再压 50 ms 起步缓冲：太大就「慢半拍」（点了播放要等半天才出声、
@@ -447,7 +459,9 @@ public final class AudioBus {
                     monUnderrun++;
                     continue;
                 }
-                anyData = true;
+                got4[s] = got;
+                if (lastSrc[s] == null) lastSrc[s] = new short[mix.length];
+                System.arraycopy(tmp, 0, lastSrc[s], 0, mix.length);
                 float g = (float) Math.pow(10.0, gainDb[s] / 20.0);
                 if (Math.abs(g - 1f) < 0.001f) {
                     for (int i = 0; i < got; i++) {
@@ -466,6 +480,7 @@ public final class AudioBus {
                 }
             }
             long now = System.currentTimeMillis();
+            final long now4 = now;
             if (now - lastLog > 5000) {
                 lastLog = now;
                 if (monUnderrun > 0) {
@@ -473,12 +488,20 @@ public final class AudioBus {
                             + " 次（声音断块就是它；持续涨就说明生产端跟不上）");
                 }
             }
-            if (!anyData) {
-                /* 这一块谁都没数据：重复上一块，别吐静音（20 ms 的硬断口听感就是「咔」） */
-                if (lastMix != null) System.arraycopy(lastMix, 0, mix, 0, mix.length);
-            } else {
-                if (lastMix == null) lastMix = new short[mix.length];
-                System.arraycopy(mix, 0, lastMix, 0, mix.length);
+            /* 欠载时：只有「这一路 200 ms 内确实还在喂数据」才拿它自己上一块补这 20 ms，
+               暂停/播完/断流都直接算静音 —— 否则就是一直循环同一个采样点。 */
+            for (int s = 0; s < SRC_COUNT; s++) {
+                if (!monOn[s] || muted[s]) continue;
+                if (got4[s] > 0) continue;
+                if (srcSilent[s] || now4 - lastTapAt[s] > 200) continue;
+                short[] prev = lastSrc[s];
+                if (prev == null) continue;
+                for (int i = 0; i < mix.length; i++) {
+                    int v = mix[i] + prev[i];
+                    if (v > 32767) v = 32767;
+                    else if (v < -32768) v = -32768;
+                    mix[i] = (short) v;
+                }
             }
             try {
                 t.write(mix, 0, mix.length);       /* 阻塞写，自带实时节拍 */

@@ -70,9 +70,13 @@ public class Pcm {
         /* 暂停立刻安静：监听环和 AudioTrack 里还压着几十毫秒的旧块，
            不清的话听感就是「按了暂停还拖着尾音」 */
         if (p) {
-            try { AudioBus.get().flushMonitor(); } catch (Throwable ignored) { }
+            try {
+                AudioBus.get().setSrcSilent(AudioBus.PLAYER, true);
+                AudioBus.get().flushMonitor();
+            } catch (Throwable ignored) { }
             synchronized (this) { q.clear(); qFrames = 0; }
         } else {
+            try { AudioBus.get().setSrcSilent(AudioBus.PLAYER, false); } catch (Throwable ignored) { }
             wakeT0 = -1;                 /* 恢复时重算时基，见 loop 里 */
         }
     }
