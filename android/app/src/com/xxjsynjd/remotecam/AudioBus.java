@@ -135,8 +135,12 @@ public final class AudioBus {
     public void setMonitor(int src, boolean on) {
         monOn[src] = on;
         save(src);
-        if (on) startMonitor();
-        else if (!monOn[MIC] && !monOn[PLAYER]) stopMonitor();
+        if (on) {
+            monRing[src].clear();   /* 别把刚开之前攒的旧音频倒出来 */
+            startMonitor();
+        } else if (!monOn[MIC] && !monOn[PLAYER]) {
+            stopMonitor();
+        }
         DiagLog.log("音频总线：" + nameOf(src) + " 监听模式 " + (on ? "开" : "关"));
     }
 
@@ -178,49 +182,66 @@ public final class AudioBus {
     public void tap(int src, short[] buf, int len) {
         if (buf == null || len < CH) return;
         int frames = len / CH;
-        float g = muted[src] ? 0f : (float) Math.pow(10.0, gainDb[src] / 20.0);
-        if (g < 0f) g = 0f;
 
-        short[] mon = null;
-        if (monOn[src]) {
-            mon = monScratch;
-            if (mon.length < len) mon = new short[len];
-        }
-
-        double sumL = 0, sumR = 0;
+        /* 热路径只算峰值和均方，增益留到 dB 域再叠：
+           解码线程里一次浮点乘、一次 Math.round 都不做，音画卡顿就是那么来的 */
         int peakL = 0, peakR = 0;
-        boolean clip = false;
+        double sumL = 0, sumR = 0;
         for (int f = 0, i = 0; f < frames; f++) {
-            int l = Math.round(buf[i++] * g);
-            int r = Math.round(buf[i++] * g);
-            if (l > 32767) { l = 32767; clip = true; }
-            else if (l < -32768) { l = -32768; clip = true; }
-            if (r > 32767) { r = 32767; clip = true; }
-            else if (r < -32768) { r = -32768; clip = true; }
+            int l = buf[i++];
+            int r = buf[i++];
             sumL += (double) l * l;
             sumR += (double) r * r;
-            if (Math.abs(l) > peakL) peakL = Math.abs(l);
-            if (Math.abs(r) > peakR) peakR = Math.abs(r);
-            if (mon != null) { mon[f * 2] = (short) l; mon[f * 2 + 1] = (short) r; }
+            int al = l < 0 ? -l : l;
+            int ar = r < 0 ? -r : r;
+            if (al > peakL) peakL = al;
+            if (ar > peakR) peakR = ar;
         }
 
+        float gdb = muted[src] ? -998f : gainDb[src];
         long now = System.currentTimeMillis();
         int base = src * 2;
+        boolean clip;
         synchronized (lk) {
-            updateChannel(base, peakL, sumL / frames, now);
-            updateChannel(base + 1, peakR, sumR / frames, now);
+            boolean c1 = updateChannel(base, peakL, sumL / frames, gdb, now);
+            boolean c2 = updateChannel(base + 1, peakR, sumR / frames, gdb, now);
+            clip = c1 || c2;
             if (clip) clipAt[src] = now;
         }
-        if (mon != null) monRing[src].write(mon, len);
+
+        /* 监听：只有真开了监听、没静音才复制到环形缓冲（不做无谓的活） */
+        if (monOn[src] && !muted[src]) {
+            float lin = (float) Math.pow(10.0, gainDb[src] / 20.0);
+            if (Math.abs(lin - 1f) < 0.001f) {
+                monRing[src].write(buf, len);           /* 增益就是 0 dB：连复制都省了 */
+            } else {
+                short[] mon = monScratch[src];
+                if (mon == null || mon.length < len) {
+                    mon = new short[Math.max(len, RATE / 5 * CH * 2)];
+                    monScratch[src] = mon;
+                }
+                for (int i = 0; i < len; i++) {
+                    int v = Math.round(buf[i] * lin);
+                    if (v > 32767) v = 32767;
+                    else if (v < -32768) v = -32768;
+                    mon[i] = (short) v;
+                }
+                monRing[src].write(mon, len);
+            }
+        }
     }
 
-    private short[] monScratch = new short[RATE / 20 * CH * 4];
+    /** 每路一个监听临时缓冲，麦克风和播放器是两条线程，绝不能共用 */
+    private final short[][] monScratch = new short[SRC_COUNT][];
 
-    private void updateChannel(int idx, int peakAbs, double meanSquare, long now) {
-        float p = peakAbs <= 0 ? MIN_DB : (float) (20.0 * Math.log10(peakAbs / 32768.0));
+    /** 返回这一声道是否爆表（post-fader 峰值到 0 dBFS 及以上） */
+    private boolean updateChannel(int idx, int peakAbs, double meanSquare, float gdb, long now) {
+        float p = peakAbs <= 0 ? -120f
+                               : (float) (20.0 * Math.log10(peakAbs / 32768.0)) + gdb;
         if (p < MIN_DB) p = MIN_DB;
         if (p > 6f) p = 6f;
-        float m = meanSquare <= 1e-9 ? MIN_DB : (float) (10.0 * Math.log10(meanSquare / (32768.0 * 32768.0)));
+        float m = meanSquare <= 1e-9 ? MIN_DB
+                                     : (float) (10.0 * Math.log10(meanSquare / (32768.0 * 32768.0))) + gdb;
         if (m < MIN_DB) m = MIN_DB;
         curPeakDb[idx] = p;
         curMagDb[idx] = m;
@@ -233,6 +254,7 @@ public final class AudioBus {
             dispInputHoldDb[idx] = p;
             inputHoldAt[idx] = now;
         }
+        return p >= CLIP_DB;
     }
 
     /* ---------------- 弹道推进：UI 每帧调一次（等同 OBS 的 calculateBallistics） ---------------- */
@@ -337,9 +359,11 @@ public final class AudioBus {
             int min = AudioTrack.getMinBufferSize(RATE,
                     AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT);
             if (min <= 0) min = RATE / 5 * CH * 2;
+            /* 缓冲给小了必然一顿一顿：至少 4 倍最小缓冲，且不小于 125 ms */
+            int bufBytes = Math.max(min * 4, RATE * CH * 2 / 8 + 1);
             track = new AudioTrack(AudioManager.STREAM_MUSIC, RATE,
                     AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT,
-                    min * 2, AudioTrack.MODE_STREAM);
+                    bufBytes, AudioTrack.MODE_STREAM);
             if (track.getState() != AudioTrack.STATE_INITIALIZED) {
                 DiagLog.log("监听：AudioTrack 初始化失败");
                 try { track.release(); } catch (Throwable ignored) { }
@@ -349,11 +373,19 @@ public final class AudioBus {
             track.play();
             mixRun = true;
             mixThread = new Thread(new Runnable() {
-                @Override public void run() { mixLoop(); }
+                @Override public void run() {
+                    try {
+                        /* 混音线程得按音频线程的待遇排，不然一被屏幕刷新挤就掉块 */
+                        android.os.Process.setThreadPriority(
+                                android.os.Process.THREAD_PRIORITY_URGENT_AUDIO);
+                    } catch (Throwable ignored) { }
+                    mixLoop();
+                }
             }, "cam-monitor");
             mixThread.setDaemon(true);
             mixThread.start();
-            DiagLog.log("监听：已开启（" + RATE + "Hz 双声道，混音输出到扬声器）");
+            DiagLog.log("监听：已开启（" + RATE + "Hz 双声道，缓冲 " + bufBytes
+                    + " 字节，一次性写 40 ms）");
         } catch (Throwable t) {
             DiagLog.log("监听：开启失败 " + t);
             track = null;
@@ -376,36 +408,56 @@ public final class AudioBus {
         DiagLog.log("监听：已关闭");
     }
 
+    private volatile long monUnderrun;
+
     private void mixLoop() {
-        final int frames = 960;                    /* 20 ms 一块 */
+        final int frames = 1920;                   /* 40 ms 一块，少醒几次 */
         short[] mix = new short[frames * CH];
         short[] tmp = new short[frames * CH];
+        long lastLog = System.currentTimeMillis();
         while (mixRun) {
             AudioTrack t = track;
             if (t == null) break;
             java.util.Arrays.fill(mix, (short) 0);
-            boolean any = false;
             for (int s = 0; s < SRC_COUNT; s++) {
                 if (!monOn[s] || muted[s]) continue;
-                int delay = syncMs[s] * RATE / 1000;
+                /* 同步偏移之外再压 60 ms 起步缓冲：生产端一拍一拍来，消费端差一点就空转出静音，
+                   听感上就是「一顿一顿」。这 60 ms 就是抗抖动的垫子。 */
+                int delay = (syncMs[s] + 60) * RATE / 1000;
                 int got = monRing[s].read(tmp, frames, delay);
-                if (got <= 0) continue;
-                float g = (float) Math.pow(10.0, gainDb[s] / 20.0);
-                for (int i = 0; i < got; i++) {
-                    int v = mix[i] + Math.round(tmp[i] * g);
-                    if (v > 32767) v = 32767;
-                    else if (v < -32768) v = -32768;
-                    mix[i] = (short) v;
+                if (got <= 0) {
+                    monUnderrun++;
+                    continue;
                 }
-                any = true;
+                float g = (float) Math.pow(10.0, gainDb[s] / 20.0);
+                if (Math.abs(g - 1f) < 0.001f) {
+                    for (int i = 0; i < got; i++) {
+                        int v = mix[i] + tmp[i];
+                        if (v > 32767) v = 32767;
+                        else if (v < -32768) v = -32768;
+                        mix[i] = (short) v;
+                    }
+                } else {
+                    for (int i = 0; i < got; i++) {
+                        int v = mix[i] + Math.round(tmp[i] * g);
+                        if (v > 32767) v = 32767;
+                        else if (v < -32768) v = -32768;
+                        mix[i] = (short) v;
+                    }
+                }
+            }
+            long now = System.currentTimeMillis();
+            if (now - lastLog > 5000) {
+                lastLog = now;
+                if (monUnderrun > 0) {
+                    DiagLog.log("监听：缓冲欠载 " + monUnderrun
+                            + " 次（声音断块就是它；持续涨就说明生产端跟不上）");
+                }
             }
             try {
                 t.write(mix, 0, mix.length);       /* 阻塞写，自带实时节拍 */
             } catch (Throwable e) {
                 break;
-            }
-            if (!any) {
-                try { Thread.sleep(2); } catch (Throwable ignored) { }
             }
         }
     }

@@ -8,27 +8,35 @@ import android.graphics.RectF;
 import android.view.View;
 
 /**
- * OBS 同款电平表（移植自 frontend/components/VolumeMeter.cpp 的绘制逻辑）：
- *   · 横向条，左端 -60 dBFS，右端 0 dBFS，档位线 -20 dB（黄）/ -9 dB（红）
- *   · 峰值条：绿 → 黄 → 红 分段填色；峰值 ≥ 0 dB 时整条爆表红
- *   · 峰值保持线：3 px 实心，保持 20 秒后落回当前峰值
- *   · 有效电平线：3 px，300 ms 积分
- *   · 左端 3 px 输入指示：按输入峰值落点取绿/黄/红/爆表色
- * 立体声两声道各画一条，爆表时那条声道整条变红（另一条不受影响）。
+ * OBS 同款电平表（照 frontend/components/VolumeMeter.cpp 的绘制逻辑移植，竖向版，
+ * 就是 OBS 音频混音器里那个样子）：
+ *
+ *   · 两根声道条并排，整条先铺三层暗色底（-60…-20 绿 / -20…-9 黄 / -9…0 红），
+ *     再按当前电平把亮色盖上去 —— OBS 是先画 backgroundCache 再画前景条
+ *   · 刻度每 6 dB 一个，右边写数字 0、-6、-12 … -60（OBS 的 TICK_DB_INTERVAL）
+ *   · 峰值条 ≥ 0 dB 时整条爆表红，红 1 秒（CLIP_FLASH_DURATION_MS）
+ *   · 峰值保持线保持 20 秒；有效电平线 300 ms 积分
+ *   · 底部 3 px 输入指示，按输入峰值落点取色
+ * 立体声两个声道分开画，爆表只红那一条。
  */
 public class LevelMeter extends View {
 
-    private static final int C_GREEN = Color.rgb(0x2E, 0xC4, 0x6B);
-    private static final int C_YELLOW = Color.rgb(0xF2, 0xC4, 0x4C);
-    private static final int C_RED = Color.rgb(0xE8, 0x4A, 0x4A);
-    private static final int C_CLIP = Color.rgb(0xFF, 0x2D, 0x2D);
-    private static final int C_GREEN_OFF = Color.rgb(0x2A, 0x47, 0x33);
-    private static final int C_YELLOW_OFF = Color.rgb(0x4A, 0x42, 0x28);
-    private static final int C_RED_OFF = Color.rgb(0x4A, 0x2C, 0x2C);
-    private static final int C_TRACK = Color.rgb(0x1B, 0x1F, 0x26);
-    private static final int C_MAG = Color.rgb(0xE6, 0xEA, 0xF0);
+    /* OBS 的配色分「暗底」和「亮条」两套：底是整条铺满的分段色 */
+    private static final int BG_NOMINAL = Color.rgb(0x1B, 0x40, 0x27);
+    private static final int BG_WARNING = Color.rgb(0x40, 0x38, 0x1B);
+    private static final int BG_ERROR = Color.rgb(0x40, 0x1F, 0x1F);
+    private static final int FG_NOMINAL = Color.rgb(0x2E, 0xC4, 0x6B);
+    private static final int FG_WARNING = Color.rgb(0xF2, 0xC4, 0x4C);
+    private static final int FG_ERROR = Color.rgb(0xE8, 0x4A, 0x4A);
+    private static final int FG_CLIP = Color.rgb(0xFF, 0x2D, 0x2D);
+    private static final int BG_NOMINAL_OFF = Color.rgb(0x1A, 0x26, 0x1C);
+    private static final int BG_WARNING_OFF = Color.rgb(0x26, 0x23, 0x1A);
+    private static final int BG_ERROR_OFF = Color.rgb(0x26, 0x1A, 0x1A);
+    private static final int FG_OFF = Color.rgb(0x45, 0x4B, 0x54);
+    private static final int TICK_COLOR = Color.rgb(0x8A, 0x93, 0xA0);
+    private static final int MAG_COLOR = Color.rgb(0xE6, 0xEA, 0xF0);
 
-    private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF rect = new RectF();
     private final float[] lv = new float[6];
     private final int src;
@@ -40,6 +48,8 @@ public class LevelMeter extends View {
         this.src = src;
         this.dp = getResources().getDisplayMetrics().density;
         setWillNotDraw(false);
+        p.setTextSize(7.5f * dp);
+        p.setTypeface(android.graphics.Typeface.MONOSPACE);
     }
 
     private AudioBus bus() {
@@ -49,8 +59,8 @@ public class LevelMeter extends View {
 
     @Override
     protected void onMeasure(int wSpec, int hSpec) {
-        int w = MeasureSpec.getSize(wSpec);
-        int h = (int) (dp * 26);
+        int w = (int) (dp * 46);
+        int h = (int) (dp * 96);
         setMeasuredDimension(w, h);
     }
 
@@ -60,109 +70,116 @@ public class LevelMeter extends View {
         boolean clip = b.snapshot(src, lv);
         boolean dim = !b.isOutput(src) || b.isMuted(src);
 
-        float indicator = 3 * dp;
-        float meterStart = indicator + 2 * dp;
-        float meterLength = getWidth() - meterStart - dp;
-        if (meterLength < 8 * dp) meterLength = 8 * dp;
+        float indicator = 3 * dp;                 /* 底部输入指示（OBS INDICATOR_THICKNESS） */
+        float barW = 9 * dp;
+        float barGap = 1 * dp;
+        float tickW = 4 * dp;
+        float labelW = 20 * dp;
 
-        float barH = 7 * dp;
-        float gap = 3 * dp;
-        float top = (getHeight() - (barH * 2 + gap)) / 2f;
+        float bottom = getHeight() - indicator - 2 * dp;
+        float top = 1 * dp;
+        float len = bottom - top;
+        float barsLeft = 0.5f * dp;
+        float barsRight = barsLeft + barW * 2 + barGap;
+        float tickX = barsRight + 1 * dp;
+        float labelX = tickX + tickW;
 
-        paint.setStyle(Paint.Style.FILL);
+        int bgNominal = dim ? BG_NOMINAL_OFF : BG_NOMINAL;
+        int bgWarning = dim ? BG_WARNING_OFF : BG_WARNING;
+        int bgError = dim ? BG_ERROR_OFF : BG_ERROR;
+        int fgNominal = dim ? FG_OFF : FG_NOMINAL;
+        int fgWarning = dim ? FG_OFF : FG_WARNING;
+        int fgError = dim ? FG_OFF : FG_ERROR;
 
-        /* 刻度：每 6 dB 一根竖线（OBS TICK_DB_INTERVAL），-20 / -9 那两根亮一点 */
-        paint.setStrokeWidth(1f);
-        for (int db = -54; db <= 0; db += 6) {
-            boolean mark = db == -18 || db == -12 || db == -6 || db == 0;
-            paint.setColor(mark ? Color.rgb(0x35, 0x3B, 0x45) : Color.rgb(0x25, 0x2A, 0x32));
-            float x = meterStart + meterLength * (1f + db / AudioBus.MIN_DB);
-            cv.drawLine(x, top - 1 * dp, x, top + barH * 2 + gap + 1 * dp, paint);
+        float warnY = top + len * (1f - (1f + AudioBus.WARN_DB / AudioBus.MIN_DB));
+        float errY = top + len * (1f - (1f + AudioBus.ERR_DB / AudioBus.MIN_DB));
+
+        /* ---- 1. 整条铺暗色三段（OBS 的 backgroundCache） ---- */
+        for (int c = 0; c < 2; c++) {
+            float x = barsLeft + c * (barW + barGap);
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(bgError);
+            rect.set(x, top, x + barW, bottom);
+            cv.drawRect(rect, p);
+            p.setColor(bgWarning);
+            rect.set(x, warnY, x + barW, bottom);
+            cv.drawRect(rect, p);
+            p.setColor(bgNominal);
+            rect.set(x, errY, x + barW, bottom);
+            cv.drawRect(rect, p);
         }
 
-        for (int c = 0; c < 2; c++) {
-            float y = top + c * (barH + gap);
-            rect.set(meterStart, y, meterStart + meterLength, y + barH);
-            paint.setColor(C_TRACK);
-            cv.drawRoundRect(rect, barH / 2, barH / 2, paint);
+        /* ---- 2. 刻度：每 6 dB 一根 2 px 线 + 数字（OBS 从 0 到 -60） ---- */
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(1f);
+        p.setColor(TICK_COLOR);
+        for (int db = 0; db >= AudioBus.MIN_DB; db -= 6) {
+            float y = top + len * (1f - (1f + db / AudioBus.MIN_DB));
+            cv.drawLine(tickX, y, tickX + tickW, y, p);
+            p.setStyle(Paint.Style.FILL);
+            p.setTextAlign(Paint.Align.LEFT);
+            cv.drawText(String.valueOf(db), labelX, y + 2.6f * dp, p);
+            p.setStyle(Paint.Style.STROKE);
+        }
 
+        /* ---- 3. 前景亮条 + 峰值保持线 + 有效电平线 ---- */
+        for (int c = 0; c < 2; c++) {
+            float x = barsLeft + c * (barW + barGap);
             float peak = lv[c];
             float hold = lv[2 + c];
             float mag = lv[4 + c];
 
-            float warnX = xOf(AudioBus.WARN_DB, meterStart, meterLength);
-            float errX = xOf(AudioBus.ERR_DB, meterStart, meterLength);
-            float clipX = xOf(AudioBus.CLIP_DB, meterStart, meterLength);
-
             if (clip) {
-                /* 爆表：这条声道整条红（OBS 里那个 clipping 闪烁 1 秒） */
-                rect.set(meterStart, y, clipX, y + barH);
-                paint.setColor(dim ? C_RED_OFF : C_CLIP);
-                cv.drawRoundRect(rect, barH / 2, barH / 2, paint);
+                p.setStyle(Paint.Style.FILL);
+                p.setColor(FG_CLIP);
+                rect.set(x, top, x + barW, bottom);
+                cv.drawRect(rect, p);
             } else {
-                float peakX = xOf(peak, meterStart, meterLength);
-                if (peakX > meterStart) {
-                    fillSegment(cv, meterStart, Math.min(peakX, warnX), y, barH,
-                            dim ? C_GREEN_OFF : C_GREEN);
-                    if (peakX > warnX) {
-                        fillSegment(cv, warnX, Math.min(peakX, errX), y, barH,
-                                dim ? C_YELLOW_OFF : C_YELLOW);
-                    }
-                    if (peakX > errX) {
-                        fillSegment(cv, errX, Math.min(peakX, clipX), y, barH,
-                                dim ? C_RED_OFF : C_RED);
-                    }
+                float peakY = top + len * (1f - (1f + peak / AudioBus.MIN_DB));
+                p.setStyle(Paint.Style.FILL);
+                /* 绿：底 → -20 dB */
+                p.setColor(fgNominal);
+                rect.set(x, Math.max(peakY, warnY), x + barW, bottom);
+                cv.drawRect(rect, p);
+                /* 黄：-20 → -9 dB */
+                if (peakY < warnY) {
+                    p.setColor(fgWarning);
+                    rect.set(x, Math.max(peakY, errY), x + barW, warnY);
+                    cv.drawRect(rect, p);
+                }
+                /* 红：-9 → 0 dB */
+                if (peakY < errY) {
+                    p.setColor(fgError);
+                    rect.set(x, peakY, x + barW, errY);
+                    cv.drawRect(rect, p);
                 }
             }
 
-            /* 峰值保持线：落在哪一档就用哪一档的颜色 */
-            float holdX = xOf(hold, meterStart, meterLength);
-            if (holdX - 3 * dp > meterStart) {
-                int hc = AudioBus.peakColor(hold,
-                        dim ? C_GREEN_OFF : C_GREEN,
-                        dim ? C_YELLOW_OFF : C_YELLOW,
-                        dim ? C_RED_OFF : C_RED,
-                        C_CLIP);
-                paint.setColor(hc);
-                rect.set(holdX - 3 * dp, y, holdX, y + barH);
-                cv.drawRect(rect, paint);
+            /* 峰值保持线：3 px，落哪一档用哪一档的颜色 */
+            float holdY = top + len * (1f - (1f + hold / AudioBus.MIN_DB));
+            if (holdY < bottom - 3 * dp) {
+                int hc = AudioBus.peakColor(hold, fgNominal, fgWarning, fgError, FG_CLIP);
+                p.setStyle(Paint.Style.FILL);
+                p.setColor(hc);
+                rect.set(x, holdY - 1.5f * dp, x + barW, holdY + 1.5f * dp);
+                cv.drawRect(rect, p);
             }
 
-            /* 有效电平线（OBS 的 magnitude indicator） */
-            float magX = xOf(mag, meterStart, meterLength);
-            if (magX - 3 * dp >= meterStart) {
-                paint.setColor(dim ? Color.rgb(0x55, 0x5B, 0x66) : C_MAG);
-                rect.set(magX - 3 * dp, y, magX, y + barH);
-                cv.drawRect(rect, paint);
+            /* 有效电平线（OBS magnitudeColor） */
+            float magY = top + len * (1f - (1f + mag / AudioBus.MIN_DB));
+            if (magY < bottom - 3 * dp) {
+                p.setColor(dim ? Color.rgb(0x55, 0x5B, 0x66) : MAG_COLOR);
+                rect.set(x, magY - 1.5f * dp, x + barW, magY + 1.5f * dp);
+                cv.drawRect(rect, p);
             }
         }
 
-        /* 左端输入指示：按输入峰值落点取色（OBS 的 input indicator） */
-        float inputDb = lv[2];
-        float inputR = lv[3];
-        float inDb = Math.max(inputDb, inputR);
-        int ic = AudioBus.peakColor(inDb,
-                dim ? C_GREEN_OFF : C_GREEN,
-                dim ? C_YELLOW_OFF : C_YELLOW,
-                dim ? C_RED_OFF : C_RED,
-                C_CLIP);
-        paint.setColor(ic);
-        rect.set(0, top, indicator, top + barH * 2 + gap);
-        cv.drawRect(rect, paint);
-    }
-
-    private static void fillSegment(Canvas cv, float x0, float x1, float y, float h, int color) {
-        if (x1 <= x0) return;
-        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        p.setColor(color);
+        /* ---- 4. 底部输入指示（OBS 的 input indicator） ---- */
+        float inDb = Math.max(lv[2], lv[3]);
+        int ic = AudioBus.peakColor(inDb, fgNominal, fgWarning, fgError, FG_CLIP);
         p.setStyle(Paint.Style.FILL);
-        cv.drawRect(x0, y, x1, y + h, p);
-    }
-
-    private static float xOf(float db, float start, float len) {
-        float d = db;
-        if (d < AudioBus.MIN_DB) d = AudioBus.MIN_DB;
-        if (d > 0f) d = 0f;
-        return start + len * (1f + d / AudioBus.MIN_DB);
+        p.setColor(ic);
+        rect.set(barsLeft, getHeight() - indicator, barsRight, getHeight());
+        cv.drawRect(rect, p);
     }
 }
