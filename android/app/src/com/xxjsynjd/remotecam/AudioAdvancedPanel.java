@@ -10,7 +10,6 @@ import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
-import android.widget.SeekBar;
 import android.widget.TextView;
 
 /**
@@ -73,19 +72,20 @@ public final class AudioAdvancedPanel {
         gainVal.setText(dbText(bus.gainDb(src)));
         box.addView(gainVal);
 
-        SeekBar gain = new SeekBar(act);
+        SliderBar gain = new SliderBar(act);      /* OBS 那种圆角槽 + 圆角矩形把手 */
+        gain.setFillColor(Color.parseColor("#2EC46B"));
         gain.setMax(132);       /* -60.0 … +6.0 dB，步进 0.5 */
         gain.setProgress(Math.round((bus.gainDb(src) - AudioBus.GAIN_MIN_DB) / 0.5f));
-        gain.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar bar, int p, boolean fromUser) {
+        gain.setOnChange(new SliderBar.OnChange() {
+            @Override public void onProgress(int p, boolean fromUser) {
                 if (!fromUser) return;
                 float db = AudioBus.GAIN_MIN_DB + p * 0.5f;
                 bus.setGainDb(src, db);
                 gainVal.setText(dbText(bus.gainDb(src)));
                 if (onChange != null) onChange.run();
             }
-            @Override public void onStartTrackingTouch(SeekBar bar) { }
-            @Override public void onStopTrackingTouch(SeekBar bar) { }
+            @Override public void onStart() { }
+            @Override public void onStop() { }
         });
         box.addView(gain);
 

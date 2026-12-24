@@ -12,7 +12,6 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import android.widget.SeekBar;
 import android.widget.Toast;
 
 public class MainActivity extends Activity {
@@ -27,7 +26,7 @@ public class MainActivity extends Activity {
     private Player player;
     private TextView nowPlaying;
     private TextView playTime;
-    private SeekBar posBar;
+    private SliderBar posBar;
     private Fader faderMic, faderPl;
     private TextView gainMic, gainPl;
     private Button playBtn;
@@ -285,19 +284,19 @@ public class MainActivity extends Activity {
         playTime.setText("00:00 / 00:00");
         root.addView(playTime);
 
-        posBar = new SeekBar(this);
+        posBar = new SliderBar(this);
         posBar.setMax(1000);
-        posBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar bar, int p, boolean fromUser) {
+        posBar.setOnChange(new SliderBar.OnChange() {
+            @Override public void onProgress(int p, boolean fromUser) {
                 if (!fromUser) return;
                 int dur = (int) Math.max(0, lastDur);
                 if (dur > 0) playTime.setText(mmss((long) p * dur / 1000) + " / " + mmss(dur));
             }
-            @Override public void onStartTrackingTouch(SeekBar bar) { userSeeking = true; }
-            @Override public void onStopTrackingTouch(SeekBar bar) {
+            @Override public void onStart() { userSeeking = true; }
+            @Override public void onStop() {
                 userSeeking = false;
                 if (lastDur > 0) {
-                    long t = (long) bar.getProgress() * lastDur / 1000;
+                    long t = (long) posBar.getProgress() * lastDur / 1000;
                     /* seek 是异步的（解码线程下一轮才真正跳），这段空窗里别让
                        tick 拿旧位置把进度条拽回原点 */
                     seekHoldMs = t;

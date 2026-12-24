@@ -99,7 +99,7 @@ public class Fader extends View {
     }
 
     @Override protected void onDraw(Canvas cv) {
-        float thick = dp * 2f;
+        float thick = dp * 5f;
         if (vertical) {
             float cx = getWidth() / 2f;
             float top = pad(), bot = getHeight() - pad();
@@ -118,9 +118,9 @@ public class Fader extends View {
             cv.drawRoundRect(r, thick / 2, thick / 2, slotP);
             r.set(cx - thick / 2, ky, cx + thick / 2, bot);
             cv.drawRoundRect(r, thick / 2, thick / 2, fillP);
-            float kw = Math.min(getWidth() - dp * 2, dp * 18), kh = dp * 6;
+            float kw = Math.min(getWidth() - dp * 2, dp * 16), kh = dp * 8;
             r.set(cx - kw / 2, ky - kh / 2, cx + kw / 2, ky + kh / 2);
-            cv.drawRoundRect(r, dp * 2, dp * 2, knobP);
+            cv.drawRoundRect(r, dp * 3, dp * 3, knobP);
         } else {
             float cy = getHeight() / 2f;
             float l = pad(), rt = getWidth() - pad();
@@ -140,7 +140,7 @@ public class Fader extends View {
             cv.drawRoundRect(r, thick / 2, thick / 2, fillP);
             float kw = dp * 6, kh = Math.min(getHeight() - dp * 2, dp * 18);
             r.set(kx - kw / 2, cy - kh / 2, kx + kw / 2, cy + kh / 2);
-            cv.drawRoundRect(r, dp * 2, dp * 2, knobP);
+            cv.drawRoundRect(r, dp * 3, dp * 3, knobP);
         }
     }
 
