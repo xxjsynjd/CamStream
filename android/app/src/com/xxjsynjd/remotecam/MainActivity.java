@@ -897,8 +897,11 @@ public class MainActivity extends Activity {
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
             mlp.topMargin = (int) (dp * 4);
             meter.setLayoutParams(mlp);
+            /* 这里必须是 WRAP_CONTENT：MATCH_PARENT 会让列宽先被「表 42 dp」定死，
+               两个 46 dp 的按钮就被压进 42 dp 里、溢出到相邻列，看起来像少了一个。
+               WRAP 之后列宽由按钮行撑到 92 dp，表在列内居中。 */
             LinearLayout.LayoutParams brp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
             btnRow.setLayoutParams(brp);
             col.addView(meter);
             col.addView(btnRow);
