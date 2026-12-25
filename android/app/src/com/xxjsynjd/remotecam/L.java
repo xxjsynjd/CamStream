@@ -172,6 +172,30 @@ public final class L {
         M.put("noHidden", new String[]{"没有隐藏的轨道","No hidden tracks","Скрытых дорожек нет","Aucune piste masquée","非表示のトラックはありません","Keine verborgenen Spuren","No hay pistas ocultas","Nenhuma faixa oculta"});
         M.put("allHidden", new String[]{"所有轨道都已隐藏，用下方的「选项」恢复","All tracks are hidden — use Options below to restore","Все дорожки скрыты — верните их через «Параметры» ниже","Toutes les pistes sont masquées — utilisez « Options » ci-dessous","すべてのトラックが非表示です。下の「オプション」から戻せます","Alle Spuren sind ausgeblendet — unten über „Optionen“ wiederherstellen","Todas las pistas están ocultas: usa «Opciones» abajo","Todas as faixas estão ocultas — use «Opções» abaixo"});
         M.put("advMixer", new String[]{"高级混音器设置","Advanced mixer","Дополнительный микшер","Mixeur avancé","詳細ミキサー","Erweiterter Mixer","Mezclador avanzado","Mixer avançado"});
+        /* ---- 首次启动的隐私政策（华为应用市场要求） ---- */
+        M.put("privacyTitle", new String[]{"隐私政策","Privacy Policy",null,null,null,null,null,null});
+        M.put("privacyAgree", new String[]{"同意并继续","Agree and continue",null,null,null,null,null,null});
+        M.put("privacyDeny", new String[]{"不同意并退出","Disagree and exit",null,null,null,null,null,null});
+        M.put("privacyMore", new String[]{"查看完整隐私政策","Read the full policy",null,null,null,null,null,null});
+        M.put("privacyBody", new String[]{
+                "使用前请阅读以下要点，完整条款点下方链接：\n\n"
+                + "· 本应用是局域网音视频推流工具，摄像头画面与麦克风声音只在你指定的局域网内传输，不上传到任何服务器。\n"
+                + "· 需要摄像头、麦克风权限才能采集；不启动推流时不会采集。\n"
+                + "· 会读取本机设备名称与局域网 IP，用于在控制台和 OBS 插件里标识这台设备，仅保存在本机。\n"
+                + "· 会在本机写入日志 /sdcard/CamStream/camstream.log，用于排查问题，不会自动上传。\n"
+                + "· 播放曲库时只读取你选择的本地音频文件，仅在本机播放。\n"
+                + "· 不集成第三方统计、广告或追踪 SDK。\n"
+                + "· 可随时在系统设置中撤回权限；不同意本政策将无法使用本应用。",
+                "Please read the key points below. The full terms are behind the link.\n\n"
+                + "\u00b7 CamStream is a LAN-only streaming tool. Camera frames and microphone audio travel only inside the local network you choose and are never uploaded to any server.\n"
+                + "\u00b7 Camera and microphone permissions are required for capture; nothing is captured while streaming is stopped.\n"
+                + "\u00b7 The device name and LAN IP are read to identify this device in the console and the OBS plugin, and are stored on this device only.\n"
+                + "\u00b7 A local log is written to /sdcard/CamStream/camstream.log for troubleshooting and is never uploaded automatically.\n"
+                + "\u00b7 When playing a library, only the local audio files you picked are read, and playback stays on this device.\n"
+                + "\u00b7 No third-party analytics, advertising or tracking SDK is included.\n"
+                + "\u00b7 Permissions can be revoked in system settings at any time; without consent this app cannot be used.",
+                null,null,null,null,null,null});
+
         M.put("mixerTitle", new String[]{"高级混音器","Advanced mixer","Дополнительный микшер","Mixeur avancé","詳細ミキサー","Erweiterter Mixer","Mezclador avanzado","Mixer avançado"});
         M.put("mixerTip", new String[]{"输出 = 这一路送去 OBS；监听 = 这一路在手机扬声器出声；同步偏移用来对齐音画。","Output = send this source to OBS; Monitor = play it on the phone speaker; Sync offset aligns audio with video.","Выход = отправить источник в OBS; Монитор = звук в динамике телефона; Смещение синхронизации выравнивает звук и видео.","Sortie = envoyer cette source vers OBS ; Écoute = la jouer sur le haut-parleur du téléphone ; le décalage de synchro aligne son et image.","出力 = この音源を OBS へ送る、モニター = スマホのスピーカーで鳴らす、同期オフセットは音ズレ補正。","Ausgabe = diese Quelle an OBS senden; Monitor = über den Handylautsprecher wiedergeben; Sync-Versatz gleicht Bild und Ton an.","Salida = enviar esta fuente a OBS; Monitor = reproducirla en el altavoz del móvil; el desfase de sincronía alinea audio y vídeo.","Saída = enviar esta fonte ao OBS; Monitor = tocar no alto-falante do celular; o deslocamento de sincronia alinha áudio e vídeo."});
         M.put("muteSrc", new String[]{"静音","Mute","Без звука","Muet","ミュート","Stumm","Silenciar","Mudo"});

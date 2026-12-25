@@ -1,0 +1,149 @@
+package com.xxjsynjd.remotecam;
+
+import android.app.Activity;
+import android.content.Context;
+import android.content.DialogInterface;
+import android.content.SharedPreferences;
+import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
+import android.util.DisplayMetrics;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+/**
+ * 首次启动的隐私政策闸门。
+ *
+ * 华为应用市场的硬性要求：首次启动、任何权限申请与数据采集之前弹出；
+ * 必须同时给出「同意」与「不同意」，不同意时应用要能退出；
+ * 弹窗里要有隐私政策全文的入口。
+ *
+ * 同意后才继续初始化界面（MainActivity 里 return 掉，记住版本后 recreate 一次走正常流程）。
+ * 政策条款有实质变化时把 VER 加一，老用户会重新看到一次。
+ */
+public final class Privacy {
+
+    private static final String SP = "camstream.privacy";
+    private static final String KEY = "agreed_ver";
+    private static final int VER = 1;
+
+    private Privacy() { }
+
+    /** 是否已同意当前版本的政策 */
+    public static boolean agreed(Context c) {
+        SharedPreferences sp = c.getSharedPreferences(SP, Context.MODE_PRIVATE);
+        return sp.getInt(KEY, 0) >= VER;
+    }
+
+    /** 未同意时调用：弹窗 → 同意则重建界面，不同意则退出应用 */
+    public static void gate(final Activity act) {
+        final float dp = act.getResources().getDisplayMetrics().density;
+
+        TextView body = new TextView(act);
+        body.setText(L.t("privacyBody"));
+        body.setTextColor(Color.parseColor("#B4B4B4"));      /* --white4 */
+        body.setTextSize(13);
+        body.setLineSpacing(dp * 3f, 1f);
+
+        TextView more = new TextView(act);
+        more.setText(L.t("privacyMore") + "  \u203A");
+        more.setTextColor(Color.parseColor("#718CDC"));      /* --blue1 */
+        more.setTextSize(13);
+        more.setPadding(0, (int) (dp * 10), 0, 0);
+        more.setClickable(true);
+        more.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { showFullText(act); }
+        });
+
+        LinearLayout box = new LinearLayout(act);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.addView(body);
+        box.addView(more);
+
+        new ObsDialog(act)
+                .setTitle(L.t("privacyTitle"))
+                .setView(box)
+                .setCancelable(false)
+                .setCanceledOnTouchOutside(false)
+                .setNegativeButton(L.t("privacyDeny"), new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) {
+                        act.finishAffinity();       /* 不同意就退出，不留在后台 */
+                    }
+                })
+                .setPositiveButton(L.t("privacyAgree"), new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) {
+                        act.getSharedPreferences(SP, Context.MODE_PRIVATE).edit()
+                                .putInt(KEY, VER).apply();
+                        act.recreate();              /* 重建一次，走正常的初始化流程 */
+                    }
+                })
+                .show();
+    }
+
+    /** 隐私政策全文：读 APK 内 assets/privacy.html，离线也能看 */
+    public static void showFullText(final Activity act) {
+        final float dp = act.getResources().getDisplayMetrics().density;
+        int pad = (int) (dp * 12);
+
+        WebView wv = new WebView(act);
+        WebSettings ws = wv.getSettings();
+        ws.setJavaScriptEnabled(false);
+        ws.setSupportZoom(true);
+        ws.setBuiltInZoomControls(true);
+        ws.setDisplayZoomControls(false);
+        wv.setBackgroundColor(PanelKit.BG_WINDOW);
+        wv.loadUrl("file:///android_asset/privacy.html");
+
+        final android.app.Dialog dlg = new android.app.Dialog(act);
+        dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
+
+        LinearLayout panel = new LinearLayout(act);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(pad, pad, pad, pad);
+        panel.setBackground(PanelKit.roundBg(PanelKit.BG_WINDOW, PanelKit.BORDER, dp, 6));
+
+        TextView title = new TextView(act);
+        title.setText(L.t("privacyTitle"));
+        title.setTextColor(PanelKit.TEXT);
+        title.setTextSize(15);
+        title.setPadding(0, 0, 0, (int) (dp * 8));
+        panel.addView(title);
+
+        panel.addView(wv, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        TextView close = new TextView(act);
+        close.setText(L.t("close"));
+        close.setTextColor(PanelKit.TEXT);
+        close.setTextSize(13);
+        close.setGravity(Gravity.CENTER);
+        close.setPadding((int) (dp * 22), (int) (dp * 9), (int) (dp * 22), (int) (dp * 9));
+        close.setBackground(PanelKit.buttonBg(dp));
+        close.setClickable(true);
+        close.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { dlg.dismiss(); }
+        });
+
+        LinearLayout row = new LinearLayout(act);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.END);
+        row.setPadding(0, (int) (dp * 10), 0, 0);
+        row.addView(close);
+        panel.addView(row);
+
+        dlg.setContentView(panel);
+        Window w = dlg.getWindow();
+        if (w != null) w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        dlg.show();
+        if (dlg.getWindow() != null) {
+            DisplayMetrics dm = act.getResources().getDisplayMetrics();
+            dlg.getWindow().setLayout((int) (dm.widthPixels * 0.94f),
+                    (int) (dm.heightPixels * 0.85f));
+        }
+    }
+}

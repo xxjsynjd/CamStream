@@ -61,6 +61,16 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+
+        /* 首次启动先过隐私政策：同意前不做任何初始化、不碰权限 */
+        if (!Privacy.agreed(this)) {
+            View blank = new View(this);
+            blank.setBackgroundColor(Color.parseColor("#111318"));
+            setContentView(blank);
+            Privacy.gate(this);
+            return;
+        }
+
         cfg = new Config(this);
         DiagLog.init(this);
         DiagLog.log("界面打开 / ui open");
