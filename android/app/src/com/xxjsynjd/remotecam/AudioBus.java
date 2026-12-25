@@ -467,6 +467,8 @@ public final class AudioBus {
     private final boolean[] srcSilent = new boolean[SRC_COUNT];
     private final long[] lastTapAt = new long[SRC_COUNT];
     private final short[][] lastSrc = new short[SRC_COUNT][];
+    /** 每路连续补了几块（>2 就停手，避免同一采样点循环成嗡鸣） */
+    private final int[] fillCnt = new int[SRC_COUNT];
 
     /** 某一路暂时没有数据（暂停/播完/断流）：立刻算静音，别再重放上一块 */
     public void setSrcSilent(int src, boolean silent) {
@@ -524,14 +526,19 @@ public final class AudioBus {
                             + " 次（声音断块就是它；持续涨就说明生产端跟不上）");
                 }
             }
-            /* 欠载时：只有「这一路 200 ms 内确实还在喂数据」才拿它自己上一块补这 20 ms，
-               暂停/播完/断流都直接算静音 —— 否则就是一直循环同一个采样点。 */
+            /* 欠载时：只有「这一路 60 ms 内确实还在喂数据」才拿它自己上一块补，
+               而且最多连补 2 块（40 ms）。再往下补就是同一个 20 ms 采样点在循环，
+               听感是持续的电子嗡鸣——比断一下难听得多。暂停/播完/seek 一律直接静音。 */
             for (int s = 0; s < SRC_COUNT; s++) {
                 if (!monOn[s] || muted[s]) continue;
-                if (got4[s] > 0) continue;
-                if (srcSilent[s] || now4 - lastTapAt[s] > 200) continue;
+                if (got4[s] > 0) { fillCnt[s] = 0; continue; }
+                if (srcSilent[s] || now4 - lastTapAt[s] > 60 || fillCnt[s] >= 2) {
+                    fillCnt[s] = 0;
+                    continue;
+                }
                 short[] prev = lastSrc[s];
-                if (prev == null) continue;
+                if (prev == null) { fillCnt[s] = 0; continue; }
+                fillCnt[s]++;
                 for (int i = 0; i < mix.length; i++) {
                     int v = mix[i] + prev[i];
                     if (v > 32767) v = 32767;
@@ -553,6 +560,7 @@ public final class AudioBus {
         private long w;                        /* 已写入的总样本数 */
         private long r = -1;                   /* 读取游标（绝对位置），-1 = 还没起读 */
         private long delay;                    /* 起读时要跳过的延迟样本数 */
+        private boolean fresh;                 /* 刚清过：游标摆到最新之后，先安静等新数据 */
 
         synchronized void write(short[] a, int len) {
             for (int i = 0; i < len; i++) buf[(int) ((w + i) % buf.length)] = a[i];
@@ -568,7 +576,15 @@ public final class AudioBus {
         synchronized int read(short[] dst, int frames, int delaySamples) {
             int need = frames * CH;
             delay = delaySamples;
-            if (r < 0 || r > w) r = Math.max(0, w - delay - need);
+            if (fresh) {
+                /* 清空之后：游标摆到「最新 + 延迟」的位置，等新数据攒够再读。
+                   以前只把游标置 -1，结果又从头读缓冲区里的旧样本，暂停/拖动时
+                   那几十毫秒的旧声音就是这么漏出来的。 */
+                r = w + delay;
+                fresh = false;
+            }
+            if (r < 0) r = Math.max(0, w - delay - need);
+            if (r > w) return 0;                       /* 还在等新数据，先静音 */
             if (w - need < r) {
                 /* 没攒够：游标贴回最新可读位置，下次接着读最新的 */
                 r = Math.max(r, w - need);
@@ -577,10 +593,13 @@ public final class AudioBus {
             }
             for (int i = 0; i < need; i++) dst[i] = buf[(int) ((r + i) % buf.length)];
             r += need;
-            if (r > w) r = w;
             return need;
         }
 
-        synchronized void clear() { r = -1; }
+        /**
+         * 清空：不逐字节抹缓冲区（那要点时间也没必要），只把游标标记成「重新起读」。
+         * 下一次 read 会把游标摆到最新之后，于是清掉的旧数据永远不会再被播出来。
+         */
+        synchronized void clear() { fresh = true; }
     }
 }
