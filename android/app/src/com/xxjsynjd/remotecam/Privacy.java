@@ -40,8 +40,35 @@ public final class Privacy {
         return sp.getInt(KEY, 0) >= VER;
     }
 
-    /** 未同意时调用：弹窗 → 同意则重建界面，不同意则退出应用 */
+    /** 未同意时调用：弹窗 → 同意则重建界面，不同意则退出应用。
+     *  万一自绘弹窗本身出错，退回系统 AlertDialog，绝不至于「打都打不开」。 */
     public static void gate(final Activity act) {
+        try {
+            gateStyled(act);
+        } catch (Throwable t) {
+            fallback(act);
+        }
+    }
+
+    private static void fallback(final Activity act) {
+        android.app.AlertDialog.Builder b = new android.app.AlertDialog.Builder(act);
+        b.setTitle(L.t("privacyTitle"));
+        b.setMessage(L.t("privacyBody"));
+        b.setCancelable(false);
+        b.setPositiveButton(L.t("privacyAgree"), new DialogInterface.OnClickListener() {
+            @Override public void onClick(DialogInterface d, int w) {
+                act.getSharedPreferences(SP, Context.MODE_PRIVATE).edit()
+                        .putInt(KEY, VER).apply();
+                act.recreate();
+            }
+        });
+        b.setNegativeButton(L.t("privacyDeny"), new DialogInterface.OnClickListener() {
+            @Override public void onClick(DialogInterface d, int w) { act.finishAffinity(); }
+        });
+        b.show();
+    }
+
+    private static void gateStyled(final Activity act) {
         final float dp = act.getResources().getDisplayMetrics().density;
 
         TextView body = new TextView(act);

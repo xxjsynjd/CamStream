@@ -1172,6 +1172,9 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        /* 隐私政策还没同意时界面是空白的，字段全是 null：
+           这里必须先返回，否则 updateUi() 空指针、一打开就崩 */
+        if (!Privacy.agreed(this)) return;
         DiagLog.init(this);
         updateUi();
         refreshSets();
