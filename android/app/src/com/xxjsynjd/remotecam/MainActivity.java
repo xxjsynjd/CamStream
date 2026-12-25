@@ -114,8 +114,10 @@ public class MainActivity extends Activity {
                     updateUi();
                 } else {
                     if (!CameraServerService.hasCameraPermission(MainActivity.this)) {
-                        requestPermissions(new String[]{android.Manifest.permission.CAMERA},
-                                REQ_PERM);
+                        /* 先说明用途，用户同意后再弹系统的权限框（渠道审核要求的两段式告知） */
+                        PermAsk.ask(MainActivity.this,
+                                android.Manifest.permission.CAMERA,
+                                L.t("permCamTitle"), L.t("permCamBody"), REQ_PERM);
                         return;
                     }
                     startCamService();
@@ -413,6 +415,18 @@ public class MainActivity extends Activity {
         });
         root.addView(aclBtn);
 
+        /* 隐私政策入口：渠道要求「除了首次启动的弹窗，进入应用后还必须随时能打开隐私政策」，
+           放在这里（等同「设置/我的」板块）点一下就能看到全文 */
+        Button privBtn = new Button(this);
+        privBtn.setText(L.t("privacyPolicy"));
+        privBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                Privacy.showFullText(MainActivity.this);
+            }
+        });
+        root.addView(privBtn);
+
         // 后台弹窗需要「显示在其他应用上层」，否则系统会把授权对话框静默丢掉
         if (Build.VERSION.SDK_INT >= 23) {
             Button popupBtn = new Button(this);
@@ -457,7 +471,8 @@ public class MainActivity extends Activity {
             if (Build.VERSION.SDK_INT >= 33
                     && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
                     != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 1);
+                PermAsk.ask(MainActivity.this, android.Manifest.permission.POST_NOTIFICATIONS,
+                        L.t("permNotiTitle"), L.t("permNotiBody"), 1);
             }
         }
 
@@ -544,10 +559,9 @@ public class MainActivity extends Activity {
                     if (Build.VERSION.SDK_INT >= 23
                             && checkSelfPermission("android.permission.RECORD_AUDIO")
                             != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                        requestPermissions(new String[]{"android.permission.RECORD_AUDIO"}, 4);
-                        Toast.makeText(MainActivity.this,
-                                L.t("micPerm"),
-                                Toast.LENGTH_LONG).show();
+                        /* 同样是先说明用途，再让系统弹权限框 */
+                        PermAsk.ask(MainActivity.this, "android.permission.RECORD_AUDIO",
+                                L.t("permMicTitle"), L.t("permMicBody"), 4);
                         return;
                     }
                     Mic.get().start(MainActivity.this);
