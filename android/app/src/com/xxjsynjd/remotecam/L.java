@@ -177,14 +177,10 @@ public final class L {
         M.put("privacyAgree", new String[]{"同意并继续","Agree and continue",null,null,null,null,null,null});
         M.put("privacyDeny", new String[]{"不同意并退出","Disagree and exit",null,null,null,null,null,null});
         M.put("privacyMore", new String[]{"查看完整隐私政策","Read the full policy",null,null,null,null,null,null});
-        /* ---- 权限用途说明（vivo / 华为：申请权限前必须先告知目的） ---- */
-        M.put("permCamTitle", new String[]{"申请相机权限","Camera permission",null,null,null,null,null,null});
-        M.put("permCamBody", new String[]{"本应用需要用到相机，用于采集画面并在你自己的 Wi-Fi 局域网内实时共享视频（供 OBS、浏览器查看）。画面不会上传到任何服务器，也不会离开你的局域网。该权限只在你点击「启动服务」后申请；如果你不同意，应用的其他功能仍然可以正常使用。","This app needs the camera to capture the picture and share it as a live video stream inside your own Wi-Fi network (for OBS or a browser). The video is never uploaded to any server and never leaves your local network. The permission is requested only after you tap \"Start service\"; if you decline, the rest of the app still works.",null,null,null,null,null,null});
-        M.put("permMicTitle", new String[]{"申请麦克风权限","Microphone permission",null,null,null,null,null,null});
-        M.put("permMicBody", new String[]{"本应用需要用到麦克风，用于采集现场声音并与画面一起在局域网内共享。声音同样只在你自己的 Wi-Fi 内传输，不录音存档、不上传服务器。该权限只在你打开「麦克风」开关后申请；如果你不同意，只有音频功能不可用，画面共享不受影响。","This app needs the microphone to capture sound and share it together with the video inside your own Wi-Fi network. The audio also stays on your local network: it is not recorded and not uploaded. The permission is requested only after you switch on \"Microphone\"; if you decline, only the audio is unavailable and video sharing keeps working.",null,null,null,null,null,null});
-        M.put("permAgree", new String[]{"同意并授权","Allow",null,null,null,null,null,null});
-        M.put("permNotiTitle", new String[]{"申请通知权限","Notification permission",null,null,null,null,null,null});
-        M.put("permNotiBody", new String[]{"本应用需要在后台持续共享画面，用一条常驻通知告诉你「服务正在运行」，也方便你从通知栏随时停止服务。不申请也能正常使用，只是后台运行时看不到这条提示。","This app shares the picture in the background, so it shows one persistent notification telling you the service is running and letting you stop it from the notification bar. The app still works without it; you just won't see that reminder while running in the background.",null,null,null,null,null,null});
+        /* ---- 权限用途说明（申请权限前用 Toast 告知用途，vivo / 华为要求） ---- */
+        M.put("permCamBody", new String[]{"相机权限用于采集画面，只在你自己的局域网内共享给 OBS 或浏览器，不上传服务器；拒绝不影响其它功能。","Camera is used to capture the picture and share it inside your own Wi-Fi only, never uploaded; declining keeps other features working.",null,null,null,null,null,null});
+        M.put("permMicBody", new String[]{"麦克风权限用于采集现场声音，与画面一起在局域网内共享，不录音存档、不上传服务器。","Microphone is used to capture sound and share it with the video inside your own Wi-Fi; it is never recorded or uploaded.",null,null,null,null,null,null});
+        M.put("permNotiBody", new String[]{"通知权限用于显示「服务正在运行」的常驻通知，方便你随时从通知栏停止服务。","Notifications show the persistent “service running” notice so you can stop the service from the notification bar.",null,null,null,null,null,null});
         M.put("privacyPolicy", new String[]{"隐私政策","Privacy Policy",null,null,null,null,null,null});
         M.put("privacyBody", new String[]{
                 "使用前请阅读以下要点，完整条款点下方链接：\n\n"

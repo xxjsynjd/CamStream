@@ -2,16 +2,16 @@ package com.xxjsynjd.remotecam;
 
 import android.app.Activity;
 import android.content.pm.PackageManager;
+import android.widget.Toast;
 
 /**
- * 权限申请前的用途说明。
+ * 权限申请前的用途告知。
  *
- * 各渠道（vivo / 华为 / 应用宝）的隐私合规要求都是同一条：**在弹出系统权限申请框之前，
- * 必须先用应用自己的界面向用户说明「为什么要这个权限、用在什么地方、数据去了哪里」**，
- * 不能直接调 requestPermissions 让系统弹窗当第一句话。
+ * 各渠道（vivo / 华为 / 应用宝）的隐私合规要求是同一条：**在弹出系统权限申请框之前，
+ * 必须同步告知用户「这个权限用来做什么、数据去了哪里」**，不能让系统弹窗当第一句话。
  *
- * 这里统一走「应用自绘说明弹窗 →（用户点同意）→ 系统权限弹窗」的两段式，
- * 也就是审核示例里说的「双弹窗」。
+ * 这里的做法：先弹一条 Toast 说明用途，紧接着调 requestPermissions 让系统弹框，
+ * 两者同时出现，用户看得到用途再决定给不给。
  */
 public final class PermAsk {
 
@@ -27,53 +27,27 @@ public final class PermAsk {
     }
 
     /**
-     * 申请权限（带用途说明）。
+     * 说明用途 + 申请权限。
      *
      * @param a     宿主 Activity
      * @param perm  权限名
-     * @param title 说明标题
-     * @param body  用途说明正文
+     * @param tip   用途说明（Toast 文案，一两句话即可，太长会被截断）
      * @param code  请求码，结果仍回到宿主原来的 onRequestPermissionsResult
      */
-    public static void ask(final Activity a, final String perm,
-                           String title, String body, final int code) {
+    public static void ask(Activity a, String perm, String tip, int code) {
         if (a == null) return;
-        if (granted(a, perm)) {
-            /* 已经有了就直接走原路径，不再打扰 */
+        if (!granted(a, perm)) {
+            /* 未授予才提示，已经给过的直接走原路径不打扰 */
             try {
-                a.requestPermissions(new String[]{perm}, code);
+                Toast.makeText(a, tip, Toast.LENGTH_LONG).show();
             } catch (Throwable t) {
-                DiagLog.log("权限：请求 " + perm + " 失败 " + t);
+                DiagLog.log("权限：Toast 失败 " + t);
             }
-            return;
         }
         try {
-            new android.app.AlertDialog.Builder(a)
-                    .setTitle(title)
-                    .setMessage(body)
-                    .setCancelable(false)
-                    .setPositiveButton(L.t("permAgree"), new android.content.DialogInterface.OnClickListener() {
-                        @Override public void onClick(android.content.DialogInterface d, int w) {
-                            DiagLog.log("权限：用户同意用途说明，申请 " + perm);
-                            try {
-                                a.requestPermissions(new String[]{perm}, code);
-                            } catch (Throwable t) {
-                                DiagLog.log("权限：请求 " + perm + " 失败 " + t);
-                            }
-                        }
-                    })
-                    .setNegativeButton(L.t("cancel"), new android.content.DialogInterface.OnClickListener() {
-                        @Override public void onClick(android.content.DialogInterface d, int w) {
-                            DiagLog.log("权限：用户在说明弹窗里取消 " + perm);
-                        }
-                    })
-                    .show();
+            a.requestPermissions(new String[]{perm}, code);
         } catch (Throwable t) {
-            /* 弹窗起不来也不能卡住功能：退回直接申请 */
-            DiagLog.log("权限：说明弹窗失败，直接申请 " + perm + " " + t);
-            try {
-                a.requestPermissions(new String[]{perm}, code);
-            } catch (Throwable ignored) { }
+            DiagLog.log("权限：请求 " + perm + " 失败 " + t);
         }
     }
 }

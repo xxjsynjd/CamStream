@@ -3,6 +3,8 @@ package com.xxjsynjd.remotecam;
 import android.app.Activity;
 import android.content.Context;
 import android.content.DialogInterface;
+import android.content.Intent;
+import android.net.Uri;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
@@ -31,6 +33,9 @@ public final class Privacy {
     private static final String SP = "camstream.privacy";
     private static final String KEY = "agreed_ver";
     private static final int VER = 1;
+
+    /** 发布在公网的隐私政策页（渠道审核与用户都要能直接打开） */
+    public static final String URL = "https://dcn5c0o5j38w.doubao.link/app/app_17mp5tb2ujx";
 
     private Privacy() { }
 
@@ -84,7 +89,7 @@ public final class Privacy {
         more.setPadding(0, (int) (dp * 10), 0, 0);
         more.setClickable(true);
         more.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { showFullText(act); }
+            @Override public void onClick(View v) { openUrl(act); }
         });
 
         LinearLayout box = new LinearLayout(act);
@@ -112,7 +117,19 @@ public final class Privacy {
                 .show();
     }
 
-    /** 隐私政策全文：读 APK 内 assets/privacy.html，离线也能看 */
+    /** 用浏览器打开公网隐私政策页；设备上没有浏览器时退回读 APK 内的 assets/privacy.html */
+    public static void openUrl(final Activity act) {
+        try {
+            Intent it = new Intent(Intent.ACTION_VIEW, Uri.parse(URL));
+            it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            act.startActivity(it);
+        } catch (Throwable t) {
+            DiagLog.log("隐私政策：打不开浏览器，改用内置正文 " + t);
+            showFullText(act);
+        }
+    }
+
+    /** 隐私政策全文：读 APK 内 assets/privacy.html，离线也能看（openUrl 的兜底） */
     public static void showFullText(final Activity act) {
         final float dp = act.getResources().getDisplayMetrics().density;
         int pad = (int) (dp * 12);

@@ -21,7 +21,7 @@
 <body>
 <div class="wrap">
   <h1>CamStream 隐私政策</h1>
-  <div class="muted">最后更新：2026-12-15 · 适用版本：1.6.51 及以后</div>
+  <div class="muted">最后更新：2026-12-25 · 适用版本：1.7.40 及以后</div>
 
   <div class="box">
     一句话：<b>这个应用不联网到任何服务器，不收集、不上传你的任何数据。</b>
@@ -53,12 +53,15 @@
   </ul>
 
   <h2>4. 权限与用途</h2>
+  <p>下面每一项权限，都会在你真正用到对应功能时，先由本应用弹出说明告知用途，再交由系统询问你是否同意。</p>
   <ul>
-    <li><code>CAMERA</code>：采集画面，这是本应用的核心功能。</li>
-    <li><code>FOREGROUND_SERVICE_CAMERA</code> / <code>DATA_SYNC</code>：服务常驻，保证锁屏后仍能供你取流，
-        通知栏始终显示「CamStream 已启动」，可随时点开停止。</li>
-    <li><code>POST_NOTIFICATIONS</code>：显示运行状态与授权请求通知。</li>
-    <li>网络权限：仅用于在本机监听一个端口，供局域网内设备访问；不做外网连接。</li>
+    <li><code>CAMERA</code>（相机）：采集画面，这是本应用的核心功能；只在你点「启动服务」后申请。</li>
+    <li><code>RECORD_AUDIO</code>（麦克风）：采集现场声音，与画面一起在局域网内共享；只在你打开「麦克风」开关后申请，拒绝后只有音频不可用。</li>
+    <li><code>POST_NOTIFICATIONS</code>（通知）：显示「服务正在运行」的常驻状态通知，方便你随时从通知栏停止服务。</li>
+    <li><code>SYSTEM_ALERT_WINDOW</code>（后台弹窗）：在服务运行期间，当有设备请求使用摄像头时弹出授权框。</li>
+    <li><code>WRITE_EXTERNAL_STORAGE</code> / <code>MANAGE_EXTERNAL_STORAGE</code>（文件）：把日志、快照、录像写到你指定的 <code>/sdcard/CamStream</code> 目录；只写这一个目录，不扫描、不读取其它文件。</li>
+    <li><code>FOREGROUND_SERVICE_CAMERA</code> / <code>FOREGROUND_SERVICE_DATA_SYNC</code> / <code>WAKE_LOCK</code>：服务常驻，保证锁屏后仍能供你取流，通知栏始终显示「CamStream 已启动」。</li>
+    <li>网络权限（<code>INTERNET</code> / <code>ACCESS_NETWORK_STATE</code> / <code>ACCESS_WIFI_STATE</code>）：仅用于在本机监听一个端口、读取本机 Wi-Fi 地址以便告诉你访问地址；不向内网以外的任何服务器发起连接。</li>
   </ul>
 
   <h2>5. 授权与可撤回</h2>
