@@ -46,6 +46,9 @@ public class Player {
     private volatile boolean playing;
     private volatile String dir = "";
 
+    /** 队列是否已经由外部（场景）装好：装过之后 ensure() 不再偷偷扫曲库补队 */
+    private volatile boolean queueSet;
+
     private Player(Context c) {
         ctx = c;
     }
@@ -77,6 +80,7 @@ public class Player {
         }
         if (idx >= tracks.size()) idx = tracks.isEmpty() ? -1 : 0;
         DiagLog.log("媒体库：" + tracks.size() + " 首 / " + dir);
+        queueSet = true;
     }
 
     /** 换曲库目录（自定义文件夹）：存进配置 + 重扫 + 停掉当前曲 */
@@ -128,6 +132,7 @@ public class Player {
                     idx0 = (start >= 0 && start < tracks.size()) ? start : -1;
                     idx = idx0;
                     if (dirLabel != null) dir = dirLabel;
+                    queueSet = true;
                 }
                 DiagLog.log("载入播放列表：" + tracks.size() + " 首");
                 if (autoPlay && !tracks.isEmpty()) play(idx0 < 0 ? 0 : idx0);
@@ -148,7 +153,9 @@ public class Player {
     /* ---------------- 控制 ---------------- */
 
     private void ensure() {
-        if (tracks.isEmpty()) scan();
+        /* 只有「从来没装过队列」才允许扫曲库兜底。
+           场景的播放列表是空的就让它空着，不能一按播放就把整个曲库塞回来 */
+        if (tracks.isEmpty() && !queueSet && dir.length() == 0) scan();
     }
 
     private void release() {

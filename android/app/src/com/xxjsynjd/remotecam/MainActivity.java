@@ -53,6 +53,8 @@ public class MainActivity extends Activity {
     private long seekHoldAt;
     private long lastDur;
     private boolean playerPlaying;
+    /** 冷启动是否已经把当前场景的播放列表装回队列（静态：转屏重建不重装、不掐歌） */
+    private static boolean bootLoaded;
     private boolean playerHasTrack;
 
     /* 音频总线（输出/监听/电平表） */
@@ -1345,6 +1347,15 @@ public class MainActivity extends Activity {
         if (!Privacy.agreed(this)) return;
         DiagLog.init(this);
         updateUi();
+        if (!bootLoaded) {
+            /* 冷启动第一次进来：把「当前集合 / 当前场景」的播放列表装回队列。
+               以前只有手动切场景才装，进程重启后第一页永远是 0 首 */
+            bootLoaded = true;
+            PlaylistStore ps0 = PlaylistStore.get(this);
+            String c0 = ps0.currentName();
+            applyScene(c0, ps0.curSceneName(c0), true);
+            DiagLog.log("启动恢复队列：" + c0 + " / " + ps0.curSceneName(c0));
+        }
         refreshSets();
         if (!tickOn) { tickOn = true; ticker.post(tick); }
         if (!audioTickOn) { audioTickOn = true; audioTicker.post(audioTick); }
@@ -1672,7 +1683,7 @@ public class MainActivity extends Activity {
             state.setText(on ? L.t("recOn") : L.t("recOff"));
         } else {
             state.setText(String.format(L.t("trackCountFmt"),
-                    ps.tracksOf(ps.currentName(), ps.curSceneName(ps.currentName())).size()));
+                    player == null ? 0 : player.count()));
         }
         state.setTextColor(on ? Color.parseColor("#8FD8FF") : PanelKit.TEXT_MUTED);
         state.setTextSize(11);
@@ -1838,6 +1849,8 @@ public class MainActivity extends Activity {
         if ("mic".equals(id)) {
             if (Mic.isOn()) {
                 Mic.stopAll();
+                PlaylistStore psM = PlaylistStore.get(this);
+                psM.setMic(psM.currentName(), false);   /* 集合级设备状态：用户关过 */
                 DiagLog.log("播放源：麦克风停用");
                 return;
             }
@@ -1849,6 +1862,8 @@ public class MainActivity extends Activity {
                 return;
             }
             Mic.get().start(MainActivity.this);
+            PlaylistStore psM2 = PlaylistStore.get(this);
+            psM2.setMic(psM2.currentName(), true);      /* 集合级设备状态：用户开过 */
             DiagLog.log("播放源：麦克风启用");
             return;
         }
@@ -2009,28 +2024,44 @@ public class MainActivity extends Activity {
         if (switched && player != null) {
             /* 播放列表跟着场景走：这个场景有几首就是几首，空场景就把队列清空，
                绝不沿用上一个场景的队列（也不偷偷回落到曲库目录） */
+            boolean wasPlaying = player.isPlayingNow();
             java.util.List<java.io.File> files = new java.util.ArrayList<java.io.File>();
+            int lost = 0;
             for (String p2 : ps.tracksOf(col, name)) {
                 java.io.File f = new java.io.File(p2);
+                if (!(f.isFile() && f.length() > 0)) {
+                    /* 路径失效（换卡、把文件夹挪了）就按文件名去曲库目录里再找一遍，
+                       找不到才算真丢，别让整页莫名其妙变空 */
+                    java.io.File alt = new java.io.File(cfg.playerDir(), f.getName());
+                    if (alt.isFile() && alt.length() > 0) f = alt;
+                }
                 if (f.isFile() && f.length() > 0) files.add(f);
+                else lost++;
             }
-            player.setQueue(files, 0, wantPl);
+            /* 本来就在放才接着放；冷启动恢复队列时不要自己出声 */
+            player.setQueue(files, 0, wantPl && wasPlaying);
             playerPlaying = wantPl;
             DiagLog.log("切到场景 " + col + " / " + name + "：" + files.size() + " 首"
+                    + (lost > 0 ? "（" + lost + " 个文件找不到，已跳过）" : "")
                     + (wantPl ? "" : "（本场景播放器源关着）"));
             postSyncViews();
         } else if (wantPl != playerPlaying) {
             toggleSource("player");
         }
 
-        if (micChk != null && micChk.isChecked() != wantMic) {
-            applyingScene = true;
-            try {
-                micChk.setChecked(wantMic);
-            } finally {
-                applyingScene = false;
+        /* 麦克风：集合级设备 + 场景里的 mic 源，两个条件都成立才采集。
+           目标场景没有 mic 源就直接停采集（不然表还在动、推流里还有声），
+           有 mic 源且这套集合里用户开过，才恢复——没权限就保持关着，不乱弹框 */
+        if (!wantMic && Mic.isOn()) {
+            Mic.stopAll();
+            DiagLog.log("切到场景 " + name + "：本场景没有麦克风源，已停采集");
+        } else if (wantMic && !Mic.isOn() && ps.micOf(col)) {
+            if (Build.VERSION.SDK_INT < 23
+                    || checkSelfPermission("android.permission.RECORD_AUDIO")
+                    == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                Mic.get().start(this);
+                DiagLog.log("切到场景 " + name + "：恢复麦克风采集");
             }
-            ps.setMic(col, wantMic);
         }
         DiagLog.log("场景源：" + col + " / " + name + "（" + srcs + "）");
         syncViews();
@@ -2329,8 +2360,10 @@ public class MainActivity extends Activity {
             if (m3uImportAsNewSet) {
                 PlaylistStore ps = PlaylistStore.get(this);
                 String nm = uriName(uri);
-                if (!ps.create(nm, list)) nm = nm + " " + System.currentTimeMillis() % 1000;
-                ps.create(nm, list);                 /* 重名就换一个名字，别丢内容 */
+                if (!ps.create(nm, list)) {           /* 重名就换一个名字，别丢内容 */
+                    nm = nm + " " + System.currentTimeMillis() % 1000;
+                    ps.create(nm, list);
+                }
                 refreshSets();
                 applySet(nm);
                 m3uImportAsNewSet = false;
@@ -2340,7 +2373,12 @@ public class MainActivity extends Activity {
                 return;
             }
             player.setQueue(list, 0, true, "（M3U8 播放列表）");
-            refreshPlayList();
+            /* 播放列表是挂在场景上的：导入的东西必须落到当前集合的当前场景，
+               否则一切场景/一重启就跟没导入过一样 */
+            PlaylistStore psImp = PlaylistStore.get(this);
+            psImp.replaceTracks(psImp.currentName(),
+                    psImp.curSceneName(psImp.currentName()), list);
+            postSyncViews();
             DiagLog.log("M3U8 导入：" + list.size() + " 首，已开始播放");
             Toast.makeText(this, String.format(L.t("importedFmt"), list.size()),
                     Toast.LENGTH_SHORT).show();
