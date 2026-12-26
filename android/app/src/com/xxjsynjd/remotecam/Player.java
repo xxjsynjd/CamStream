@@ -23,8 +23,13 @@ public class Player {
     private static volatile Player inst;
 
     public static synchronized Player get(Context ctx) {
-        if (inst == null) inst = new Player(ctx.getApplicationContext());
+        if (inst == null) inst = new Player(ctx.getApplicationContext(), AudioBus.PLAYER);
         return inst;
+    }
+
+    /** 同一个场景里再添加的播放器实例：各自一条解码链路、各自一路音频总线 */
+    public static Player create(Context ctx, int busSrc) {
+        return new Player(ctx.getApplicationContext(), busSrc);
     }
 
     public static Player peek() { return inst; }
@@ -57,9 +62,15 @@ public class Player {
     /** 队列是否已经由外部（场景）装好：装过之后 ensure() 不再偷偷扫曲库补队 */
     private volatile boolean queueSet;
 
-    private Player(Context c) {
+    /** 这个播放器挂音频总线哪一路（0 麦克风 / 1 主播放器 / 2… 追加实例） */
+    private final int busSrc;
+
+    private Player(Context c, int busSrc) {
         ctx = c;
+        this.busSrc = busSrc;
     }
+
+    public int busSrc() { return busSrc; }
 
     /* ---------------- 曲库 ---------------- */
 
@@ -241,7 +252,7 @@ public class Player {
                         });
                     }
                 }, audioTrack, preferHw, ctx,
-                        (ffmpegOn && ffmpegOpts.trim().length() > 0) ? ffmpegOpts : "");
+                        (ffmpegOn && ffmpegOpts.trim().length() > 0) ? ffmpegOpts : "", busSrc);
                 ref[0] = p;
                 p.setVolume(vol);
                 pcm = p;
@@ -366,7 +377,7 @@ public class Player {
             }
             byte[] b = new byte[buf.length * 2];
             /* 输出模式关掉或静音时发静音；开着就按增益缩放（和监听那边同一把增益） */
-            if (!AudioBus.get().shapeOut(AudioBus.PLAYER, buf, buf.length)) {
+            if (!AudioBus.get().shapeOut(busSrc, buf, buf.length)) {
                 java.util.Arrays.fill(buf, (short) 0);
             }
             for (int i = 0; i < buf.length; i++) {

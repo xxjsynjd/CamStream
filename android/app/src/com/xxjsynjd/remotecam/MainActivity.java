@@ -28,12 +28,15 @@ public class MainActivity extends Activity {
     private TextView nowPlaying;
     private TextView playTime;
     private SliderBar posBar;
-    private Fader faderMic, faderPl;
+    /* 音频区按「场景里实际挂了几路源」动态渲染，所以轨道控件一律按总线通道号存 */
+    private final java.util.Map<Integer, Fader> faders =
+            new java.util.HashMap<Integer, Fader>();
     /* 长按弹菜单用：记下手指按在哪，菜单左上角就钉在那一点 */
     private float lpX, lpY;
     /* 「显示隐藏轨道」只是临时把它们摆出来，不改它们被隐藏的状态（OBS 的 Show Hidden 同理） */
     private boolean showHiddenTracks;
-    private TextView gainMic, gainPl;
+    private final java.util.Map<Integer, TextView> gainLabs =
+            new java.util.HashMap<Integer, TextView>();
     private Button playBtn;
     private final android.os.Handler ticker = new android.os.Handler(android.os.Looper.getMainLooper());
     private boolean tickOn;
@@ -58,9 +61,14 @@ public class MainActivity extends Activity {
     private boolean playerHasTrack;
 
     /* 音频总线（输出/监听/电平表） */
-    private LevelMeter meterMic, meterPl;
-    private TextView dbMic, dbPl;
-    private MixIcon outMic, monMic, outPl, monPl;
+    private final java.util.Map<Integer, LevelMeter> meters =
+            new java.util.HashMap<Integer, LevelMeter>();
+    private final java.util.Map<Integer, TextView> dbLabs =
+            new java.util.HashMap<Integer, TextView>();
+    private final java.util.Map<Integer, MixIcon> outIcs =
+            new java.util.HashMap<Integer, MixIcon>();
+    private final java.util.Map<Integer, MixIcon> monIcs =
+            new java.util.HashMap<Integer, MixIcon>();
     private final android.os.Handler audioTicker = new android.os.Handler(android.os.Looper.getMainLooper());
     private boolean audioTickOn;
 
@@ -318,6 +326,13 @@ public class MainActivity extends Activity {
         listTitle.setTextColor(Color.parseColor("#9CA3AF"));
         listTitle.setTextSize(13);
         listTitle.setPadding(0, pad, 0, pad / 2);
+        listTitle.setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_obs_media, 0,
+                R.drawable.ic_obs_down, 0);
+        listTitle.setCompoundDrawablePadding((int) (tdp * 6));
+        listTitle.setClickable(true);
+        listTitle.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { pickCurInst(); }
+        });
         listPage.addView(listTitle);
 
         playList = new android.widget.ListView(this);
@@ -328,7 +343,7 @@ public class MainActivity extends Activity {
         playList.setOnItemClickListener(new android.widget.AdapterView.OnItemClickListener() {
             @Override
             public void onItemClick(android.widget.AdapterView<?> av, android.view.View v, int i, long id) {
-                player.play(i);
+                cur().play(i);
             }
         });
         /* 嵌在 ScrollView 里：手指按在列表上时把父级的滚动拦截关掉，
@@ -356,11 +371,12 @@ public class MainActivity extends Activity {
         rescanBtn.setText(L.t("rescanLib"));
         rescanBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
-                player.scan();
+                Player sp = cur();
+                sp.scan();
                 PlaylistStore ps = PlaylistStore.get(MainActivity.this);
                 String col = ps.currentName();
-                ps.replaceTracks(col, ps.curSceneName(col), player.queue());
-                Toast.makeText(MainActivity.this, String.format(L.t("libCount"), player.count()), Toast.LENGTH_SHORT).show();
+                ps.replaceTracks(col, ps.curSceneName(col), curInst, sp.queue());
+                Toast.makeText(MainActivity.this, String.format(L.t("libCount"), sp.count()), Toast.LENGTH_SHORT).show();
                 syncViews();
             }
         });
@@ -596,7 +612,7 @@ public class MainActivity extends Activity {
                        tick 拿旧位置把进度条拽回原点 */
                     seekHoldMs = t;
                     seekHoldAt = android.os.SystemClock.uptimeMillis();
-                    player.seek(t);
+                    cur().seek(t);
                 }
             }
         });
@@ -608,7 +624,7 @@ public class MainActivity extends Activity {
         Button prevBtn = new Button(this);
         prevBtn.setText("◀ " + L.t("prev"));
         prevBtn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { player.prev(); }
+            @Override public void onClick(View v) { cur().prev(); }
         });
         plRow.addView(prevBtn, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
@@ -617,9 +633,10 @@ public class MainActivity extends Activity {
         playBtn.setText("▶ " + L.t("play"));
         playBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
-                if (playerPlaying) player.pause();
-                else if (playerHasTrack) player.resume();
-                else player.play(-1);
+                Player cp = cur();
+                if (playerPlaying) cp.pause();
+                else if (playerHasTrack) cp.resume();
+                else cp.play(-1);
                 /* 立刻回显，别等 tick 那 250 ms —— 不然就是「点了没反应」 */
                 playerPlaying = !playerPlaying;
                 playBtn.setText(playerPlaying ? ("⏸ " + L.t("pause")) : ("▶ " + L.t("play")));
@@ -633,7 +650,7 @@ public class MainActivity extends Activity {
         Button nextBtn = new Button(this);
         nextBtn.setText(L.t("next") + " ▶");
         nextBtn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { player.next(); }
+            @Override public void onClick(View v) { cur().next(); }
         });
         plRow.addView(nextBtn, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
@@ -945,7 +962,8 @@ public class MainActivity extends Activity {
                 long dur = playerDur();
                 lastDur = dur;
                 playerPlaying = playerRunning();
-                playerHasTrack = dur > 0 || player.count() > 0;
+                Player cpl = cur();
+                playerHasTrack = dur > 0 || (cpl != null && cpl.count() > 0);
                 if (!userSeeking && dur > 0) posBar.setProgress((int) (pos * 1000 / dur));
                 if (playTime != null) playTime.setText(mmss(pos) + " / " + mmss(dur));
                 if (nowPlaying != null) {
@@ -957,8 +975,9 @@ public class MainActivity extends Activity {
                     playBtn.setText(playerPlaying ? ("⏸ " + L.t("pause")) : ("▶ " + L.t("play")));
                 }
                 if (playList != null && playAdapter != null) {
-                    if (playAdapter.getCount() != player.count()) refreshPlayList();
-                    playAdapter.setCurrent(player.index());
+                    Player cpl2 = cur();
+                    if (cpl2 != null && playAdapter.getCount() != cpl2.count()) refreshPlayList();
+                    if (cpl2 != null) playAdapter.setCurrent(cpl2.index());
                 }
                 /* 自动化切换器：按分钟轮换，或当前集合整轮播完再换 */
                 if (cfg.autoRotate()) {
@@ -976,17 +995,25 @@ public class MainActivity extends Activity {
                         lastCycleIdx = pi2;
                     }
                 }
-                if (gainMic != null) gainMic.setText(gainLabel(AudioBus.MIC));
-                if (gainPl != null) gainPl.setText(gainLabel(AudioBus.PLAYER));
+                for (Integer sk : gainLabs.keySet()) {
+                    TextView gv = gainLabs.get(sk);
+                    if (gv != null) gv.setText(gainLabel(sk));
+                }
             } catch (Throwable ignored) { }
             if (tickOn) ticker.postDelayed(this, 250);
         }
     };
 
-    private long playerPos() { return player == null ? 0 : player.posMs(); }
-    private long playerDur() { return player == null ? 0 : player.durMs(); }
-    private boolean playerRunning() { return player != null && player.isPlayingNow(); }
-    private String playerNowName() { return player == null ? "" : player.nowName(); }
+    /** 当前正在编辑/跟随控制条的媒体源实例（播放列表页顶部可以切） */
+    private Player cur() {
+        Player p = playerFor(curInst);
+        return p == null ? player : p;
+    }
+
+    private long playerPos() { Player p = cur(); return p == null ? 0 : p.posMs(); }
+    private long playerDur() { Player p = cur(); return p == null ? 0 : p.durMs(); }
+    private boolean playerRunning() { Player p = cur(); return p != null && p.isPlayingNow(); }
+    private String playerNowName() { Player p = cur(); return p == null ? "" : p.nowName(); }
 
     /* ---------------- 音频区：每路音源的输出 / 监听 + OBS 同款电平表 ---------------- */
 
@@ -1010,14 +1037,81 @@ public class MainActivity extends Activity {
 
     private LinearLayout audioWrap;
 
+    /** 场景里追加的播放器实例：player#2 起，各自一个 Player、各自一路音频总线 */
+    private final java.util.Map<String, Player> players =
+            new java.util.HashMap<String, Player>();
+
+    /** 取某个媒体源实例对应的 Player（player = 主实例，跟网页/CLI 共用同一个） */
+    private Player playerFor(String inst) {
+        if (inst == null || "player".equals(inst) || !PlaylistStore.isMedia(inst)) {
+            if (player == null) player = Player.get(this);
+            return player;
+        }
+        Player p = players.get(inst);
+        if (p == null) {
+            p = Player.create(this, PlaylistStore.busOf(inst));
+            players.put(inst, p);
+            AudioBus b = AudioBus.get();
+            b.setSrcName(p.busSrc(), PlaylistStore.instLabel(inst, L.t("srcPlayer")));
+            /* 新加的实例跟着主播放器走：主的那路开着监听/输出，新加的也开，
+               否则加完听不见，会以为是没生效 */
+            /* 加进来就能听见：新实例一路默认开输出与监听，否则「可同时出声」等于没实现 */
+            b.setOutput(p.busSrc(), true);
+            b.setMonitor(p.busSrc(), true);
+        }
+        return p;
+    }
+
+    /** 某实例的曲目 → 真实文件（文件没了就按文件名回曲库目录再找一遍） */
+    private java.util.List<java.io.File> sceneFiles(String col, String scene, String inst) {
+        PlaylistStore ps = PlaylistStore.get(this);
+        java.util.List<java.io.File> files = new java.util.ArrayList<java.io.File>();
+        for (String p2 : ps.tracksOf(col, scene, inst)) {
+            java.io.File f = new java.io.File(p2);
+            if (!(f.isFile() && f.length() > 0)) {
+                java.io.File alt = new java.io.File(cfg.playerDir(), f.getName());
+                if (alt.isFile() && alt.length() > 0) f = alt;
+            }
+            if (f.isFile() && f.length() > 0) files.add(f);
+        }
+        return files;
+    }
+
+    /** 当前场景实际挂着的音频通道（麦克风 0、各媒体源实例按编号排），混音器按这个顺序画轨道 */
+    private java.util.List<Integer> activeSrcs() {
+        PlaylistStore ps = PlaylistStore.get(this);
+        String col = ps.currentName();
+        String scene = ps.curSceneName(col);
+        java.util.List<Integer> out = new java.util.ArrayList<Integer>();
+        for (String id : ps.sourcesOf(col, scene)) {
+            int b = PlaylistStore.busOf(id);
+            if (!out.contains(b)) out.add(b);
+        }
+        if (out.isEmpty()) { out.add(AudioBus.MIC); out.add(AudioBus.PLAYER); }
+        return out;
+    }
+
+    /** 总线通道反查源实例 id（麦克风 / player / player#2…） */
+    private String busInst(int busSrc) {
+        if (busSrc == AudioBus.MIC) return "mic";
+        PlaylistStore ps = PlaylistStore.get(this);
+        String col = ps.currentName();
+        String scene = ps.curSceneName(col);
+        for (String id : ps.sourcesOf(col, scene))
+            if (PlaylistStore.busOf(id) == busSrc) return id;
+        return "player";
+    }
+
     private View buildMeterArea() {
         AudioBus bus = AudioBus.get();
         boolean v = bus.meterVertical();
-        boolean micH = bus.isHidden(AudioBus.MIC), plH = bus.isHidden(AudioBus.PLAYER);
-        boolean micOut = micH && !showHiddenTracks;   /* 真不显示 */
-        boolean plOut = plH && !showHiddenTracks;
+        java.util.List<Integer> show = new java.util.ArrayList<Integer>();
+        for (Integer sk : activeSrcs()) {
+            if (bus.isHidden(sk) && !showHiddenTracks) continue;
+            show.add(sk);
+        }
 
-        if (micOut && plOut) {
+        if (show.isEmpty()) {
             /* 两轨都被隐藏：留一句提示，恢复入口在下面那行「选项」里 */
             TextView tip = new TextView(this);
             tip.setText(L.t("allHidden"));
@@ -1031,17 +1125,12 @@ public class MainActivity extends Activity {
         LinearLayout host = new LinearLayout(this);
         host.setOrientation(v ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
         host.setGravity(android.view.Gravity.TOP);
-        View micCol = micOut ? null : audioColumn(AudioBus.MIC);
-        View plCol = plOut ? null : audioColumn(AudioBus.PLAYER);
-        if (!v) {
-            /* 横表铺满：还在的轨道都占满宽度，上下叠 */
-            if (micCol != null) micCol.setLayoutParams(new LinearLayout.LayoutParams(
+        for (Integer sk : show) {
+            View c = audioColumn(sk);
+            if (!v) c.setLayoutParams(new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-            if (plCol != null) plCol.setLayoutParams(new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+            host.addView(c);
         }
-        if (micCol != null) host.addView(micCol);
-        if (plCol != null) host.addView(plCol);
         if (!v) return host;
         android.widget.HorizontalScrollView hsv = new android.widget.HorizontalScrollView(this);
         hsv.setHorizontalScrollBarEnabled(false);
@@ -1063,7 +1152,8 @@ public class MainActivity extends Activity {
         col.setClipToPadding(false);
 
         TextView name = new TextView(this);
-        name.setText(src == AudioBus.MIC ? L.t("srcMic") : L.t("srcPlayer"));
+        name.setText(PlaylistStore.instLabel(busInst(src), 
+                src == AudioBus.MIC ? L.t("srcMic") : L.t("srcPlayer")));
         name.setTextColor(Color.parseColor("#DDDDDD"));
         name.setTextSize(12);
         col.addView(name);
@@ -1079,7 +1169,7 @@ public class MainActivity extends Activity {
         fader.setOnDb(new Fader.OnDb() {
             @Override public void onDb(float db) {
                 bus.setGainDb(src, db);
-                TextView g = src == AudioBus.MIC ? gainMic : gainPl;
+                TextView g = gainLabs.get(src);
                 if (g != null) g.setText(gainLabel(src));
             }
         });
@@ -1222,19 +1312,22 @@ public class MainActivity extends Activity {
             }
         });
 
-        if (src == AudioBus.MIC) {
-            outMic = outIc; monMic = monIc; meterMic = meter; dbMic = db;
-            faderMic = fader; gainMic = gainTxt;
-        } else {
-            outPl = outIc; monPl = monIc; meterPl = meter; dbPl = db;
-            faderPl = fader; gainPl = gainTxt;
-        }
+        outIcs.put(src, outIc);
+        monIcs.put(src, monIc);
+        meters.put(src, meter);
+        dbLabs.put(src, db);
+        faders.put(src, fader);
+        gainLabs.put(src, gainTxt);
         return col;
     }
 
     /** 音频区整块重建：隐藏/显示轨道、切横竖表都走这里 */
     private void rebuildAudio() {
         if (audioWrap == null) return;
+        java.util.List<Integer> as = activeSrcs();
+        int[] arr = new int[as.size()];
+        for (int i = 0; i < arr.length; i++) arr[i] = as.get(i);
+        AudioAdvancedPanel.active = arr;
         audioWrap.removeAllViews();
         audioWrap.addView(buildMeterArea());
     }
@@ -1390,14 +1483,29 @@ public class MainActivity extends Activity {
     /** 混音器里改完开关后，把主界面图标同步回来 */
     private void refreshAudioIcons() {
         AudioBus bus = AudioBus.get();
-        if (outMic != null) outMic.setOn(bus.isOutput(AudioBus.MIC));
-        if (monMic != null) monMic.setOn(bus.isMonitor(AudioBus.MIC));
-        if (outPl != null) outPl.setOn(bus.isOutput(AudioBus.PLAYER));
-        if (monPl != null) monPl.setOn(bus.isMonitor(AudioBus.PLAYER));
-        if (faderMic != null) faderMic.syncDb(bus.gainDb(AudioBus.MIC));
-        if (faderPl != null) faderPl.syncDb(bus.gainDb(AudioBus.PLAYER));
-        if (gainMic != null) gainMic.setText(gainLabel(AudioBus.MIC));
-        if (gainPl != null) gainPl.setText(gainLabel(AudioBus.PLAYER));
+        for (Integer sk : outIcs.keySet()) {
+            MixIcon o = outIcs.get(sk);
+            if (o != null) o.setOn(bus.isOutput(sk));
+        }
+        for (Integer sk : monIcs.keySet()) {
+            MixIcon o = monIcs.get(sk);
+            if (o != null) o.setOn(bus.isMonitor(sk));
+        }
+        for (Integer sk : faders.keySet()) {
+            Fader f = faders.get(sk);
+            if (f != null) {
+                f.syncDb(bus.gainDb(sk));
+                f.setEnabled(!bus.isLocked(sk));
+            }
+        }
+        for (Integer sk : gainLabs.keySet()) {
+            TextView g = gainLabs.get(sk);
+            if (g != null) g.setText(gainLabel(sk));
+        }
+        for (Integer sk : meters.keySet()) {
+            LevelMeter m = meters.get(sk);
+            if (m != null) m.setVertical(bus.meterVertical());
+        }
     }
 
     /* 刷新节奏照 OBS：它是一只 16 ms 的 PreciseTimer 驱动所有表（约 60 fps），
@@ -1406,15 +1514,21 @@ public class MainActivity extends Activity {
 
     private final Runnable audioTick = new Runnable() {
         @Override public void run() {
-            if (meterMic != null) meterMic.refresh();
-            if (meterPl != null) meterPl.refresh();
+            for (Integer sk : meters.keySet()) {
+                LevelMeter m = meters.get(sk);
+                if (m != null) m.refresh();
+            }
             /* 数字没必要 60 fps 刷，约每 64 ms 一次，省掉 setText 的布局开销 */
             if ((++audioTickN & 3) == 0) {
-                if (dbMic != null) dbMic.setText(dbLabel(meterMic));
-                if (dbPl != null) dbPl.setText(dbLabel(meterPl));
                 AudioBus b = AudioBus.get();
-                if (faderMic != null) faderMic.syncDb(b.gainDb(AudioBus.MIC));
-                if (faderPl != null) faderPl.syncDb(b.gainDb(AudioBus.PLAYER));
+                for (Integer sk : dbLabs.keySet()) {
+                    TextView d = dbLabs.get(sk);
+                    if (d != null) d.setText(dbLabel(meters.get(sk)));
+                }
+                for (Integer sk : faders.keySet()) {
+                    Fader f = faders.get(sk);
+                    if (f != null) f.syncDb(b.gainDb(sk));
+                }
             }
             if (audioTickOn) audioTicker.postDelayed(this, 16);
         }
@@ -1749,6 +1863,10 @@ public class MainActivity extends Activity {
 
     /** 源名字 */
     private String sourceName(String id) {
+        return PlaylistStore.instLabel(id, "mic".equals(id) ? L.t("srcMic") : L.t("srcPlayer"));
+    }
+
+    private String sourceNameOld(String id) {
         if ("mic".equals(id)) return L.t("srcMic");
         return L.t("srcPlayer");
     }
@@ -1756,8 +1874,12 @@ public class MainActivity extends Activity {
     /** 源当前是否在输出 */
     private boolean sourceOn(String id) {
         if ("mic".equals(id)) return Mic.isOn();
-        return playerPlaying;
+        Player pl = playerFor(id);
+        return pl != null && pl.isPlayingNow();
     }
+
+    /** 播放列表页 / 进度条当前编辑与跟随的媒体源实例（默认主实例） */
+    private String curInst = "player";
 
     /** 源的一行：名字 + 实时状态 + 启停开关（开关只作显示，点整行切换） */
     private View sourceRow(final String id, float dp) {
@@ -1795,8 +1917,8 @@ public class MainActivity extends Activity {
         if ("mic".equals(id)) {
             state.setText(on ? L.t("recOn") : L.t("recOff"));
         } else {
-            state.setText(String.format(L.t("trackCountFmt"),
-                    player == null ? 0 : player.count()));
+            Player prow = playerFor(id);
+            state.setText(String.format(L.t("trackCountFmt"), prow == null ? 0 : prow.count()));
         }
         state.setTextColor(on ? Color.parseColor("#8FD8FF") : PanelKit.TEXT_MUTED);
         state.setTextSize(11);
@@ -1834,19 +1956,21 @@ public class MainActivity extends Activity {
 
     private void showSourceProps(final String id) {
         final float dp = getResources().getDisplayMetrics().density;
-        final int src = "mic".equals(id) ? AudioBus.MIC : AudioBus.PLAYER;
+        final int src = PlaylistStore.busOf(id);
         final AudioBus bus = AudioBus.get();
         final PlaylistStore ps = PlaylistStore.get(this);
+        final String inst = id;                       /* 属性是挂在这个实例上的（player / player#2…） */
+        final Player pl = playerFor(id);
         final String col = ps.currentName();
         final String scene = ps.curSceneName(col);
 
         /* 取消要能真取消：进来先把这一页会动到的值记下来，点 Cancel 原样还回去 */
-        final boolean sLoop = ps.srcFlag(col, scene, "player", "loop", true);
-        final boolean sAuto = ps.srcFlag(col, scene, "player", "autoActive", false);
-        final boolean sHw = ps.srcFlag(col, scene, "player", "hw", true);
-        final boolean sFfOn = ps.srcFlag(col, scene, "player", "ffmpegOn", false);
-        final int sTrack = ps.srcInt(col, scene, "player", "track", 0);
-        final String sFf = ps.srcProp(col, scene, "player", "ffmpeg", "");
+        final boolean sLoop = ps.srcFlag(col, scene, inst, "loop", true);
+        final boolean sAuto = ps.srcFlag(col, scene, inst, "autoActive", false);
+        final boolean sHw = ps.srcFlag(col, scene, inst, "hw", true);
+        final boolean sFfOn = ps.srcFlag(col, scene, inst, "ffmpegOn", false);
+        final int sTrack = ps.srcInt(col, scene, inst, "track", 0);
+        final String sFf = ps.srcProp(col, scene, inst, "ffmpeg", "");
         final boolean sOut = bus.isOutput(src);
         final boolean sMon = bus.isMonitor(src);
         final boolean sMute = bus.isMuted(src);
@@ -1859,13 +1983,13 @@ public class MainActivity extends Activity {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(0, (int) (dp * 4), 0, 0);
 
-        if ("player".equals(id)) {
+        if (PlaylistStore.isMedia(id)) {
             /* ---- 播放：OBS 媒体源 Playback 那组 ---- */
             box.addView(sectionLabel(L.t("propGroupPlayback"), dp));
-            box.addView(propFlag("player", "loop", L.t("propLoop"), true, dp));
-            box.addView(propFlag("player", "autoActive", L.t("propAutoActive"), false, dp));
+            box.addView(propFlag(inst, "loop", L.t("propLoop"), true, dp));
+            box.addView(propFlag(inst, "autoActive", L.t("propAutoActive"), false, dp));
             TextView cnt = new TextView(this);
-            cnt.setText(String.format(L.t("propSceneTracksFmt"), player == null ? 0 : player.count(),
+            cnt.setText(String.format(L.t("propSceneTracksFmt"), pl == null ? 0 : pl.count(),
                     scene));
             cnt.setTextColor(PanelKit.TEXT_MUTED);
             cnt.setTextSize(11);
@@ -1874,12 +1998,12 @@ public class MainActivity extends Activity {
 
             /* ---- 解码：硬解 + 音轨 ---- */
             box.addView(sectionLabel(L.t("propGroupDecoding"), dp));
-            box.addView(propFlag("player", "hw", L.t("propHwDecode"), true, dp));
+            box.addView(propFlag(inst, "hw", L.t("propHwDecode"), true, dp));
 
-            final int tracks = countAudioTracks(player == null ? "" : player.trackPath(player.index()));
+            final int tracks = countAudioTracks(pl == null ? "" : pl.trackPath(pl.index()));
             final TextView trackLab = new TextView(this);
             trackLab.setText(String.format(L.t("propTrackFmt"),
-                    ps.srcInt(col, scene, "player", "track", 0) + 1, tracks));
+                    ps.srcInt(col, scene, inst, "track", 0) + 1, tracks));
             trackLab.setTextColor(Color.parseColor("#DDDDDD"));
             trackLab.setTextSize(13);
             trackLab.setPadding(0, (int) (dp * 4), 0, (int) (dp * 4));
@@ -1898,7 +2022,7 @@ public class MainActivity extends Activity {
                                         PlaylistStore.get(MainActivity.this)
                                                 .curSceneName(PlaylistStore.get(MainActivity.this)
                                                         .currentName()),
-                                        "player", "track", 0)));
+                                        inst, "track", 0)));
                     }
                     int[] loc = new int[2];
                     v.getLocationOnScreen(loc);
@@ -1908,12 +2032,12 @@ public class MainActivity extends Activity {
                                     PlaylistStore p2 = PlaylistStore.get(MainActivity.this);
                                     String c2 = p2.currentName();
                                     String s2 = p2.curSceneName(c2);
-                                    p2.setSrcProp(c2, s2, "player", "track",
+                                    p2.setSrcProp(c2, s2, inst, "track",
                                             String.valueOf(id - 10));
-                                    if (player != null) player.applySourceProps(
-                                            p2.srcFlag(c2, s2, "player", "loop", true),
-                                            p2.srcFlag(c2, s2, "player", "hw", true),
-                                            p2.srcInt(c2, s2, "player", "track", 0));
+                                    if (pl != null) pl.applySourceProps(
+                                            p2.srcFlag(c2, s2, inst, "loop", true),
+                                            p2.srcFlag(c2, s2, inst, "hw", true),
+                                            p2.srcInt(c2, s2, inst, "track", 0));
                                     trackLab.setText(String.format(L.t("propTrackFmt"),
                                             id - 10 + 1, tracks));
                                     DiagLog.log("属性：音轨=" + (id - 10 + 1));
@@ -1930,8 +2054,8 @@ public class MainActivity extends Activity {
             /* ---- FFmpeg 选项：OBS 媒体源最后那组 ---- */
             box.addView(sectionLabel(L.t("propGroupFfmpeg"), dp));
             final android.widget.EditText ff = new android.widget.EditText(this);
-            ff.setText(ps.srcProp(col, scene, "player", "ffmpeg",
-                    player == null ? "" : player.ffmpegOptions()));
+            ff.setText(ps.srcProp(col, scene, inst, "ffmpeg",
+                    pl == null ? "" : pl.ffmpegOptions()));
             ff.setHint("-af \"volume=1.0\"");
             ff.setTextColor(PanelKit.TEXT);
             ff.setTextSize(12);
@@ -1940,24 +2064,24 @@ public class MainActivity extends Activity {
             ff.setPadding((int) (dp * 8), (int) (dp * 6), (int) (dp * 8), (int) (dp * 6));
             ff.setMinLines(2);
             ff.setMaxLines(4);
-            ff.setEnabled(ps.srcFlag(col, scene, "player", "ffmpegOn", false));
-            ff.setAlpha(ps.srcFlag(col, scene, "player", "ffmpegOn", false) ? 1f : 0.55f);
+            ff.setEnabled(ps.srcFlag(col, scene, inst, "ffmpegOn", false));
+            ff.setAlpha(ps.srcFlag(col, scene, inst, "ffmpegOn", false) ? 1f : 0.55f);
             ff.addTextChangedListener(new android.text.TextWatcher() {
                 @Override public void afterTextChanged(android.text.Editable e) {
                     PlaylistStore p5 = PlaylistStore.get(MainActivity.this);
                     String c5 = p5.currentName();
                     String s5 = p5.curSceneName(c5);
                     String txt = e.toString().trim();
-                    p5.setSrcProp(c5, s5, "player", "ffmpeg", txt);
-                    if (player != null) {
-                        player.setFfmpegOptions(txt);
+                    p5.setSrcProp(c5, s5, inst, "ffmpeg", txt);
+                    if (pl != null) {
+                        pl.setFfmpegOptions(txt);
                         /* 打完了再生效：停手 700ms 才重载，免得边打字边重启 */
-                        if (player.isPlayingNow()
-                                && p5.srcFlag(c5, s5, "player", "ffmpegOn", false)) {
+                        if (pl.isPlayingNow()
+                                && p5.srcFlag(c5, s5, inst, "ffmpegOn", false)) {
                             if (ffReload[0] != null) ffH.removeCallbacks(ffReload[0]);
                             ffReload[0] = new Runnable() {
                                 @Override public void run() {
-                                    if (player != null) player.reloadCurrent();
+                                    if (pl != null) pl.reloadCurrent();
                                 }
                             };
                             ffH.postDelayed(ffReload[0], 700);
@@ -1975,7 +2099,7 @@ public class MainActivity extends Activity {
             ffOn.setText(L.t("propFfmpeg"));
             ffOn.setTextColor(Color.parseColor("#DDDDDD"));
             ffOn.setTextSize(13);
-            ffOn.setChecked(ps.srcFlag(col, scene, "player", "ffmpegOn", false));
+            ffOn.setChecked(ps.srcFlag(col, scene, inst, "ffmpegOn", false));
             PanelKit.obsCheck(ffOn, dp);
             if (!ffOk) {
                 ffOn.setEnabled(false);
@@ -1987,16 +2111,16 @@ public class MainActivity extends Activity {
                     PlaylistStore p3 = PlaylistStore.get(MainActivity.this);
                     String c3 = p3.currentName();
                     String s3 = p3.curSceneName(c3);
-                    p3.setSrcFlag(c3, s3, "player", "ffmpegOn", on);
+                    p3.setSrcFlag(c3, s3, inst, "ffmpegOn", on);
                     ff.setAlpha(on ? 1f : 0.55f);
-                    if (player != null) {
-                        player.applySourceProps(
-                                p3.srcFlag(c3, s3, "player", "loop", true),
-                                p3.srcFlag(c3, s3, "player", "hw", true),
-                                p3.srcInt(c3, s3, "player", "track", 0),
+                    if (pl != null) {
+                        pl.applySourceProps(
+                                p3.srcFlag(c3, s3, inst, "loop", true),
+                                p3.srcFlag(c3, s3, inst, "hw", true),
+                                p3.srcInt(c3, s3, inst, "track", 0),
                                 on);
                         /* 当场重载这一首：不然继续用老解码链路，听起来「一模一样」 */
-                        if (player.isPlayingNow()) player.reloadCurrent();
+                        if (pl.isPlayingNow()) pl.reloadCurrent();
                     }
                     DiagLog.log("属性：自定义 FFmpeg 选项=" + on);
                 }
@@ -2068,21 +2192,21 @@ public class MainActivity extends Activity {
                             ffH.removeCallbacks(ffReload[0]);
                             ffReload[0] = null;
                         }
-                        ps.setSrcFlag(col, scene, "player", "loop", sLoop);
-                        ps.setSrcFlag(col, scene, "player", "autoActive", sAuto);
-                        ps.setSrcFlag(col, scene, "player", "hw", sHw);
-                        ps.setSrcProp(col, scene, "player", "track", String.valueOf(sTrack));
-                        ps.setSrcFlag(col, scene, "player", "ffmpegOn", sFfOn);
-                        ps.setSrcProp(col, scene, "player", "ffmpeg", sFf);
+                        ps.setSrcFlag(col, scene, inst, "loop", sLoop);
+                        ps.setSrcFlag(col, scene, inst, "autoActive", sAuto);
+                        ps.setSrcFlag(col, scene, inst, "hw", sHw);
+                        ps.setSrcProp(col, scene, inst, "track", String.valueOf(sTrack));
+                        ps.setSrcFlag(col, scene, inst, "ffmpegOn", sFfOn);
+                        ps.setSrcProp(col, scene, inst, "ffmpeg", sFf);
                         AudioBus bx = AudioBus.get();
                         bx.setOutput(src, sOut);
                         bx.setMonitor(src, sMon);
                         bx.setMuted(src, sMute);
                         bx.setGainDb(src, sGain);
                         bx.setSyncMs(src, sSync);
-                        if (player != null) {
+                        if (pl != null) {
                             playPropSync();
-                            if (player.isPlayingNow()) player.reloadCurrent();
+                            if (pl.isPlayingNow()) pl.reloadCurrent();
                         }
                         DiagLog.log("属性：" + sourceName(id) + " 取消，已还原");
                         syncViews();
@@ -2239,6 +2363,39 @@ public class MainActivity extends Activity {
         return box;
     }
 
+    /** 播放列表页顶部点一下：在这个场景的多个媒体源之间切换（OBS 里就是选中哪个源就编辑哪个） */
+    private void pickCurInst() {
+        PlaylistStore ps = PlaylistStore.get(this);
+        final String col = ps.currentName();
+        final String scene = ps.curSceneName(col);
+        final java.util.List<String> media = new java.util.ArrayList<String>();
+        for (String id : ps.sourcesOf(col, scene)) if (PlaylistStore.isMedia(id)) media.add(id);
+        if (media.size() <= 1) {
+            Toast.makeText(this, "这个场景只有一个媒体源：到「播放源」页点 + 再加一个",
+                    Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final String[] labels = new String[media.size()];
+        for (int i = 0; i < media.size(); i++) {
+            Player p = playerFor(media.get(i));
+            labels[i] = sourceName(media.get(i)) + " · " + (p == null ? 0 : p.count()) + " 首";
+        }
+        new ObsDialog(this)
+                .setTitle(L.t("srcEdit"))
+                .setItems(labels, new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int which) {
+                        curInst = media.get(which);
+                        DiagLog.log("播放列表正在编辑：" + sourceName(curInst));
+                        refreshPlayList();
+                        refreshSourcesPage();
+                        rebuildAudio();
+                        syncViews();
+                    }
+                })
+                .setNegativeButton(L.t("cancel"), null)
+                .show();
+    }
+
     /** 打开内置媒体选择器：song=true 选单曲，false 选文件夹 */
     private void pickMediaIn(boolean song) {
         try {
@@ -2259,7 +2416,7 @@ public class MainActivity extends Activity {
         PlaylistStore ps = PlaylistStore.get(this);
         String col = ps.currentName();
         String scene = ps.curSceneName(col);
-        java.util.List<String> cur = ps.tracksOf(col, scene);
+        java.util.List<String> cur = ps.tracksOf(col, scene, curInst);
         int dup = 0;
         for (String p : paths) if (cur.contains(p)) dup++;
         if (dup == 0) { commitAppend(paths, false); return; }
@@ -2286,13 +2443,14 @@ public class MainActivity extends Activity {
         PlaylistStore ps = PlaylistStore.get(this);
         String col = ps.currentName();
         String scene = ps.curSceneName(col);
-        int before = ps.tracksOf(col, scene).size();
-        int add = ps.appendTracks(col, scene, paths, allowDup);
-        java.util.List<String> after = ps.tracksOf(col, scene);
-        if (player != null && add > 0) {
+        int before = ps.tracksOf(col, scene, curInst).size();
+        int add = ps.appendTracks(col, scene, curInst, paths, allowDup);
+        java.util.List<String> after = ps.tracksOf(col, scene, curInst);
+        Player pl3 = playerFor(curInst);
+        if (pl3 != null && add > 0) {
             java.util.List<java.io.File> newly = new java.util.ArrayList<java.io.File>();
             for (int i = before; i < after.size(); i++) newly.add(new java.io.File(after.get(i)));
-            player.appendQueue(newly, true);
+            pl3.appendQueue(newly, true);
         }
         int skipped = paths.size() - add;
         Toast.makeText(this, String.format(L.t("appendDone"), add, skipped),
@@ -2388,21 +2546,24 @@ public class MainActivity extends Activity {
             DiagLog.log("播放源：麦克风启用");
             return;
         }
-        if (playerPlaying) {
-            player.pause();
-            playerPlaying = false;
-            DiagLog.log("播放源：媒体播放器停用");
-        } else if (playerHasTrack) {
-            player.resume();
-            playerPlaying = true;
-            DiagLog.log("播放源：媒体播放器启用");
+        final Player pl = playerFor(id);
+        final String nm = sourceName(id);
+        if (pl.isPlayingNow()) {
+            pl.pause();
+            DiagLog.log("播放源：" + nm + " 停用");
+        } else if (pl.count() > 0) {
+            pl.resume();
+            DiagLog.log("播放源：" + nm + " 启用");
         } else {
-            player.play(-1);
-            playerPlaying = true;
-            DiagLog.log("播放源：媒体播放器启动");
+            pl.play(-1);
+            DiagLog.log("播放源：" + nm + " 启动");
         }
-        if (playBtn != null) {
-            playBtn.setText(playerPlaying ? ("\u23f8 " + L.t("pause")) : ("\u25b6 " + L.t("play")));
+        if ("player".equals(id)) {
+            playerPlaying = pl.isPlayingNow();
+            playerHasTrack = pl.count() > 0;
+            if (playBtn != null) {
+                playBtn.setText(playerPlaying ? ("\u23f8 " + L.t("pause")) : ("\u25b6 " + L.t("play")));
+            }
         }
     }
 
@@ -2410,24 +2571,37 @@ public class MainActivity extends Activity {
     private void addSource() {
         final PlaylistStore ps = PlaylistStore.get(this);
         final String cur = ps.currentName();
-        final java.util.List<String> srcs = ps.sourcesOf(cur, ps.curSceneName(cur));
+        final String scene = ps.curSceneName(cur);
+        final java.util.List<String> srcs = ps.sourcesOf(cur, scene);
         final java.util.List<String> can = new java.util.ArrayList<String>();
-        if (!srcs.contains("player")) can.add("player");
+        /* 媒体源可以重复加：每加一次自动编号成「播放器 2」「播放器 3」 */
+        can.add("player");
         if (!srcs.contains("mic")) can.add("mic");
-        if (can.isEmpty()) {
-            Toast.makeText(this, L.t("srcAddNone"), Toast.LENGTH_SHORT).show();
-            return;
-        }
         final String[] labels = new String[can.size()];
-        for (int i = 0; i < can.size(); i++) labels[i] = sourceName(can.get(i));
+        for (int i = 0; i < can.size(); i++) {
+            String base = can.get(i);
+            if ("mic".equals(base)) { labels[i] = sourceName("mic"); continue; }
+            int slot = 1;
+            while (srcs.contains(slot == 1 ? "player" : "player#" + slot)) slot++;
+            labels[i] = slot == 1 ? L.t("srcPlayer")
+                    : L.t("srcPlayer") + " " + slot;      /* OBS 的 Media player 2 */
+        }
         new ObsDialog(this)
                 .setTitle(L.t("srcAdd"))
                 .setItems(labels, new android.content.DialogInterface.OnClickListener() {
                     @Override public void onClick(android.content.DialogInterface d, int which) {
-                        java.util.List<String> ns = ps.sourcesOf(cur);
-                        ns.add(can.get(which));
-                        ps.setSources(cur, ns);
-                        syncViews();
+                        String got = ps.addSource(cur, scene, can.get(which));
+                        if (got == null) {
+                            Toast.makeText(MainActivity.this, L.t("srcAddNone"),
+                                    Toast.LENGTH_SHORT).show();
+                            return;
+                        }
+                        if (PlaylistStore.isMedia(got)) {
+                            /* 建出这一路的播放器并继承主路的监听/输出，加完就听得到 */
+                            playerFor(got);
+                        }
+                        applyScene(cur, scene, true);
+                        DiagLog.log("源已添加：" + sourceName(got));
                     }
                 })
                 .setNegativeButton(L.t("cancel"), null)
@@ -2436,18 +2610,30 @@ public class MainActivity extends Activity {
 
     /** − ：把最后一个源从场景里移掉（播放器源不会被移掉） */
     private void removeSource() {
-        PlaylistStore ps = PlaylistStore.get(this);
-        String cur = ps.currentName();
-        java.util.List<String> srcs = ps.sourcesOf(cur);
-        for (int i = srcs.size() - 1; i >= 0; i--) {
-            if (!"player".equals(srcs.get(i))) {
-                srcs.remove(i);
-                ps.setSources(cur, srcs);
-                syncViews();
-                return;
-            }
+        final PlaylistStore ps = PlaylistStore.get(this);
+        final String cur = ps.currentName();
+        final String scene = ps.curSceneName(cur);
+        final java.util.List<String> srcs = ps.sourcesOf(cur, scene);
+        if (srcs.size() <= 1) {
+            Toast.makeText(this, L.t("srcKeepPlayer"), Toast.LENGTH_SHORT).show();
+            return;
         }
-        Toast.makeText(this, L.t("srcKeepPlayer"), Toast.LENGTH_SHORT).show();
+        final String[] labels = new String[srcs.size()];
+        for (int i = 0; i < srcs.size(); i++) labels[i] = sourceName(srcs.get(i));
+        new ObsDialog(this)
+                .setTitle(L.t("srcRemove"))
+                .setItems(labels, new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int which) {
+                        String id = srcs.get(which);
+                        ps.removeSource(cur, scene, id);
+                        Player p = players.remove(id);
+                        if (p != null) p.stop();
+                        if (id.equals(curInst)) curInst = ps.firstMediaInst(cur, scene);
+                        applyScene(cur, scene, true);
+                    }
+                })
+                .setNegativeButton(L.t("cancel"), null)
+                .show();
     }
 
     /** ↑ ↓ ：源顺序 */
@@ -2551,34 +2737,29 @@ public class MainActivity extends Activity {
         boolean switched = force || !before.equals(name);
 
         java.util.List<String> srcs = ps.sourcesOf(col, name);
-        boolean wantPl = srcs.contains("player");
+        java.util.List<String> mediaIds = new java.util.ArrayList<String>();
+        for (String id : srcs) if (PlaylistStore.isMedia(id)) mediaIds.add(id);
+        boolean wantPl = !mediaIds.isEmpty();
         boolean wantMic = srcs.contains("mic");
 
         if (switched && player != null) {
             /* 播放列表跟着场景走：这个场景有几首就是几首，空场景就把队列清空，
                绝不沿用上一个场景的队列（也不偷偷回落到曲库目录） */
             boolean wasPlaying = player.isPlayingNow();
-            java.util.List<java.io.File> files = new java.util.ArrayList<java.io.File>();
-            int lost = 0;
-            for (String p2 : ps.tracksOf(col, name)) {
-                java.io.File f = new java.io.File(p2);
-                if (!(f.isFile() && f.length() > 0)) {
-                    /* 路径失效（换卡、把文件夹挪了）就按文件名去曲库目录里再找一遍，
-                       找不到才算真丢，别让整页莫名其妙变空 */
-                    java.io.File alt = new java.io.File(cfg.playerDir(), f.getName());
-                    if (alt.isFile() && alt.length() > 0) f = alt;
-                }
-                if (f.isFile() && f.length() > 0) files.add(f);
-                else lost++;
-            }
+            /* 路径失效（换卡、把文件夹挪了）就按文件名去曲库目录里再找一遍，找不到才算真丢 */
+            java.util.List<java.io.File> files = sceneFiles(col, name,
+                    mediaIds.isEmpty() ? "player" : mediaIds.get(0));
+            int lost = Math.max(0, ps.tracksOf(col, name,
+                    mediaIds.isEmpty() ? "player" : mediaIds.get(0)).size() - files.size());
             /* 这个场景的媒体源属性先灌进去，下一次起播就按它来 */
-            boolean loopOn = ps.srcFlag(col, name, "player", "loop", true);
-            boolean hwOn = ps.srcFlag(col, name, "player", "hw", true);
-            int trk = ps.srcInt(col, name, "player", "track", 0);
+            String mainInst = mediaIds.isEmpty() ? "player" : mediaIds.get(0);
+            boolean loopOn = ps.srcFlag(col, name, mainInst, "loop", true);
+            boolean hwOn = ps.srcFlag(col, name, mainInst, "hw", true);
+            int trk = ps.srcInt(col, name, mainInst, "track", 0);
             player.applySourceProps(loopOn, hwOn, trk,
-                    ps.srcFlag(col, name, "player", "ffmpegOn", false));
-            player.setFfmpegOptions(ps.srcProp(col, name, "player", "ffmpeg", ""));
-            boolean autoActive = ps.srcFlag(col, name, "player", "autoActive", false);
+                    ps.srcFlag(col, name, mainInst, "ffmpegOn", false));
+            player.setFfmpegOptions(ps.srcProp(col, name, mainInst, "ffmpeg", ""));
+            boolean autoActive = ps.srcFlag(col, name, mainInst, "autoActive", false);
             /* 本来就在放就接着放；勾了「源激活时自动播放」也直接从头起；
                冷启动恢复队列时不要自己出声 */
             player.setQueue(files, 0, wantPl && (wasPlaying || autoActive));
@@ -2589,6 +2770,32 @@ public class MainActivity extends Activity {
             postSyncViews();
         } else if (wantPl != playerPlaying) {
             toggleSource("player");
+        }
+
+        /* 场景里另外添加的播放器实例：各自装自己的队列、各自出声（OBS 里两个媒体源同时出） */
+        if (switched && mediaIds.size() > 1) {
+            for (int k = 1; k < mediaIds.size(); k++) {
+                String inst = mediaIds.get(k);
+                Player pl = playerFor(inst);
+                java.util.List<java.io.File> files2 = sceneFiles(col, name, inst);
+                pl.applySourceProps(ps.srcFlag(col, name, inst, "loop", true),
+                        ps.srcFlag(col, name, inst, "hw", true),
+                        ps.srcInt(col, name, inst, "track", 0),
+                        ps.srcFlag(col, name, inst, "ffmpegOn", false));
+                pl.setFfmpegOptions(ps.srcProp(col, name, inst, "ffmpeg", ""));
+                boolean auto2 = ps.srcFlag(col, name, inst, "autoActive", false);
+                pl.setQueue(files2, 0, auto2 || pl.isPlayingNow());
+                DiagLog.log("场景 " + col + " / " + name + "：" + inst + " 装 " + files2.size() + " 首");
+            }
+        }
+        if (switched) {
+            java.util.List<String> dead = new java.util.ArrayList<String>();
+            for (String k2 : players.keySet()) if (!mediaIds.contains(k2)) dead.add(k2);
+            for (String k2 : dead) {
+                Player p2 = players.remove(k2);
+                if (p2 != null) p2.stop();
+                DiagLog.log("不在本场景的播放器实例已停：" + k2);
+            }
         }
 
         /* 麦克风：集合级设备 + 场景里的 mic 源，两个条件都成立才采集。
@@ -2605,6 +2812,7 @@ public class MainActivity extends Activity {
                 DiagLog.log("切到场景 " + name + "：恢复麦克风采集");
             }
         }
+        if (!mediaIds.contains(curInst)) curInst = ps.firstMediaInst(col, name);
         DiagLog.log("场景源：" + col + " / " + name + "（" + srcs + "）");
         syncViews();
     }
@@ -2820,18 +3028,21 @@ public class MainActivity extends Activity {
 
     /** 重建播放列表（曲目数变了才调，别每 500ms 都重建） */
     private void refreshPlayList() {
-        if (playList == null || playAdapter == null || player == null) return;
-        int n = player.count();
+        Player p = cur();
+        if (playList == null || playAdapter == null || p == null) return;
+        int n = p.count();
         java.util.List<String> rows = new java.util.ArrayList<String>(n);
         for (int i = 0; i < n; i++)
-            rows.add((i + 1) + ".  " + player.trackName(i));
-        playAdapter.setRows(rows, player.index());
+            rows.add((i + 1) + ".  " + p.trackName(i));
+        playAdapter.setRows(rows, p.index());
         if (listTitle != null) {
-            /* 选项卡已经写着「播放列表」，这里报数量 + 当前集合 / 当前场景 */
+            /* 选项卡已经写着「播放列表」，这里报数量 + 集合 / 场景 / 正在编辑哪个媒体源 */
             PlaylistStore ps = PlaylistStore.get(this);
             String col = ps.currentName();
+            String inst = PlaylistStore.instSlot(curInst) <= 1 ? ""
+                    : " · " + L.t("srcEdit") + " " + sourceName(curInst);
             listTitle.setText(String.format(L.t("listCountFmt"), n,
-                    col + " / " + ps.curSceneName(col)));
+                    col + " / " + ps.curSceneName(col) + inst));
         }
     }
 
@@ -2913,12 +3124,12 @@ public class MainActivity extends Activity {
                         Toast.LENGTH_SHORT).show();
                 return;
             }
-            player.setQueue(list, 0, true, "（M3U8 播放列表）");
+            cur().setQueue(list, 0, true, "（M3U8 播放列表）");
             /* 播放列表是挂在场景上的：导入的东西必须落到当前集合的当前场景，
                否则一切场景/一重启就跟没导入过一样 */
             PlaylistStore psImp = PlaylistStore.get(this);
             psImp.replaceTracks(psImp.currentName(),
-                    psImp.curSceneName(psImp.currentName()), list);
+                    psImp.curSceneName(psImp.currentName()), curInst, list);
             postSyncViews();
             DiagLog.log("M3U8 导入：" + list.size() + " 首，已开始播放");
             Toast.makeText(this, String.format(L.t("importedFmt"), list.size()),
@@ -2932,7 +3143,7 @@ public class MainActivity extends Activity {
     /** 导出当前队列为 m3u8（Audacious / VLC 可直接打开） */
     private void doM3uExport(android.net.Uri uri) {
         try {
-            java.util.List<java.io.File> list = player.queue();
+            java.util.List<java.io.File> list = cur().queue();
             java.io.OutputStream out = getContentResolver().openOutputStream(uri);
             if (out == null) throw new java.io.IOException("openOutputStream 返回空");
             java.io.OutputStreamWriter w = new java.io.OutputStreamWriter(out, "UTF-8");

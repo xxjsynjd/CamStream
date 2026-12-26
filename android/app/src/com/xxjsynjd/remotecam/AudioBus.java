@@ -22,7 +22,8 @@ public final class AudioBus {
 
     public static final int MIC = 0;
     public static final int PLAYER = 1;
-    public static final int SRC_COUNT = 2;
+    /** 通道数：0 麦克风，1 主播放器，2 起是同一个场景里再添加的播放器实例 */
+    public static final int SRC_COUNT = 8;
 
     public static final int RATE = 48000;
     public static final int CH = 2;
@@ -57,14 +58,16 @@ public final class AudioBus {
 
     /* ---------------- 状态 ---------------- */
 
-    private final boolean[] outOn = {true, true};
-    private final boolean[] monOn = {false, false};
-    private final boolean[] muted = {false, false};
-    private final float[] gainDb = {0f, 0f};
+    private final boolean[] outOn = new boolean[SRC_COUNT];
+    private final boolean[] monOn = new boolean[SRC_COUNT];
+    private final boolean[] muted = new boolean[SRC_COUNT];
+    private final float[] gainDb = new float[SRC_COUNT];
     /* 混音器轨道状态：隐藏（不占位置）/ 锁定音量（推子和面板都不许改） */
-    private final boolean[] hid = {false, false};
-    private final boolean[] lock = {false, false};
-    private final int[] syncMs = {0, 0};
+    private final boolean[] hid = new boolean[SRC_COUNT];
+    private final boolean[] lock = new boolean[SRC_COUNT];
+    private final int[] syncMs = new int[SRC_COUNT];
+    /** 每路的显示名：麦克风 / 播放器 / 播放器 2 …（OBS 混音器就是这么标） */
+    private final String[] names = new String[SRC_COUNT];
 
     private SharedPreferences prefs;
 
@@ -87,7 +90,10 @@ public final class AudioBus {
             curPeakDb[i] = dispPeakDb[i] = dispHoldDb[i] = MIN_DB;
             curMagDb[i] = dispMagDb[i] = dispInputHoldDb[i] = MIN_DB;
         }
-        for (int i = 0; i < SRC_COUNT; i++) clipAt[i] = -100000L;
+        for (int i = 0; i < SRC_COUNT; i++) {
+            clipAt[i] = -100000L;
+            outOn[i] = true;
+        }
     }
 
     private void attach(Context ctx) {
@@ -157,7 +163,7 @@ public final class AudioBus {
         if (on) {
             monRing[src].clear();   /* 别把刚开之前攒的旧音频倒出来 */
             startMonitor();
-        } else if (!monOn[MIC] && !monOn[PLAYER]) {
+        } else if (!anyMonitorOn()) {
             stopMonitor();
         }
         DiagLog.log("音频总线：" + nameOf(src) + " 监听模式 " + (on ? "开" : "关"));
@@ -206,7 +212,26 @@ public final class AudioBus {
     }
 
     public static String nameOf(int src) {
-        return src == MIC ? "麦克风" : "播放器";
+        AudioBus b = inst;
+        if (b != null) {
+            String n = b.names[src];
+            if (n != null && n.length() > 0) return n;
+        }
+        return src == MIC ? "麦克风" : (src == PLAYER ? "播放器" : "播放器 " + (src));
+    }
+
+    /** 给某一路起名（混音器、属性页、日志都用它） */
+    public void setSrcName(int src, String name) {
+        if (src < 0 || src >= SRC_COUNT) return;
+        names[src] = name == null ? "" : name;
+    }
+
+    public String srcName(int src) { return nameOf(src); }
+
+    /** 有没有任何一路开着监听（用来决定混音线程要不要跑） */
+    public boolean anyMonitorOn() {
+        for (int i = 0; i < SRC_COUNT; i++) if (monOn[i]) return true;
+        return false;
     }
 
     /* ---------------- 采样入口：Mic / Pcm 的解码线程调 ---------------- */
@@ -447,9 +472,10 @@ public final class AudioBus {
 
     /** 暂停/跳转时调：清掉环里和 AudioTrack 里还没播出去的，立刻安静 */
     public void flushMonitor() {
-        monRing[0].clear();
-        monRing[1].clear();
-        for (int i = 0; i < SRC_COUNT; i++) lastSrc[i] = null;
+        for (int i = 0; i < SRC_COUNT; i++) {
+            monRing[i].clear();
+            lastSrc[i] = null;
+        }
         AudioTrack t = track;
         if (t != null) {
             try {
@@ -458,6 +484,15 @@ public final class AudioBus {
                 t.play();
             } catch (Throwable ignored) { }
         }
+    }
+
+    /**
+     * 只清这一路（多实例同时出声时用）：别的一路正在放，
+     * 一路暂停就把整个 AudioTrack flush 掉，会听见另一路「咔」一下。
+     */
+    public void flushMonitor(int src) {
+        monRing[src].clear();
+        lastSrc[src] = null;
     }
 
     private synchronized void stopMonitor() {

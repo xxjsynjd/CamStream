@@ -228,6 +228,8 @@ public final class L {
         M.put("plTabSources", new String[]{"播放源","Sources",null,null,null,null,null,null});
         M.put("srcPlayer", new String[]{"媒体播放器","Media player",null,null,null,null,null,null});
         M.put("srcMic", new String[]{"麦克风","Microphone",null,null,null,null,null,null});
+        M.put("srcRemove", new String[]{"移除哪个源","Remove which source","Какой источник убрать","Retirer quelle source","どのソースを削除","Welche Quelle entfernen","Quitar qué fuente","Remover qual fonte"});
+        M.put("srcEdit", new String[]{"正在编辑","Editing","Редактируется","En cours d'édition","編集中","In Bearbeitung","Editando","Editando"});
         M.put("srcAdd", new String[]{"添加源","Add source",null,null,null,null,null,null});
         M.put("srcAddNone", new String[]{"所有源都已经在这个场景里了","Every source is already in this scene",null,null,null,null,null,null});
         M.put("srcKeepPlayer", new String[]{"播放器源不能移除，至少要留一个源","The player source stays — a scene needs at least one source",null,null,null,null,null,null});

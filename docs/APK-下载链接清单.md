@@ -1,20 +1,22 @@
 # CamStream APK 全量完整链接
 
 仓库：https://github.com/xxjsynjd/CamStream
-最新 Release：https://github.com/xxjsynjd/CamStream/releases/tag/v1.7.59
+最新 Release：https://github.com/xxjsynjd/CamStream/releases/tag/v1.7.61
 
-## 最新版（1.7.59 / 162，targetSdk 28 + 完整内置 ffmpeg）
+## 最新版（1.7.61 / 164）
 
-- Release 直下：https://github.com/xxjsynjd/CamStream/releases/download/v1.7.59/CamStream-APP-1.7.59.apk
-- 仓库内直链：https://raw.githubusercontent.com/xxjsynjd/CamStream/main/dist/CamStream-APP-1.7.59.apk
+- Release 直下：https://github.com/xxjsynjd/CamStream/releases/download/v1.7.61/CamStream-APP-1.7.61.apk
+- 仓库内直链：https://raw.githubusercontent.com/xxjsynjd/CamStream/main/dist/CamStream-APP-1.7.61.apk
 - 内置 ffmpeg 单独取用：https://github.com/xxjsynjd/CamStream/releases/tag/v1.7.57
 
 > raw 链接点开即下载；blob 链接是 GitHub 文件页，右上角 Download raw file 也能下。
 
-## 全部 55 个 APK（按版本从新到旧）
+## 全部 57 个 APK（按版本从新到旧）
 
 | 版本 | 文件 | 下载（完整链接） |
 |---|---|---|
+| 1.7.61 | CamStream-APP-1.7.61.apk（10118 KB） | [raw](https://raw.githubusercontent.com/xxjsynjd/CamStream/main/dist/CamStream-APP-1.7.61.apk) · [页面](https://github.com/xxjsynjd/CamStream/blob/main/dist/CamStream-APP-1.7.61.apk) |
+| 1.7.60 | CamStream-APP-1.7.60.apk（10114 KB） | [raw](https://raw.githubusercontent.com/xxjsynjd/CamStream/main/dist/CamStream-APP-1.7.60.apk) · [页面](https://github.com/xxjsynjd/CamStream/blob/main/dist/CamStream-APP-1.7.60.apk) |
 | 1.7.59 | CamStream-APP-1.7.59.apk（10106 KB） | [raw](https://raw.githubusercontent.com/xxjsynjd/CamStream/main/dist/CamStream-APP-1.7.59.apk) · [页面](https://github.com/xxjsynjd/CamStream/blob/main/dist/CamStream-APP-1.7.59.apk) |
 | 1.7.58 | CamStream-APP-1.7.58.apk（10106 KB） | [raw](https://raw.githubusercontent.com/xxjsynjd/CamStream/main/dist/CamStream-APP-1.7.58.apk) · [页面](https://github.com/xxjsynjd/CamStream/blob/main/dist/CamStream-APP-1.7.58.apk) |
 | 1.7.57 | CamStream-APP-1.7.57.apk（10106 KB） | [raw](https://raw.githubusercontent.com/xxjsynjd/CamStream/main/dist/CamStream-APP-1.7.57.apk) · [页面](https://github.com/xxjsynjd/CamStream/blob/main/dist/CamStream-APP-1.7.57.apk) |

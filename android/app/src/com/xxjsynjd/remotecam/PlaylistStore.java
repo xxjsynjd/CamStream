@@ -41,7 +41,55 @@ public final class PlaylistStore {
         /** 源的属性表（OBS 右键 → 属性 里那些）：键写成 "src.key"，比如 player.loop */
         public final java.util.LinkedHashMap<String, String> props =
                 new java.util.LinkedHashMap<String, String>();
+        /**
+         * 每个媒体源实例自己的播放列表：键是实例 id（player / player#2 / player#3…）。
+         * OBS 里播放列表本来就属于媒体源，一个场景里放两个媒体源就是两份列表。
+         */
+        public final java.util.LinkedHashMap<String, List<String>> instTracks =
+                new java.util.LinkedHashMap<String, List<String>>();
         public Scene(String n) { name = n; }
+
+        /** 这个实例的曲目；没有就建一个空的 */
+        public List<String> tracksFor(String inst) {
+            List<String> l = instTracks.get(inst);
+            if (l == null) { l = new ArrayList<String>(); instTracks.put(inst, l); }
+            return l;
+        }
+    }
+
+    /* ---------------- 源实例 id ---------------- */
+
+    /** 媒体源实例：player、player#2、player#3…（#n 就是 OBS 里的「Media player n」） */
+    public static boolean isMedia(String instId) {
+        return instId != null && instId.startsWith("player");
+    }
+
+    public static String instBase(String instId) {
+        if (instId == null) return "";
+        int i = instId.indexOf('#');
+        return i < 0 ? instId : instId.substring(0, i);
+    }
+
+    /** 实例序号：player=1、player#2=2…（麦克风恒为 1） */
+    public static int instSlot(String instId) {
+        if (instId == null) return 1;
+        int i = instId.indexOf('#');
+        if (i < 0) return 1;
+        try { return Integer.parseInt(instId.substring(i + 1)); } catch (Throwable t) { return 1; }
+    }
+
+    /** 实例显示名：播放器 / 播放器 2 … 与 OBS 媒体源「Media player 2」一个意思 */
+    public static String instLabel(String instId, String baseLabel) {
+        int n = instSlot(instId);
+        return n <= 1 ? baseLabel : baseLabel + " " + n;
+    }
+
+    /** 实例占哪一路音频总线：麦克风 0、主播放器 1、后面依次 2、3…（最多到 SRC_COUNT-1） */
+    public static int busOf(String instId) {
+        if (instId == null || instId.equals("mic")) return AudioBus.MIC;
+        int s = 1 + (instSlot(instId) - 1);
+        if (s >= AudioBus.SRC_COUNT) s = AudioBus.SRC_COUNT - 1;
+        return s;
     }
 
     public static final class Set {
@@ -115,6 +163,28 @@ public final class PlaylistStore {
                             String p = sts.optString(m, "");
                             if (p.length() > 0) sc.tracks.add(p);
                         }
+                        JSONArray itArr = so.optJSONArray("instTrackKeys");
+                        JSONObject itObj = so.optJSONObject("instTracks");
+                        if (itArr != null && itObj != null) {
+                            for (int m = 0; m < itArr.length(); m++) {
+                                String iid = itArr.optString(m, "");
+                                if (iid.length() == 0) continue;
+                                JSONArray list = itObj.optJSONArray(iid);
+                                List<String> l = new ArrayList<String>();
+                                if (list != null) for (int q = 0; q < list.length(); q++) {
+                                    String pp2 = list.optString(q, "");
+                                    if (pp2.length() > 0) l.add(pp2);
+                                }
+                                sc.instTracks.put(iid, l);
+                            }
+                        }
+                        if (!sc.instTracks.containsKey("player")) {
+                            sc.instTracks.put("player", new ArrayList<String>(sc.tracks));
+                        }
+                        for (String sid : sc.sources) {
+                            if (isMedia(sid) && !sc.instTracks.containsKey(sid))
+                                sc.instTracks.put(sid, new ArrayList<String>());
+                        }
                         JSONObject pr = so.optJSONObject("props");
                         if (pr != null) {
                             java.util.Iterator<String> it = pr.keys();
@@ -183,9 +253,22 @@ public final class PlaylistStore {
                     JSONArray ss = new JSONArray();
                     for (String id : sc.sources) ss.put(id);
                     sco.put("sources", ss);
+                    /* 主实例的列表同时镜像进 tracks（旧版本读得到） */
+                    List<String> main = sc.instTracks.get("player");
+                    if (main == null) main = sc.tracks;
                     JSONArray sts = new JSONArray();
-                    for (String p : sc.tracks) sts.put(p);
+                    for (String p : main) sts.put(p);
                     sco.put("tracks", sts);
+                    JSONObject itObj = new JSONObject();
+                    JSONArray itKeys = new JSONArray();
+                    for (String iid : sc.instTracks.keySet()) {
+                        itKeys.put(iid);
+                        JSONArray one = new JSONArray();
+                        for (String p : sc.instTracks.get(iid)) one.put(p);
+                        itObj.put(iid, one);
+                    }
+                    sco.put("instTracks", itObj);
+                    sco.put("instTrackKeys", itKeys);
                     JSONObject pro = new JSONObject();
                     for (String k : sc.props.keySet()) pro.put(k, sc.props.get(k));
                     sco.put("props", pro);
@@ -325,6 +408,117 @@ public final class PlaylistStore {
             for (File f : files) sc.tracks.add(f.getAbsolutePath());
         save();
         return true;
+    }
+
+    /** 指定实例的播放列表 */
+    public synchronized List<String> tracksOf(String col, String scene, String inst) {
+        load();
+        int i = indexOf(col);
+        if (i < 0) return new ArrayList<String>();
+        Scene sc = sets.get(i).scene(scene);
+        if (sc == null) return new ArrayList<String>();
+        List<String> l = sc.instTracks.get(inst);
+        if (l == null) {
+            if ("player".equals(inst)) return new ArrayList<String>(sc.tracks);
+            return new ArrayList<String>();
+        }
+        return new ArrayList<String>(l);
+    }
+
+    /** 往某个实例的播放列表尾部追加 */
+    public synchronized int appendTracks(String col, String scene, String inst,
+                                        List<String> paths, boolean allowDup) {
+        load();
+        int i = indexOf(col);
+        if (i < 0 || paths == null) return 0;
+        Scene sc = sets.get(i).scene(scene);
+        if (sc == null) return 0;
+        List<String> list = sc.tracksFor(inst);
+        int add = 0;
+        for (String p : paths) {
+            if (p == null || p.length() == 0) continue;
+            if (!allowDup && list.contains(p)) continue;
+            list.add(p);
+            add++;
+        }
+        if ("player".equals(inst)) {
+            sc.tracks.clear();
+            sc.tracks.addAll(list);
+        }
+        if (add > 0) save();
+        DiagLog.log("播放列表追加：" + add + " 首 → " + col + " / " + scene + " / " + inst
+                + "（共 " + list.size() + "）");
+        return add;
+    }
+
+    /** 换掉某个实例的整条播放列表 */
+    public synchronized boolean replaceTracks(String col, String scene, String inst,
+                                              List<File> files) {
+        load();
+        int i = indexOf(col);
+        if (i < 0) return false;
+        Scene sc = sets.get(i).scene(scene);
+        if (sc == null) return false;
+        List<String> list = sc.tracksFor(inst);
+        list.clear();
+        if (files != null) for (File f : files) list.add(f.getAbsolutePath());
+        if ("player".equals(inst)) {
+            sc.tracks.clear();
+            sc.tracks.addAll(list);
+        }
+        save();
+        return true;
+    }
+
+    /**
+     * 再添加一个源实例（同一个源可以重复加）：
+     * 媒体源按 player → player#2 → player#3 编号，麦克风只有一路、不允许重复。
+     * 返回新实例 id，加不了返回 null。
+     */
+    public synchronized String addSource(String col, String scene, String base) {
+        load();
+        int i = indexOf(col);
+        if (i < 0) return null;
+        Scene sc = sets.get(i).scene(scene);
+        if (sc == null) return null;
+        if ("mic".equals(base)) {
+            if (sc.sources.contains("mic")) return null;      /* 只有一个麦克风 */
+            sc.sources.add("mic");
+            save();
+            DiagLog.log("源已添加：mic → " + col + " / " + scene);
+            return "mic";
+        }
+        int slot = 1;
+        while (sc.sources.contains("player" + (slot == 1 ? "" : "#" + slot))) slot++;
+        String id = slot == 1 ? "player" : "player#" + slot;
+        sc.sources.add(id);
+        if (!sc.instTracks.containsKey(id)) sc.instTracks.put(id, new ArrayList<String>());
+        save();
+        DiagLog.log("源已添加：" + id + " → " + col + " / " + scene);
+        return id;
+    }
+
+    /** 从一个场景里拿掉某个源实例，顺手清掉它的属性与曲目 */
+    public synchronized boolean removeSource(String col, String scene, String inst) {
+        load();
+        int i = indexOf(col);
+        if (i < 0) return false;
+        Scene sc = sets.get(i).scene(scene);
+        if (sc == null) return false;
+        if (!sc.sources.remove(inst)) return false;
+        sc.instTracks.remove(inst);
+        List<String> del = new ArrayList<String>();
+        for (String k : sc.props.keySet()) if (k.startsWith(inst + ".")) del.add(k);
+        for (String k : del) sc.props.remove(k);
+        save();
+        DiagLog.log("源已移除：" + inst + " ← " + col + " / " + scene);
+        return true;
+    }
+
+    /** 当前场景里第一个媒体源实例（进度条、上一首下一首跟着它） */
+    public synchronized String firstMediaInst(String col, String scene) {
+        for (String id : sourcesOf(col, scene)) if (isMedia(id)) return id;
+        return "player";
     }
 
     /** 往指定场景的播放列表尾部追加：返回真正加进去的条数（已存在的算重复，看 allowDup） */

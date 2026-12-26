@@ -27,6 +27,10 @@ import android.widget.TextView;
  */
 public final class AudioAdvancedPanel {
 
+    /** 当前场景实际挂着的通道（主界面每次刷新前灌进来），混音器只列这些 */
+    public static int[] active = { AudioBus.MIC, AudioBus.PLAYER };
+
+
     private AudioAdvancedPanel() { }
 
     public static void show(final Activity act, final Runnable onChange) {
@@ -115,7 +119,7 @@ public final class AudioAdvancedPanel {
         box.setOrientation(LinearLayout.VERTICAL);
 
         TextView name = new TextView(act);
-        name.setText(src == AudioBus.MIC ? L.t("srcMic") : L.t("srcPlayer"));
+        name.setText(bus.srcName(src));
         name.setTextColor(PanelKit.TEXT);
         name.setTextSize(14);
         box.addView(name);

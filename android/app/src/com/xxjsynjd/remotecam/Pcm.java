@@ -52,6 +52,9 @@ public class Pcm {
     /** 当前 ffmpeg 进程：seek / 切歌时要 destroy 一下，否则 read 卡在管道上不返回 */
     private volatile Process proc;
 
+    /** 这条 Pcm 挂音频总线哪一路：麦克风 0、主播放器 1、再添加的实例 2… */
+    private int src = AudioBus.PLAYER;
+
     public Pcm(File f, Runnable eofCallback) {
         this(f, eofCallback, 0, true);
     }
@@ -68,6 +71,12 @@ public class Pcm {
         preferHw = hw;
         fctx = c;
         ffOpts = ffmpegOpts == null ? "" : ffmpegOpts.trim();
+    }
+
+    public Pcm(File f, Runnable eofCallback, int trackIdx, boolean hw,
+               android.content.Context c, String ffmpegOpts, int busSrc) {
+        this(f, eofCallback, trackIdx, hw, c, ffmpegOpts);
+        src = busSrc;
     }
 
     public void start() {
@@ -95,12 +104,12 @@ public class Pcm {
            不清的话听感就是「按了暂停还拖着尾音」 */
         if (p) {
             try {
-                AudioBus.get().setSrcSilent(AudioBus.PLAYER, true);
-                AudioBus.get().flushMonitor();
+                AudioBus.get().setSrcSilent(src, true);
+                AudioBus.get().flushMonitor(src);
             } catch (Throwable ignored) { }
             synchronized (this) { q.clear(); qFrames = 0; }
         } else {
-            try { AudioBus.get().setSrcSilent(AudioBus.PLAYER, false); } catch (Throwable ignored) { }
+            try { AudioBus.get().setSrcSilent(src, false); } catch (Throwable ignored) { }
             wakeT0 = -1;                 /* 恢复时重算时基，见 loop 里 */
         }
     }
@@ -112,7 +121,7 @@ public class Pcm {
         seekReq = Math.max(0, ms);
         Process p0 = proc;
         if (p0 != null) { try { p0.destroy(); } catch (Throwable ignored) { } }
-        try { AudioBus.get().flushMonitor(); } catch (Throwable ignored) { }
+        try { AudioBus.get().flushMonitor(src); } catch (Throwable ignored) { }
     }
     public long posMs() { return posMs; }
     public long durMs() { return durMs; }
@@ -350,7 +359,7 @@ public class Pcm {
                             if (out.length > 0) {
                                 applyVol(out);
                                 /* 进音频总线：电平表 + 监听环（音量滑块之后，跟 OBS 的 post-fader 一致） */
-                                AudioBus.get().tap(AudioBus.PLAYER, out, out.length);
+                                AudioBus.get().tap(src, out, out.length);
                                 push(out);
                                 framesOut += out.length / CH;
                                 /* 早前漏了 baseMs：seek 过之后这里从 0 重新数，
@@ -456,7 +465,7 @@ public class Pcm {
                 java.nio.ByteBuffer.wrap(buf, 0, usable).order(ByteOrder.LITTLE_ENDIAN)
                         .asShortBuffer().get(s);
                 applyVol(s);
-                AudioBus.get().tap(AudioBus.PLAYER, s, s.length);
+                AudioBus.get().tap(src, s, s.length);
                 push(s);
                 framesOut += s.length / CH;
                 posMs = startMs + framesOut * 1000L / RATE;
