@@ -255,6 +255,7 @@ public final class L {
         M.put("recOff", new String[]{"已停用","Off",null,null,null,null,null,null});
         M.put("listCountFmt", new String[]{"%d 首 · 集合：%s","%d track(s) · set: %s",null,null,null,null,null,null});
         M.put("trackCountFmt", new String[]{"%d 首","%d track(s)",null,null,null,null,null,null});
+        M.put("privacyOpenWeb", new String[]{"在浏览器打开","Open in browser",null,null,null,null,null,null});
         M.put("privacyPolicy", new String[]{"隐私政策","Privacy Policy",null,null,null,null,null,null});
         M.put("privacyBody", new String[]{
                 "使用前请阅读以下要点，完整条款点下方链接：\n\n"

@@ -134,6 +134,19 @@ public class MainActivity extends Activity {
         sub.setPadding(0, pad / 2, 0, pad);
         root.addView(sub);
 
+        /* 隐私政策入口放在最上面一行：渠道检查的是「APP 界面里有没有、能不能点」，
+           放在页面最底部要滚半天，审核和用户都可能翻不到 */
+        TextView privTop = new TextView(this);
+        privTop.setText(L.t("privacyPolicy") + "  \u203A");
+        privTop.setTextSize(12);
+        privTop.setTextColor(Color.parseColor("#8FD8FF"));
+        privTop.setPadding(0, 0, 0, pad / 2);
+        privTop.setClickable(true);
+        privTop.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { Privacy.openUrl(MainActivity.this); }
+        });
+        root.addView(privTop);
+
         status = new TextView(this);
         status.setTextColor(Color.parseColor("#6EE7A8"));
         status.setTextSize(15);
@@ -646,8 +659,9 @@ public class MainActivity extends Activity {
                 (int) (getResources().getDisplayMetrics().density * 2),
                 (int) (getResources().getDisplayMetrics().density * 4), pad);
         privUrl.setClickable(true);
+        /* 这一行摆的就是网址本身，点它按用户预期直接跳浏览器 */
         privUrl.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { Privacy.openUrl(MainActivity.this); }
+            @Override public void onClick(View v) { Privacy.openInBrowser(MainActivity.this); }
         });
         root.addView(privUrl);
 

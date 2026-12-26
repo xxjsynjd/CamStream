@@ -118,9 +118,9 @@ public final class Privacy {
     }
 
     /**
-     * 打开隐私政策。渠道（vivo）的要求是「必须在 APP 自己的界面里能看到」，
-     * 所以这里直接在应用内弹全文（WebView 读 APK 内 assets/privacy.html），
-     * 不跳外部浏览器；只有应用内展示失败时才退回浏览器兜底。
+     * 打开隐私政策：直接在应用内弹全文（WebView 读 APK 内 assets/privacy.html）。
+     * 渠道考核「APP 界面里能不能看到」，所以默认走应用内；想看网页版的，
+     * 全文弹窗里有「在浏览器打开」，界面底部那行网址点下去也是直接跳浏览器。
      */
     public static void openUrl(final Activity act) {
         try {
@@ -136,7 +136,19 @@ public final class Privacy {
         }
     }
 
-    /** 隐私政策全文：读 APK 内 assets/privacy.html，离线也能看（openUrl 的兜底） */
+    /** 直接跳浏览器打开公网隐私政策页（渠道允许跳转；打不开就退回应用内全文） */
+    public static void openInBrowser(final Activity act) {
+        try {
+            Intent it = new Intent(Intent.ACTION_VIEW, Uri.parse(URL));
+            it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            act.startActivity(it);
+        } catch (Throwable t) {
+            DiagLog.log("隐私政策：打不开浏览器，改用内置正文 " + t);
+            showFullText(act);
+        }
+    }
+
+    /** 隐私政策全文：读 APK 内 assets/privacy.html，离线也能看 */
     public static void showFullText(final Activity act) {
         final float dp = act.getResources().getDisplayMetrics().density;
         int pad = (int) (dp * 12);
@@ -180,10 +192,29 @@ public final class Privacy {
             @Override public void onClick(View v) { dlg.dismiss(); }
         });
 
+        TextView web = new TextView(act);
+        web.setText(L.t("privacyOpenWeb"));
+        web.setTextColor(PanelKit.TEXT_MUTED);
+        web.setTextSize(13);
+        web.setGravity(Gravity.CENTER);
+        web.setPadding((int) (dp * 22), (int) (dp * 9), (int) (dp * 22), (int) (dp * 9));
+        web.setBackground(PanelKit.buttonBg(dp));
+        web.setClickable(true);
+        web.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                dlg.dismiss();
+                openInBrowser(act);
+            }
+        });
+
         LinearLayout row = new LinearLayout(act);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.END);
         row.setPadding(0, (int) (dp * 10), 0, 0);
+        LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        wlp.rightMargin = (int) (dp * 8);
+        row.addView(web, wlp);
         row.addView(close);
         panel.addView(row);
 
