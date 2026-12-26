@@ -636,6 +636,21 @@ public class MainActivity extends Activity {
         });
         root.addView(privBtn);
 
+        /* 光有按钮不够：渠道审核要看到「可点击的隐私政策链接」本身，
+           所以把公网地址原样摆一行出来，点这条字也是打开同一个页面 */
+        TextView privUrl = new TextView(this);
+        privUrl.setText(Privacy.URL);
+        privUrl.setTextSize(10);
+        privUrl.setTextColor(Color.parseColor("#8FD8FF"));
+        privUrl.setPadding((int) (getResources().getDisplayMetrics().density * 4),
+                (int) (getResources().getDisplayMetrics().density * 2),
+                (int) (getResources().getDisplayMetrics().density * 4), pad);
+        privUrl.setClickable(true);
+        privUrl.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { Privacy.openUrl(MainActivity.this); }
+        });
+        root.addView(privUrl);
+
         // 后台弹窗需要「显示在其他应用上层」，否则系统会把授权对话框静默丢掉
         if (Build.VERSION.SDK_INT >= 23) {
             Button popupBtn = new Button(this);
