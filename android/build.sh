@@ -45,7 +45,7 @@ echo "==> 2/6 链接资源与清单"
   -A "$APP/assets" \
   --java "$WORK/gen" \
   --min-sdk-version 21 \
-  --target-sdk-version 34 \
+  --target-sdk-version 28 \
   --auto-add-overlay \
   $RES_ARG
 
