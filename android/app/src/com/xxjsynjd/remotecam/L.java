@@ -74,7 +74,11 @@ public final class L {
         M.put("propTrackItemFmt", new String[]{"音轨 %d","Track %d",null,null,null,null,null,null});
         M.put("propSceneTracksFmt", new String[]{"本场景曲目：%1$d 首 · %2$s","Tracks in this scene: %1$d · %2$s",null,null,null,null,null,null});
         M.put("propFfmpeg", new String[]{"使用下列 FFmpeg 选项","Use custom FFmpeg options",null,null,null,null,null,null});
-        M.put("propFfmpegHint", new String[]{"手机端不执行这些参数，只随源配置保存，并通过 /api/player/list 的 ffmpeg 字段交给 OBS 插件。","The phone does not execute these; they are stored with the source and exposed as the ffmpeg field of /api/player/list for the OBS plugin.",null,null,null,null,null,null});
+        M.put("propFfmpegHint", new String[]{"勾上后手机端用内置 ffmpeg 真执行这些参数（同 Termux 的做法：可执行文件放 APK 的 lib 目录，用 ProcessBuilder 起进程），解出来的 48 kHz 双声道 PCM 直接进播放与推流链路。","When enabled the phone really runs these options with the bundled ffmpeg (same idea as Termux: the binary ships inside the APK lib dir and is started with ProcessBuilder); the decoded 48 kHz stereo PCM goes straight into playback and streaming.",null,null,null,null,null,null});
+        M.put("propFfmpegReady", new String[]{"内置 FFmpeg 可用","Bundled FFmpeg available",null,null,null,null,null,null});
+        M.put("propFfmpegMissing", new String[]{"本安装包未带内置 FFmpeg，选项只会保存并交给插件","This build has no bundled FFmpeg; options are only stored and passed to the plugin",null,null,null,null,null,null});
+        M.put("propFfmpegEngine", new String[]{"引擎","Engine",null,null,null,null,null,null});
+        M.put("propFfmpegBroken", new String[]{"内置 FFmpeg 存在但无法执行（系统拒绝 exec）","Bundled FFmpeg is present but cannot be executed (exec denied)",null,null,null,null,null,null});
         M.put("micOffDesc", new String[]{"采集未开启（打开麦克风源后这里显示实际设备参数）","Capture is off — enable the mic source to see the actual device parameters",null,null,null,null,null,null});
         M.put("qssLoad", new String[]{"加载 OBS QSS 样式表","Load OBS QSS theme",null,null,null,null,null,null});
         M.put("qssClear", new String[]{"恢复默认样式","Reset to default theme",null,null,null,null,null,null});

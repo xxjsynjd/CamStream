@@ -15,3 +15,11 @@ obs-plugin/winbuild/rc.o
 # 签名密钥（不入库）
 android/app/assets/server.p12
 android/camstream.keystore
+
+# 内置 ffmpeg：源码与中间产物不入库，只留编译脚本和编好的二进制
+tools/ffmpeg/ffmpeg-7.1/
+tools/ffmpeg/ffmpeg-7.1.tar.xz
+tools/ffmpeg/build.log
+tools/ffmpeg/out/lib
+tools/ffmpeg/out/include
+tools/ffmpeg/out/share

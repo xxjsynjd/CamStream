@@ -1906,12 +1906,19 @@ public class MainActivity extends Activity {
                 @Override public void onTextChanged(CharSequence cs, int a2, int b2, int c2) { }
             });
 
+            boolean ffHas = Ffmpeg.available(this);
+            String ffVer = ffHas ? Ffmpeg.version(this) : "";
+            final boolean ffOk = ffHas && ffVer.length() > 0;
             final android.widget.CheckBox ffOn = new android.widget.CheckBox(this);
             ffOn.setText(L.t("propFfmpeg"));
             ffOn.setTextColor(Color.parseColor("#DDDDDD"));
             ffOn.setTextSize(13);
             ffOn.setChecked(ps.srcFlag(col, scene, "player", "ffmpegOn", false));
             PanelKit.obsCheck(ffOn, dp);
+            if (!ffOk) {
+                ffOn.setEnabled(false);
+                ff.setEnabled(false);
+            }
             ffOn.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
                 @Override public void onCheckedChanged(android.widget.CompoundButton b, boolean on) {
                     ff.setEnabled(on);
@@ -1919,6 +1926,14 @@ public class MainActivity extends Activity {
                     String c3 = p3.currentName();
                     String s3 = p3.curSceneName(c3);
                     p3.setSrcFlag(c3, s3, "player", "ffmpegOn", on);
+                    if (player != null) {
+                        /* 立刻生效：下一次起播就走（或不走）内置 ffmpeg */
+                        player.applySourceProps(
+                                p3.srcFlag(c3, s3, "player", "loop", true),
+                                p3.srcFlag(c3, s3, "player", "hw", true),
+                                p3.srcInt(c3, s3, "player", "track", 0),
+                                on);
+                    }
                     DiagLog.log("属性：自定义 FFmpeg 选项=" + on);
                 }
             });
@@ -1933,6 +1948,23 @@ public class MainActivity extends Activity {
             ffHint.setTextSize(10);
             ffHint.setPadding(0, (int) (dp * 6), 0, 0);
             box.addView(ffHint);
+
+            /* 引擎状态：跟 OBS 属性页底部那行提示等价，告诉用户这串参数到底谁在跑 */
+            TextView ffState = new TextView(this);
+            if (ffOk) {
+                ffState.setText(L.t("propFfmpegEngine") + "：" + ffVer);
+                ffState.setTextColor(PanelKit.TEXT_MUTED);
+            } else if (ffHas) {
+                /* 文件在但跑不起来：多半是 exec 被系统拒了，得让用户看见 */
+                ffState.setText("⚠ " + L.t("propFfmpegBroken"));
+                ffState.setTextColor(PanelKit.PRIMARY);
+            } else {
+                ffState.setText("⚠ " + L.t("propFfmpegMissing"));
+                ffState.setTextColor(PanelKit.PRIMARY);
+            }
+            ffState.setTextSize(10);
+            ffState.setPadding(0, (int) (dp * 4), 0, 0);
+            box.addView(ffState);
         } else {
             /* ---- 麦克风源：设备 + 音频 ---- */
             box.addView(sectionLabel(L.t("propGroupDevice"), dp));
@@ -2118,7 +2150,8 @@ public class MainActivity extends Activity {
         player.applySourceProps(
                 p.srcFlag(c, sc, "player", "loop", true),
                 p.srcFlag(c, sc, "player", "hw", true),
-                p.srcInt(c, sc, "player", "track", 0));
+                p.srcInt(c, sc, "player", "track", 0),
+                p.srcFlag(c, sc, "player", "ffmpegOn", false));
         player.setFfmpegOptions(p.srcProp(c, sc, "player", "ffmpeg", ""));
     }
 
@@ -2332,7 +2365,8 @@ public class MainActivity extends Activity {
             boolean loopOn = ps.srcFlag(col, name, "player", "loop", true);
             boolean hwOn = ps.srcFlag(col, name, "player", "hw", true);
             int trk = ps.srcInt(col, name, "player", "track", 0);
-            player.applySourceProps(loopOn, hwOn, trk);
+            player.applySourceProps(loopOn, hwOn, trk,
+                    ps.srcFlag(col, name, "player", "ffmpegOn", false));
             player.setFfmpegOptions(ps.srcProp(col, name, "player", "ffmpeg", ""));
             boolean autoActive = ps.srcFlag(col, name, "player", "autoActive", false);
             /* 本来就在放就接着放；勾了「源激活时自动播放」也直接从头起；

@@ -50,8 +50,9 @@ public class Player {
     private volatile boolean loopList = true;
     private volatile boolean preferHw = true;
     private volatile int audioTrack;
-    /** OBS 媒体源的「自定义 FFmpeg 选项」：手机端不执行，原样存着随 /api/player/list 交给插件 */
+    /** OBS 媒体源的「自定义 FFmpeg 选项」：勾了「使用下列 FFmpeg 选项」就交给内置 ffmpeg 真执行 */
     private volatile String ffmpegOpts = "";
+    private volatile boolean ffmpegOn;
 
     /** 队列是否已经由外部（场景）装好：装过之后 ensure() 不再偷偷扫曲库补队 */
     private volatile boolean queueSet;
@@ -92,9 +93,14 @@ public class Player {
 
     /** 套用当前场景这个媒体源的属性；下一次起播生效（正在放的这首不打断） */
     public void applySourceProps(boolean loop, boolean hw, int track) {
+        applySourceProps(loop, hw, track, false);
+    }
+
+    public void applySourceProps(boolean loop, boolean hw, int track, boolean ffmpegOn) {
         loopList = loop;
         preferHw = hw;
         audioTrack = Math.max(0, track);
+        this.ffmpegOn = ffmpegOn;
     }
 
     public boolean loopList() { return loopList; }
@@ -213,7 +219,8 @@ public class Player {
                             }
                         });
                     }
-                }, audioTrack, preferHw);
+                }, audioTrack, preferHw, ctx,
+                        (ffmpegOn && ffmpegOpts.trim().length() > 0) ? ffmpegOpts : "");
                 ref[0] = p;
                 p.setVolume(vol);
                 pcm = p;
@@ -375,6 +382,7 @@ public class Player {
           .append(",\"hw\":").append(preferHw)
           .append(",\"track\":").append(audioTrack)
           .append(",\"ffmpeg\":\"").append(json(ffmpegOpts)).append('"')
+          .append(",\"ffmpegOn\":").append(ffmpegOn)
           .append(",\"items\":[");
         synchronized (this) {
             for (int k = 0; k < tracks.size(); k++) {

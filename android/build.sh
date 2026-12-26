@@ -61,17 +61,27 @@ echo "==> 4/6 dex"
 find "$WORK/classes" -name "*.class" > "$WORK/classes.txt"
 "$BT/d8" --lib "$PLATFORM" --min-api 21 --output "$WORK/dex" @"$WORK/classes.txt"
 
-echo "==> 5/6 塞 dex 并对齐"
-python3 - "$WORK/unsigned.apk" "$WORK/dex/classes.dex" <<'PY'
+echo "==> 5/6 塞 dex 和内置 ffmpeg 并对齐"
+python3 - "$WORK/unsigned.apk" "$WORK/dex/classes.dex" "$HERE/../tools/ffmpeg/out/bin/ffmpeg" <<'PY'
 import shutil, sys, zipfile, os
-apk, dex = sys.argv[1], sys.argv[2]
+apk, dex, ff = sys.argv[1], sys.argv[2], sys.argv[3]
 tmp = apk + ".tmp"
 with zipfile.ZipFile(apk) as zin, zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zout:
     for item in zin.infolist():
         zout.writestr(item, zin.read(item.filename))
     zout.write(dex, "classes.dex")
+    # 内置 ffmpeg：伪装成 lib/<abi>/libffmpeg.so，安装后落在 nativeLibraryDir，
+    # 那里只读可执行（targetSdk 34 不能从可写目录 exec）
+    if os.path.isfile(ff):
+        zi = zipfile.ZipInfo("lib/arm64-v8a/libffmpeg.so", (2020, 1, 1, 0, 0, 0))
+        zi.external_attr = (0o755 & 0xFFFF) << 16
+        zi.compress_type = zipfile.ZIP_DEFLATED
+        with open(ff, "rb") as fh:
+            zout.writestr(zi, fh.read())
+        print("   内置 ffmpeg 已打包：%.1f MB" % (os.path.getsize(ff) / 1048576.0))
+    else:
+        print("   ！没找到 $HERE/../tools/ffmpeg/out/bin/ffmpeg，本包不带内置 ffmpeg")
 shutil.move(tmp, apk)
-print("   classes.dex 已写入")
 PY
 
 "$BT/zipalign" -f 4 "$WORK/unsigned.apk" "$WORK/aligned.apk"

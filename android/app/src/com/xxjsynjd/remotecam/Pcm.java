@@ -46,16 +46,28 @@ public class Pcm {
     /** 媒体源属性：用第几条音轨、要不要优先硬件解码 */
     private final int audioTrackIdx;
     private final boolean preferHw;
+    /** 源属性里的「使用下列 FFmpeg 选项」：非空就走内置 ffmpeg（Termux 同款做法） */
+    private final android.content.Context fctx;
+    private final String ffOpts;
+    /** 当前 ffmpeg 进程：seek / 切歌时要 destroy 一下，否则 read 卡在管道上不返回 */
+    private volatile Process proc;
 
     public Pcm(File f, Runnable eofCallback) {
         this(f, eofCallback, 0, true);
     }
 
     public Pcm(File f, Runnable eofCallback, int trackIdx, boolean hw) {
+        this(f, eofCallback, trackIdx, hw, null, "");
+    }
+
+    public Pcm(File f, Runnable eofCallback, int trackIdx, boolean hw,
+               android.content.Context c, String ffmpegOpts) {
         file = f;
         onEof = eofCallback;
         audioTrackIdx = Math.max(0, trackIdx);
         preferHw = hw;
+        fctx = c;
+        ffOpts = ffmpegOpts == null ? "" : ffmpegOpts.trim();
     }
 
     public void start() {
@@ -68,6 +80,8 @@ public class Pcm {
     public void close() {
         ownerClosed = true;
         run = false;
+        Process p0 = proc;
+        if (p0 != null) { try { p0.destroy(); } catch (Throwable ignored) { } }
         Thread t = th;
         if (t != null) {
             try { t.join(300); } catch (Throwable ignored) { }
@@ -96,6 +110,8 @@ public class Pcm {
     public void setVolume(int v) { vol = Math.max(0, Math.min(100, v)) / 100f; }
     public void seek(long ms) {
         seekReq = Math.max(0, ms);
+        Process p0 = proc;
+        if (p0 != null) { try { p0.destroy(); } catch (Throwable ignored) { } }
         try { AudioBus.get().flushMonitor(); } catch (Throwable ignored) { }
     }
     public long posMs() { return posMs; }
@@ -207,6 +223,11 @@ public class Pcm {
     /* ---------------- 解码 ---------------- */
 
     private void loop() {
+        /* 源属性勾了「使用下列 FFmpeg 选项」：不再走 MediaCodec，交给内置 ffmpeg */
+        if (ffOpts.length() > 0 && fctx != null && Ffmpeg.runnable(fctx)) {
+            ffmpegLoop();
+            return;
+        }
         MediaExtractor ex = null;
         MediaCodec dec = null;
         try {
@@ -369,6 +390,143 @@ public class Pcm {
             try { if (dec != null) { dec.stop(); dec.release(); } } catch (Throwable ignored) { }
             try { if (ex != null) ex.release(); } catch (Throwable ignored) { }
         }
+    }
+
+    /**
+     * 内置 ffmpeg 出 PCM 的播放分支。
+     * ffmpeg 那边已经统一成 48k / 双声道 / s16le，这里只负责按 1x 节拍把字节
+     * 变成 short[] 进同一套总线；seek 就杀掉进程带 -ss 重开。
+     */
+    private void ffmpegLoop() {
+        Process pr = null;
+        java.io.InputStream is = null;
+        long startMs = 0;
+        long framesOut = 0;
+        long wallBase = System.currentTimeMillis();
+        byte[] raw = new byte[16384];
+        byte[] rest = new byte[0];
+        try {
+            durMs = probeDuration();
+            DiagLog.log("FFmpeg 模式：" + file.getName() + " 选项「" + ffOpts + "」");
+            while (run) {
+                long sk = seekReq;
+                if (sk >= 0) {
+                    seekReq = -1;
+                    closeProc(pr);
+                    pr = null;
+                    is = null;
+                    synchronized (this) { q.clear(); qFrames = 0; }
+                    startMs = sk;
+                    framesOut = 0;
+                    wallBase = System.currentTimeMillis();
+                    posMs = sk;
+                    DiagLog.log("跳到 " + (sk / 1000) + "s（ffmpeg）：" + file.getName());
+                }
+                if (pr == null) {
+                    pr = Ffmpeg.openPcm(fctx, file, ffOpts, startMs);
+                    proc = pr;
+                    is = pr.getInputStream();
+                    drainStderr(pr);
+                }
+                if (paused) {
+                    try { Thread.sleep(30); } catch (Throwable ignored) { }
+                    continue;
+                }
+                int n = is.read(raw);
+                if (n < 0) {
+                    if (!run) break;                 /* close 打断 */
+                    if (seekReq >= 0) continue;      /* seek 打断：回顶部带 -ss 重开 */
+                    break;                           /* 正常放完 */
+                }
+                if (n == 0) continue;
+                /* 4 字节一帧（2 声道 × 16bit），奇数尾巴留到下一轮拼 */
+                byte[] buf;
+                if (rest.length > 0) {
+                    buf = new byte[rest.length + n];
+                    System.arraycopy(rest, 0, buf, 0, rest.length);
+                    System.arraycopy(raw, 0, buf, rest.length, n);
+                } else {
+                    buf = java.util.Arrays.copyOf(raw, n);
+                }
+                int usable = buf.length - (buf.length % 4);
+                rest = usable == buf.length ? new byte[0]
+                        : java.util.Arrays.copyOfRange(buf, usable, buf.length);
+                if (usable == 0) continue;
+                short[] s = new short[usable / 2];
+                java.nio.ByteBuffer.wrap(buf, 0, usable).order(ByteOrder.LITTLE_ENDIAN)
+                        .asShortBuffer().get(s);
+                applyVol(s);
+                AudioBus.get().tap(AudioBus.PLAYER, s, s.length);
+                push(s);
+                framesOut += s.length / CH;
+                posMs = startMs + framesOut * 1000L / RATE;
+                long due = wallBase + framesOut * 1000L / RATE;
+                long nap = due - System.currentTimeMillis();
+                if (nap > 2 && nap < 600) {
+                    try { Thread.sleep(nap); } catch (Throwable ignored) { }
+                } else if (nap < -600) {
+                    wallBase = System.currentTimeMillis() - framesOut * 1000L / RATE;
+                }
+            }
+            int code = 0;
+            try { if (pr != null) code = pr.waitFor(); } catch (Throwable ignored) { }
+            eof = true;
+            if (ownerClosed) {
+                DiagLog.log("停止：" + file.getName() + "（被切歌打断）");
+            } else {
+                posMs = durMs > 0 ? durMs : posMs;
+                DiagLog.log("播放完：" + file.getName() + "（ffmpeg，退出码 " + code + "）");
+                fireEof();
+            }
+        } catch (Throwable t) {
+            DiagLog.log("FFmpeg 播放出错：" + t + " file=" + file.getName());
+            eof = true;
+        } finally {
+            proc = null;
+            closeProc(pr);
+        }
+    }
+
+    private void closeProc(Process pr) {
+        if (pr == null) return;
+        try { pr.destroy(); } catch (Throwable ignored) { }
+        try { pr.getInputStream().close(); } catch (Throwable ignored) { }
+    }
+
+    /** stderr 单独线程读完写日志，别让 ffmpeg 因为管道写满卡住 */
+    private void drainStderr(final Process pr) {
+        Thread t = new Thread(new Runnable() {
+            @Override public void run() {
+                java.io.BufferedReader r = null;
+                try {
+                    r = new java.io.BufferedReader(
+                            new java.io.InputStreamReader(pr.getErrorStream()));
+                    String line;
+                    int c = 0;
+                    while ((line = r.readLine()) != null) {
+                        if (c++ < 40) DiagLog.log("ffmpeg: " + line);
+                    }
+                } catch (Throwable ignored) {
+                } finally {
+                    try { if (r != null) r.close(); } catch (Throwable ignored) { }
+                }
+            }
+        }, "ffmpeg-err");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private long probeDuration() {
+        android.media.MediaMetadataRetriever mmr = new android.media.MediaMetadataRetriever();
+        try {
+            mmr.setDataSource(file.getAbsolutePath());
+            String d = mmr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION);
+            if (d != null) return Long.parseLong(d);
+        } catch (Throwable ignored) {
+        } finally {
+            try { mmr.release(); } catch (Throwable ignored) { }
+        }
+        return 0;
     }
 
     private void fireEof() {
