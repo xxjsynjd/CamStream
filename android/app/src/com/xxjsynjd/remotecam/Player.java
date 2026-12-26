@@ -107,8 +107,17 @@ public class Player {
         return new ArrayList<File>(tracks);
     }
 
-    /** 用外部列表（M3U8 导入）替换队列；autoPlay 打开时立刻从 start 开始放 */
+    /** 用外部列表替换队列（切场景用）：不动来源目录标签 */
     public void setQueue(final List<File> list, final int start, final boolean autoPlay) {
+        setQueue(list, start, autoPlay, null);
+    }
+
+    /**
+     * 用外部列表替换队列；autoPlay 打开时立刻从 start 开始放。
+     * dirLabel 非空才改「来源目录」标签（M3U8 导入用），切场景传 null 保持不变。
+     */
+    public void setQueue(final List<File> list, final int start, final boolean autoPlay,
+                         final String dirLabel) {
         ui.post(new Runnable() {
             @Override public void run() {
                 release();
@@ -118,9 +127,9 @@ public class Player {
                     if (list != null) tracks.addAll(list);
                     idx0 = (start >= 0 && start < tracks.size()) ? start : -1;
                     idx = idx0;
-                    dir = "（M3U8 播放列表）";
+                    if (dirLabel != null) dir = dirLabel;
                 }
-                DiagLog.log("导入播放列表：" + tracks.size() + " 首");
+                DiagLog.log("载入播放列表：" + tracks.size() + " 首");
                 if (autoPlay && !tracks.isEmpty()) play(idx0 < 0 ? 0 : idx0);
             }
         });

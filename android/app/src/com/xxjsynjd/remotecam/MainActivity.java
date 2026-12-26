@@ -330,7 +330,11 @@ public class MainActivity extends Activity {
         rescanBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 player.scan();
+                PlaylistStore ps = PlaylistStore.get(MainActivity.this);
+                String col = ps.currentName();
+                ps.replaceTracks(col, ps.curSceneName(col), player.queue());
                 Toast.makeText(MainActivity.this, String.format(L.t("libCount"), player.count()), Toast.LENGTH_SHORT).show();
+                syncViews();
             }
         });
         Button dirBtn = new Button(this);
@@ -1360,6 +1364,20 @@ public class MainActivity extends Activity {
     private static final int REQ_M3U_OUT = 24;
 
     /** 刷新集合下拉（增删改名后调） */
+    /** 队列是 post 出去换的，等它落地再刷一遍界面，避免列表还停在旧队列 */
+    private void postSyncViews() {
+        android.view.View anchor = findViewById(android.R.id.content);
+        if (anchor == null) {
+            syncViews();
+            return;
+        }
+        anchor.postDelayed(new Runnable() {
+            @Override public void run() {
+                syncViews();
+            }
+        }, 250);
+    }
+
     /**
      * 一次把「顶部集合下拉 + 主界面控件 + 三个选项卡页」刷到同一份数据上。
      * 切集合、切场景、增删改源之后都走这里，避免某一页还停在上一套数据。
@@ -1964,21 +1982,18 @@ public class MainActivity extends Activity {
         boolean wantMic = srcs.contains("mic");
 
         if (switched && player != null) {
+            /* 播放列表跟着场景走：这个场景有几首就是几首，空场景就把队列清空，
+               绝不沿用上一个场景的队列（也不偷偷回落到曲库目录） */
             java.util.List<java.io.File> files = new java.util.ArrayList<java.io.File>();
             for (String p2 : ps.tracksOf(col, name)) {
                 java.io.File f = new java.io.File(p2);
                 if (f.isFile() && f.length() > 0) files.add(f);
             }
-            if (!files.isEmpty()) {
-                player.setQueue(files, 0, wantPl);
-                DiagLog.log("切到场景 " + col + " / " + name + "：" + files.size() + " 首");
-            } else if (wantPl) {
-                player.play(0);
-                DiagLog.log("切到场景 " + col + " / " + name + "：本场景没曲目，回落到曲库目录");
-            } else {
-                player.pause();
-            }
+            player.setQueue(files, 0, wantPl);
             playerPlaying = wantPl;
+            DiagLog.log("切到场景 " + col + " / " + name + "：" + files.size() + " 首"
+                    + (wantPl ? "" : "（本场景播放器源关着）"));
+            postSyncViews();
         } else if (wantPl != playerPlaying) {
             toggleSource("player");
         }
@@ -2301,7 +2316,7 @@ public class MainActivity extends Activity {
                         Toast.LENGTH_SHORT).show();
                 return;
             }
-            player.setQueue(list, 0, true);
+            player.setQueue(list, 0, true, "（M3U8 播放列表）");
             refreshPlayList();
             DiagLog.log("M3U8 导入：" + list.size() + " 首，已开始播放");
             Toast.makeText(this, String.format(L.t("importedFmt"), list.size()),
