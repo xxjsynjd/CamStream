@@ -1360,15 +1360,45 @@ public class MainActivity extends Activity {
     private static final int REQ_M3U_OUT = 24;
 
     /** 刷新集合下拉（增删改名后调） */
+    /**
+     * 一次把「顶部集合下拉 + 主界面控件 + 三个选项卡页」刷到同一份数据上。
+     * 切集合、切场景、增删改源之后都走这里，避免某一页还停在上一套数据。
+     */
+    private void syncViews() {
+        PlaylistStore ps = PlaylistStore.get(this);
+
+        /* 顶部集合下拉 */
+        if (setSpin != null) {
+            java.util.List<String> names = ps.names();
+            setSpin.setItems(names.toArray(new String[names.size()]));
+            int i = names.indexOf(ps.currentName());
+            if (i >= 0) setSpin.setSelected(i);
+        }
+
+        /* 主界面录音设备勾选：跟着真实硬件状态走，updated 时不反向回写场景 */
+        boolean micOn = Mic.isOn();
+        if (micChk != null && micChk.isChecked() != micOn) {
+            applyingScene = true;
+            try {
+                micChk.setChecked(micOn);
+            } finally {
+                applyingScene = false;
+            }
+        }
+
+        /* 播放按钮文案 */
+        if (playBtn != null)
+            playBtn.setText(playerPlaying ? ("\u23f8 " + L.t("pause")) : ("\u25b6 " + L.t("play")));
+
+        /* 三个页面：第一页列表与标题由 refreshPlayList 一起刷 */
+        refreshPlayList();
+        refreshSetsPage();
+        refreshSourcesPage();
+    }
+
     private void refreshSets() {
         if (setSpin == null) return;
-        PlaylistStore ps = PlaylistStore.get(this);
-        java.util.List<String> names = ps.names();
-        setSpin.setItems(names.toArray(new String[names.size()]));
-        int i = names.indexOf(ps.currentName());
-        if (i >= 0) setSpin.setSelected(i);
-        if (listTitle != null) refreshPlayList();
-        refreshSetsPage();
+        syncViews();
     }
 
     /**
@@ -1507,8 +1537,7 @@ public class MainActivity extends Activity {
                     }
                 }
                 PlaylistStore.get(MainActivity.this).setMic(col, want);
-                refreshSetsPage();
-                refreshSourcesPage();
+                syncViews();
             }
         });
         return row;
@@ -1616,7 +1645,7 @@ public class MainActivity extends Activity {
         row.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 toggleSource(id);
-                refreshSourcesPage();
+                syncViews();
             }
         });
         /* 长按 = OBS 右键 → Properties */
@@ -1818,7 +1847,7 @@ public class MainActivity extends Activity {
                         java.util.List<String> ns = ps.sourcesOf(cur);
                         ns.add(can.get(which));
                         ps.setSources(cur, ns);
-                        refreshSourcesPage();
+                        syncViews();
                     }
                 })
                 .setNegativeButton(L.t("cancel"), null)
@@ -1834,7 +1863,7 @@ public class MainActivity extends Activity {
             if (!"player".equals(srcs.get(i))) {
                 srcs.remove(i);
                 ps.setSources(cur, srcs);
-                refreshSourcesPage();
+                syncViews();
                 return;
             }
         }
@@ -1853,7 +1882,7 @@ public class MainActivity extends Activity {
         srcs.set(i, srcs.get(j));
         srcs.set(j, t);
         ps.setSources(cur, srcs);
-        refreshSourcesPage();
+        syncViews();
     }
 
     /** 场景面板的一行：场景名 + 这个场景挂了几路源，当前场景高亮 */
@@ -1932,8 +1961,7 @@ public class MainActivity extends Activity {
         boolean wantPl = srcs.contains("player");
         if (wantPl != playerPlaying) toggleSource("player");
         DiagLog.log("切到场景：" + col + " / " + name + "（" + srcs + "）");
-        refreshSetsPage();
-        refreshSourcesPage();
+        syncViews();
     }
 
     /** 场景面板底下那几个小按钮（+ − ↑ ↓），样式跟面板其它按钮一致 */
@@ -1964,8 +1992,7 @@ public class MainActivity extends Activity {
                     Toast.makeText(MainActivity.this, L.t("nameBad"), Toast.LENGTH_SHORT).show();
                     return;
                 }
-                refreshSetsPage();
-                refreshSourcesPage();
+                syncViews();
                 Toast.makeText(MainActivity.this, L.t("sceneNewOk"), Toast.LENGTH_SHORT).show();
             }
         });
@@ -1988,8 +2015,7 @@ public class MainActivity extends Activity {
                 .setPositiveButton(L.t("del"), new android.content.DialogInterface.OnClickListener() {
                     @Override public void onClick(android.content.DialogInterface d, int w) {
                         ps.removeScene(col, name);
-                        refreshSetsPage();
-                        refreshSourcesPage();
+                        syncViews();
                     }
                 })
                 .setNegativeButton(L.t("cancel"), null)
@@ -2001,7 +2027,7 @@ public class MainActivity extends Activity {
         PlaylistStore ps = PlaylistStore.get(this);
         String col = ps.currentName();
         ps.moveScene(col, ps.curSceneName(col), delta);
-        refreshSetsPage();
+        syncViews();
     }
 
     /** 长按改名（对应 OBS 双击重命名，只改集合内部的场景） */
@@ -2011,8 +2037,7 @@ public class MainActivity extends Activity {
         askText(L.t("setRename"), name, new TextCb() {
             @Override public void onText(String v) {
                 ps.renameScene(col, name, v);
-                refreshSetsPage();
-                refreshSourcesPage();
+                syncViews();
             }
         });
     }
@@ -2043,7 +2068,8 @@ public class MainActivity extends Activity {
             player.play(0);
             DiagLog.log("切到集合 " + name + "：集合为空，回落到曲库目录");
         }
-        refreshPlayList();
+        /* 集合换了，第二页的场景列表、第三页的源、顶部下拉一起跟上 */
+        syncViews();
     }
 
     /** 自动化切换：轮到下一套 */
