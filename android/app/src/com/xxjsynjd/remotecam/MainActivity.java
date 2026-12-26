@@ -363,170 +363,137 @@ public class MainActivity extends Activity {
         });
         listPage.addView(playList, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
-        Button rescanBtn = new Button(this);
-        rescanBtn.setText(L.t("rescanLib"));
-        rescanBtn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                Player sp = cur();
-                sp.scan();
-                PlaylistStore ps = PlaylistStore.get(MainActivity.this);
-                String col = ps.currentName();
-                ps.replaceTracks(col, ps.curSceneName(col), curInst, sp.queue());
-                Toast.makeText(MainActivity.this, String.format(L.t("libCount"), sp.count()), Toast.LENGTH_SHORT).show();
-                syncViews();
-            }
-        });
-        Button dirBtn = new Button(this);
-        dirBtn.setText(L.t("libDir"));
-        dirBtn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                final android.widget.EditText ed = new android.widget.EditText(MainActivity.this);
-                ed.setSingleLine(true);
-                ed.setText(player.dirValue().length() > 0 ? player.dirValue() : cfg.playerDir());
-                ed.setSelection(ed.getText().length());
-                new ObsDialog(MainActivity.this)
-                        .setTitle(L.t("libDir"))
-                        .setMessage(L.t("dirHint"))
-                        .setView(ed)
-                        .setPositiveButton(L.t("ok"), new android.content.DialogInterface.OnClickListener() {
-                            @Override public void onClick(android.content.DialogInterface d, int w) {
-                                final String path = ed.getText().toString().trim();
-                                player.setDir(path);
-                                new android.os.Handler(android.os.Looper.getMainLooper())
-                                        .postDelayed(new Runnable() {
-                                            @Override public void run() {
-                                                plTitle.setText(String.format(L.t("plTitleCount"),
-                                                        player.dirValue(), player.count()));
-                                                Toast.makeText(MainActivity.this,
-                                                        "曲库：" + player.count() + " 首", Toast.LENGTH_SHORT).show();
-                                            }
-                                        }, 300);
-                            }
-                        })
-                        .setNeutralButton(L.t("browseEllipsis"), new android.content.DialogInterface.OnClickListener() {
-                            @Override public void onClick(android.content.DialogInterface d, int w) {
-                                /* 走系统文件夹选择器，选完直接写进曲库目录并重新扫描 */
-                                Intent it = new Intent(MainActivity.this, PickFolderActivity.class);
-                                it.putExtra("target", "player");
-                                startActivity(it);
-                                new android.os.Handler(android.os.Looper.getMainLooper())
-                                        .postDelayed(new Runnable() {
-                                            @Override public void run() {
-                                                plTitle.setText(String.format(L.t("plTitleCount"),
-                                                        player.dirValue(), player.count()));
-                                            }
-                                        }, 1500);
-                            }
-                        })
-                        .setNegativeButton(L.t("cancel"), null)
-                        .show();
-            }
-        });
-        Button plImport = new Button(this);
-        plImport.setText(L.t("plImport"));
-        plImport.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                try {
-                    android.content.Intent i = new android.content.Intent(
-                            android.content.Intent.ACTION_OPEN_DOCUMENT);
-                    i.addCategory(android.content.Intent.CATEGORY_OPENABLE);
-                    /* m3u8 的 MIME 各家不一（audio/x-mpegurl、application/octet-stream…），
-                       索性放开成全类型，最省事 */
-                    i.setType("*/*");
-                    startActivityForResult(i, REQ_M3U_IN);
-                } catch (Exception e) {
-                    Toast.makeText(MainActivity.this, L.t("pickUiFail") + e,
-                            Toast.LENGTH_LONG).show();
-                }
-            }
-        });
-        Button plExport = new Button(this);
-        plExport.setText(L.t("plExport"));
-        plExport.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                try {
-                    android.content.Intent i = new android.content.Intent(
-                            android.content.Intent.ACTION_CREATE_DOCUMENT);
-                    i.addCategory(android.content.Intent.CATEGORY_OPENABLE);
-                    i.setType("audio/x-mpegurl");
-                    i.putExtra(android.content.Intent.EXTRA_TITLE, "camstream-playlist.m3u8");
-                    startActivityForResult(i, REQ_M3U_OUT);
-                } catch (Exception e) {
-                    Toast.makeText(MainActivity.this, L.t("saveUiFail") + e,
-                            Toast.LENGTH_LONG).show();
-                }
-            }
-        });
+        /* —— 底部这一排：只留图标，文字全部去掉（图标含义放在长按提示里） —— */
+        android.widget.ImageView rescanBtn = libIconBtn(R.drawable.ic_obs_refresh, L.t("rescanLib"),
+                new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        Player sp = cur();
+                        sp.scan();
+                        PlaylistStore ps = PlaylistStore.get(MainActivity.this);
+                        String col = ps.currentName();
+                        ps.replaceTracks(col, ps.curSceneName(col), curInst, sp.queue());
+                        Toast.makeText(MainActivity.this,
+                                String.format(L.t("libCount"), sp.count()),
+                                Toast.LENGTH_SHORT).show();
+                        syncViews();
+                    }
+                }, tdp);
+        android.widget.ImageView dirBtn = libIconBtn(R.drawable.ic_obs_folder, L.t("libDir"),
+                new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        final android.widget.EditText ed = new android.widget.EditText(MainActivity.this);
+                        ed.setSingleLine(true);
+                        ed.setText(player.dirValue().length() > 0 ? player.dirValue() : cfg.playerDir());
+                        ed.setSelection(ed.getText().length());
+                        new ObsDialog(MainActivity.this)
+                                .setTitle(L.t("libDir"))
+                                .setMessage(L.t("dirHint"))
+                                .setView(ed)
+                                .setPositiveButton(L.t("ok"), new android.content.DialogInterface.OnClickListener() {
+                                    @Override public void onClick(android.content.DialogInterface d, int w) {
+                                        final String path = ed.getText().toString().trim();
+                                        player.setDir(path);
+                                        new android.os.Handler(android.os.Looper.getMainLooper())
+                                                .postDelayed(new Runnable() {
+                                                    @Override public void run() {
+                                                        plTitle.setText(String.format(L.t("plTitleCount"),
+                                                                player.dirValue(), player.count()));
+                                                        Toast.makeText(MainActivity.this,
+                                                                "曲库：" + player.count() + " 首",
+                                                                Toast.LENGTH_SHORT).show();
+                                                    }
+                                                }, 300);
+                                    }
+                                })
+                                .setNeutralButton(L.t("browseEllipsis"), new android.content.DialogInterface.OnClickListener() {
+                                    @Override public void onClick(android.content.DialogInterface d, int w) {
+                                        Intent it = new Intent(MainActivity.this, PickFolderActivity.class);
+                                        it.putExtra("target", "player");
+                                        startActivity(it);
+                                        new android.os.Handler(android.os.Looper.getMainLooper())
+                                                .postDelayed(new Runnable() {
+                                                    @Override public void run() {
+                                                        plTitle.setText(String.format(L.t("plTitleCount"),
+                                                                player.dirValue(), player.count()));
+                                                    }
+                                                }, 1500);
+                                    }
+                                })
+                                .setNegativeButton(L.t("cancel"), null)
+                                .show();
+                    }
+                }, tdp);
+        android.widget.ImageView plImport = libIconBtn(R.drawable.ic_obs_import, L.t("plImport"),
+                new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        try {
+                            android.content.Intent i = new android.content.Intent(
+                                    android.content.Intent.ACTION_OPEN_DOCUMENT);
+                            i.addCategory(android.content.Intent.CATEGORY_OPENABLE);
+                            /* m3u8 的 MIME 各家不一，索性放开成全类型 */
+                            i.setType("*/*");
+                            startActivityForResult(i, REQ_M3U_IN);
+                        } catch (Exception e) {
+                            Toast.makeText(MainActivity.this, L.t("pickUiFail") + e,
+                                    Toast.LENGTH_LONG).show();
+                        }
+                    }
+                }, tdp);
+        android.widget.ImageView plExport = libIconBtn(R.drawable.ic_obs_export, L.t("plExport"),
+                new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        try {
+                            android.content.Intent i = new android.content.Intent(
+                                    android.content.Intent.ACTION_CREATE_DOCUMENT);
+                            i.addCategory(android.content.Intent.CATEGORY_OPENABLE);
+                            i.setType("audio/x-mpegurl");
+                            i.putExtra(android.content.Intent.EXTRA_TITLE, "camstream-playlist.m3u8");
+                            startActivityForResult(i, REQ_M3U_OUT);
+                        } catch (Exception e) {
+                            Toast.makeText(MainActivity.this, L.t("saveUiFail") + e,
+                                    Toast.LENGTH_LONG).show();
+                        }
+                    }
+                }, tdp);
+        /* 往当前场景的播放列表里「加单曲」「追加文件夹」 */
+        android.widget.ImageView plAddSong = libIconBtn(R.drawable.ic_obs_plus, L.t("plAddSong"),
+                new View.OnClickListener() {
+                    @Override public void onClick(View v) { pickMediaIn(true); }
+                }, tdp);
+        android.widget.ImageView plAddDir = libIconBtn(R.drawable.ic_obs_folder, L.t("plAddDir"),
+                new View.OnClickListener() {
+                    @Override public void onClick(View v) { pickMediaIn(false); }
+                }, tdp);
 
-        /* 曲库 / 播放列表的入口全部收进这一页，主界面只留大块功能 */
-        rescanBtn.setTextSize(12);
-        dirBtn.setTextSize(12);
-        plImport.setTextSize(12);
-        plExport.setTextSize(12);
-        /* 图标跟 OBS 一致：曲库/文件夹/导入/导出 */
-        int ip = (int) (tdp * 5);
-        rescanBtn.setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_obs_refresh, 0, 0, 0);
-        rescanBtn.setCompoundDrawablePadding(ip);
-        dirBtn.setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_obs_folder, 0, 0, 0);
-        dirBtn.setCompoundDrawablePadding(ip);
-        plImport.setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_obs_import, 0, 0, 0);
-        plImport.setCompoundDrawablePadding(ip);
-        plExport.setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_obs_export, 0, 0, 0);
-        plExport.setCompoundDrawablePadding(ip);
-
+        int iconH = (int) (tdp * 42);
         LinearLayout libRow = new LinearLayout(this);
         libRow.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams lrlp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         lrlp.topMargin = (int) (tdp * 6);
         libRow.setLayoutParams(lrlp);
-        libRow.addView(rescanBtn, new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        LinearLayout.LayoutParams dlp2 = new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        libRow.addView(rescanBtn, new LinearLayout.LayoutParams(0, iconH, 1f));
+        LinearLayout.LayoutParams dlp2 = new LinearLayout.LayoutParams(0, iconH, 1f);
         dlp2.leftMargin = (int) (tdp * 6);
         libRow.addView(dirBtn, dlp2);
         listPage.addView(libRow);
 
         LinearLayout plRow2 = new LinearLayout(this);
         plRow2.setOrientation(LinearLayout.HORIZONTAL);
-        plRow2.addView(plImport, new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        plRow2.addView(plImport, new LinearLayout.LayoutParams(0, iconH, 1f));
+        LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(0, iconH, 1f);
         elp.leftMargin = (int) (tdp * 6);
         plRow2.addView(plExport, elp);
         listPage.addView(plRow2);
 
-        /* 往当前场景的播放列表里「加单曲」「追加文件夹」——与上面「换个曲库目录」不是一回事 */
-        Button plAddSong = new Button(this);
-        plAddSong.setText(L.t("plAddSong"));
-        plAddSong.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { pickMediaIn(true); }
-        });
-        Button plAddDir = new Button(this);
-        plAddDir.setText(L.t("plAddDir"));
-        plAddDir.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { pickMediaIn(false); }
-        });
-        plAddSong.setTextSize(12);
-        plAddDir.setTextSize(12);
-        plAddSong.setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_obs_plus, 0, 0, 0);
-        plAddSong.setCompoundDrawablePadding(ip);
-        plAddDir.setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_obs_folder, 0, 0, 0);
-        plAddDir.setCompoundDrawablePadding(ip);
         LinearLayout plRow3 = new LinearLayout(this);
         plRow3.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams l3 = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         l3.topMargin = (int) (tdp * 6);
         plRow3.setLayoutParams(l3);
-        plRow3.addView(plAddSong, new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        LinearLayout.LayoutParams dlp3 = new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        plRow3.addView(plAddSong, new LinearLayout.LayoutParams(0, iconH, 1f));
+        LinearLayout.LayoutParams dlp3 = new LinearLayout.LayoutParams(0, iconH, 1f);
         dlp3.leftMargin = (int) (tdp * 6);
         plRow3.addView(plAddDir, dlp3);
         listPage.addView(plRow3);
@@ -1629,6 +1596,27 @@ public class MainActivity extends Activity {
      * 一次把「顶部集合下拉 + 主界面控件 + 三个选项卡页」刷到同一份数据上。
      * 切集合、切场景、增删改源之后都走这里，避免某一页还停在上一套数据。
      */
+    /** 播放列表页底部那排：只有图标、不带字；长按弹一句这是什么 */
+    private android.widget.ImageView libIconBtn(int res, final String tip,
+                                                View.OnClickListener l, float dp) {
+        android.widget.ImageView iv = new android.widget.ImageView(this);
+        iv.setImageResource(res);
+        iv.setScaleType(android.widget.ImageView.ScaleType.CENTER);
+        iv.setBackground(PanelKit.buttonBg(dp));
+        iv.setClickable(true);
+        iv.setFocusable(true);
+        iv.setContentDescription(tip);
+        iv.setPadding(0, (int) (dp * 6), 0, (int) (dp * 6));
+        iv.setOnClickListener(l);
+        iv.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override public boolean onLongClick(View v) {
+                Toast.makeText(MainActivity.this, tip, Toast.LENGTH_SHORT).show();
+                return true;
+            }
+        });
+        return iv;
+    }
+
     private void syncViews() {
         PlaylistStore ps = PlaylistStore.get(this);
 
