@@ -16,6 +16,10 @@
   li { margin: 4px 0; }
   code { background:#1b222b; padding:1px 5px; border-radius:4px; font-size:13px; }
   .box { background:#161d25; border:1px solid #232c37; border-radius:10px; padding:14px 16px; margin:14px 0; }
+  /* 关掉发布平台在右下角自动加的水印（豆包 AI 生成） */
+  .ccm-header-watermark,
+  .ccm-header-watermark-brand,
+  [class*="ccm-header-watermark"] { display: none !important; visibility: hidden !important; }
 </style>
 </head>
 <body>
@@ -84,5 +88,23 @@
   <h2>9. 变更</h2>
   <p>政策更新会随版本发布同步到本页面，并在应用「关于」处保留入口。</p>
 </div>
+<!-- 水印是平台脚本动态插进来的，光靠 CSS 不够，这里再兜一层 -->
+<script>
+(function () {
+  function hide() {
+    var n = document.querySelectorAll('.ccm-header-watermark, [class*="ccm-header-watermark"]');
+    for (var i = 0; i < n.length; i++) {
+      n[i].style.setProperty('display', 'none', 'important');
+    }
+  }
+  hide();
+  document.addEventListener('DOMContentLoaded', hide);
+  window.addEventListener('load', hide);
+  if (window.MutationObserver) {
+    new MutationObserver(hide).observe(document.documentElement, { childList: true, subtree: true });
+  }
+  setInterval(hide, 1200);
+})();
+</script>
 </body>
 </html>
