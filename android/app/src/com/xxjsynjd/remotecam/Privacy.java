@@ -117,15 +117,22 @@ public final class Privacy {
                 .show();
     }
 
-    /** 用浏览器打开公网隐私政策页；设备上没有浏览器时退回读 APK 内的 assets/privacy.html */
+    /**
+     * 打开隐私政策。渠道（vivo）的要求是「必须在 APP 自己的界面里能看到」，
+     * 所以这里直接在应用内弹全文（WebView 读 APK 内 assets/privacy.html），
+     * 不跳外部浏览器；只有应用内展示失败时才退回浏览器兜底。
+     */
     public static void openUrl(final Activity act) {
         try {
-            Intent it = new Intent(Intent.ACTION_VIEW, Uri.parse(URL));
-            it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            act.startActivity(it);
-        } catch (Throwable t) {
-            DiagLog.log("隐私政策：打不开浏览器，改用内置正文 " + t);
+            if (act == null || act.isFinishing()) return;
             showFullText(act);
+        } catch (Throwable t) {
+            DiagLog.log("隐私政策：应用内展示失败，退回浏览器 " + t);
+            try {
+                Intent it = new Intent(Intent.ACTION_VIEW, Uri.parse(URL));
+                it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                act.startActivity(it);
+            } catch (Throwable ignored) { }
         }
     }
 
