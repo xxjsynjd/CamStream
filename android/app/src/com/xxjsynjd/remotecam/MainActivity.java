@@ -1602,6 +1602,11 @@ public class MainActivity extends Activity {
         return iv;
     }
 
+    @Override public void onBackPressed() {
+        if (renamingId != null) { cancelRename(); return; }
+        super.onBackPressed();
+    }
+
     private void syncViews() {
         PlaylistStore ps = PlaylistStore.get(this);
 
@@ -1805,6 +1810,7 @@ public class MainActivity extends Activity {
         final PlaylistStore ps = PlaylistStore.get(this);
         final String cur = ps.currentName();
         final java.util.List<String> srcs = ps.sourcesOf(cur, ps.curSceneName(cur));
+        if (renamingId != null && !srcs.contains(renamingId)) renamingId = null;
 
         for (int i = 0; i < srcs.size(); i++) {
             sourcesPage.addView(sourceRow(srcs.get(i), dp));
@@ -1863,18 +1869,25 @@ public class MainActivity extends Activity {
     /** 播放列表页 / 进度条当前编辑与跟随的媒体源实例（默认主实例） */
     private String curInst = "player";
     private String lastTapId;
+    /** 正在原地改名的源实例（null = 没有在改名） */
+    private String renamingId;
     private long lastTapAt;
 
     /** 源的一行：名字 + 实时状态 + 启停开关（开关只作显示，点整行切换） */
     /** 源的长按菜单（OBS 右键菜单的那几项：Rename / Properties） */
     private void showSourceMenu(View anchor, final String id) {
-        int[] loc = new int[2];
-        anchor.getLocationOnScreen(loc);
-        float dp = getResources().getDisplayMetrics().density;
+        /* 菜单左上角钉在手指按下的那一点（跟轨道菜单、OBS 右键一个位置） */
+        float x = lpX, y = lpY;
+        if (x <= 0f && y <= 0f) {
+            int[] loc = new int[2];
+            anchor.getLocationOnScreen(loc);
+            x = loc[0];
+            y = loc[1];
+        }
         java.util.List<MixerPopup.Item> items = new java.util.ArrayList<MixerPopup.Item>();
         items.add(new MixerPopup.Item(1, L.t("setRename")));
         items.add(new MixerPopup.Item(2, L.t("propsTitle")));
-        MixerPopup.show(this, anchor, loc[0], loc[1], items, new MixerPopup.OnPick() {
+        MixerPopup.show(this, anchor, x, y, items, new MixerPopup.OnPick() {
             @Override public void onPick(int which) {
                 if (which == 1) renameSource(id);
                 else showSourceProps(id);
@@ -1883,30 +1896,32 @@ public class MainActivity extends Activity {
     }
 
     /** 重命名这个源（OBS 里改名只影响显示名，不动实例本身） */
+    /**
+     * OBS 的 Rename：名字直接在源行里变成输入框，回车/点别处生效，
+     * 返回键或 Esc 撤销——不是弹一个确认对话框。
+     */
     private void renameSource(final String id) {
-        final PlaylistStore ps = PlaylistStore.get(this);
-        final String col = ps.currentName();
-        final String scene = ps.curSceneName(col);
-        final android.widget.EditText ed = new android.widget.EditText(this);
-        ed.setSingleLine(true);
-        ed.setText(sourceName(id));
-        ed.setSelection(ed.getText().length());
-        new ObsDialog(this)
-                .setTitle(L.t("setRename"))
-                .setView(ed)
-                .setPositiveButton(L.t("ok"), new android.content.DialogInterface.OnClickListener() {
-                    @Override public void onClick(android.content.DialogInterface d, int w) {
-                        ps.setSrcName(col, scene, id, ed.getText().toString());
-                        String nm = sourceName(id);
-                        AudioBus.get().setSrcName(PlaylistStore.busOf(id), nm);
-                        DiagLog.log("源已改名：" + id + " → " + nm);
-                        refreshPlayList();
-                        refreshSourcesPage();
-                        syncViews();
-                    }
-                })
-                .setNegativeButton(L.t("cancel"), null)
-                .show();
+        renamingId = id;
+        refreshSourcesPage();
+        DiagLog.log("开始重命名：" + id);
+    }
+
+    /** 改名落库：写进场景的 srcNames，总线名、列表标题、混音器轨道一起换 */
+    private void finishRename(String id, String text) {
+        PlaylistStore ps = PlaylistStore.get(this);
+        ps.setSrcName(ps.currentName(), ps.curSceneName(ps.currentName()), id, text);
+        renamingId = null;
+        String nm = sourceName(id);
+        AudioBus.get().setSrcName(PlaylistStore.busOf(id), nm);
+        DiagLog.log("源已改名：" + id + " → " + nm);
+        refreshPlayList();
+        refreshSourcesPage();
+        syncViews();
+    }
+
+    private void cancelRename() {
+        renamingId = null;
+        refreshSourcesPage();
     }
 
     /** 在场景里切换「要编辑哪个媒体源的播放列表」：点源行就选它 */
@@ -1959,6 +1974,69 @@ public class MainActivity extends Activity {
         klp.rightMargin = (int) (dp * 8);
         kind.setLayoutParams(klp);
         row.addView(kind);
+
+        if (id.equals(renamingId)) {
+            final android.widget.EditText ed = new android.widget.EditText(this);
+            ed.setSingleLine(true);
+            ed.setTextSize(13);
+            ed.setTextColor(Color.parseColor("#D5D8DE"));
+            ed.setText(sourceName(id));
+            ed.setSelection(ed.getText().length());
+            ed.setBackground(PanelKit.roundBg(PanelKit.GREY3, PanelKit.BORDER, dp, 3));
+            ed.setPadding((int) (dp * 6), (int) (dp * 2), (int) (dp * 6), (int) (dp * 2));
+            ed.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+            ed.setInputType(android.text.InputType.TYPE_CLASS_TEXT);
+            ed.setLayoutParams(new LinearLayout.LayoutParams(0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+            final boolean[] settled = { false };
+            ed.setOnEditorActionListener(new TextView.OnEditorActionListener() {
+                @Override public boolean onEditorAction(TextView v, int actionId,
+                                                        android.view.KeyEvent ev) {
+                    if (settled[0]) return true;
+                    settled[0] = true;
+                    finishRename(sid, v.getText().toString());
+                    return true;
+                }
+            });
+            /* 点别处就走人：跟 OBS 的 inline 编辑一致，失焦即生效 */
+            ed.setOnFocusChangeListener(new View.OnFocusChangeListener() {
+                @Override public void onFocusChange(View v, boolean has) {
+                    if (!has && !settled[0]) {
+                        settled[0] = true;
+                        finishRename(sid, ((TextView) v).getText().toString());
+                    }
+                }
+            });
+            ed.setOnKeyListener(new View.OnKeyListener() {
+                @Override public boolean onKey(View v, int code, android.view.KeyEvent e) {
+                    if (e.getAction() != android.view.KeyEvent.ACTION_DOWN) return false;
+                    if (code == android.view.KeyEvent.KEYCODE_ESCAPE) {
+                        settled[0] = true;
+                        cancelRename();
+                        return true;
+                    }
+                    return false;
+                }
+            });
+            row.addView(ed);
+            /* 这一行正在改名：别让点击/长按再抢事件 */
+            row.setClickable(false);
+            row.setLongClickable(false);
+            ed.post(new Runnable() {
+                @Override public void run() {
+                    ed.requestFocus();
+                    try {
+                        android.view.inputmethod.InputMethodManager imm =
+                                (android.view.inputmethod.InputMethodManager) getSystemService(
+                                        android.content.Context.INPUT_METHOD_SERVICE);
+                        if (imm != null) imm.showSoftInput(ed,
+                                android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+                    } catch (Throwable ignored) { }
+                }
+            });
+            return row;
+        }
 
         TextView title = new TextView(this);
         title.setText(sourceName(id));
@@ -2014,6 +2092,18 @@ public class MainActivity extends Activity {
                 selectSource(sid);
             }
         });
+        row.setOnTouchListener(new View.OnTouchListener() {
+            @Override public boolean onTouch(View v, android.view.MotionEvent e) {
+                int a = e.getActionMasked();
+                if (a == android.view.MotionEvent.ACTION_DOWN
+                        || a == android.view.MotionEvent.ACTION_MOVE) {
+                    lpX = e.getRawX();
+                    lpY = e.getRawY();
+                }
+                return false;                   /* 不吃事件，点击/长按照常 */
+            }
+        });
+
         /* 长按 = OBS 右键菜单：重命名 / 属性（属性里就是原来那张面板） */
         row.setOnLongClickListener(new View.OnLongClickListener() {
             @Override public boolean onLongClick(View v) {
