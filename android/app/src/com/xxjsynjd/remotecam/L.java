@@ -285,7 +285,18 @@ public final class L {
         M.put("ntProgStep2", new String[]{"正在后台安装 camctl 控制台程序","Installing the camctl console in the background",null,null,null,null,null,null});
         M.put("ntProgStep3", new String[]{"正在写配置、检查 curl 与 base64","Writing config, checking curl and base64",null,null,null,null,null,null});
         M.put("ntProgDone", new String[]{"Termux 环境初始化完成","Termux environment ready",null,null,null,null,null,null});
-        M.put("speakRepo", new String[]{"换源建议选清华 TUNA。原因三条：第一，Termux 官方源在境外，国内直连经常只有几十 KB 每秒，甚至直接超时；清华 TUNA 在国内有加速节点，同一批包能跑到几 MB 每秒。第二，TUNA 每小时同步一次上游，包比较新，不会出现版本对不上、依赖找不到的情况。第三，它走 HTTPS，pkg 的签名校验照样生效，不会因为换源带来安全问题。如果清华源连不上，就退到中科大 USTC 源，同样在国内、同样走 HTTPS。选完跑完，回到通知面板点下一步。","For the mirror, pick Tsinghua TUNA. Three reasons. One, the official Termux mirrors sit outside China, so direct connections often crawl at tens of kilobytes per second or time out entirely; TUNA has domestic nodes and the same packages come down at megabytes per second. Two, TUNA syncs upstream hourly, so packages stay current and you avoid version mismatches or missing dependencies. Three, it serves over HTTPS, so pkg signature checks still apply and switching mirrors costs you no safety. If Tsinghua is unreachable, fall back to USTC, also domestic and also HTTPS. When it finishes, come back and tap next in the notification panel.",null,null,null,null,null,null});
+        M.put("speakRepo", new String[]{
+                "换源这么点。第一屏问你要镜像组还是单条镜像，直接回车，默认就是镜像组，旁边写着推荐。"
+              + "第二屏问用哪一组的镜像，方向键往下走到第三项，Mirrors in Chinese Mainland，按空格打上星号，再回车。"
+              + "定下来以后主库是 https://mirrors.tuna.tsinghua.edu.cn/termux/apt/termux-main，root 库是 termux-root，图形库是 termux-x11，都挂在清华 TUNA 下面。"
+              + "为什么是它：官方源在境外，国内直连常只有几十 KB 每秒甚至超时；TUNA 有国内节点，同一批包能到几 MB 每秒；每小时同步一次上游，包不会版本对不上；而且走 HTTPS，pkg 的签名校验照旧生效。"
+              + "要是想钉死一条，就在第一屏选 Single mirror，列表里挑 mirrors.tuna.tsinghua.edu.cn 那一行，描述是 Mirror by Tsinghua University TUNA Association。",
+                "Here is exactly what to tap. Screen one asks whether you want a mirror group or a single mirror, just press enter, the group option is preselected and marked recommended. "
+              + "Screen two asks which group, move down to the third entry, Mirrors in Chinese Mainland, hit space to put the star on it, then enter. "
+              + "After that the main repo is https://mirrors.tuna.tsinghua.edu.cn/termux/apt/termux-main, root is termux-root and x11 is termux-x11, all under Tsinghua TUNA. "
+              + "Why this one: the official mirrors sit outside China where direct links crawl at tens of kilobytes or time out; TUNA has domestic nodes serving the same packages at megabytes; it syncs upstream hourly so versions never drift; and it is HTTPS, so pkg signature checks still apply. "
+              + "If you would rather pin one mirror, pick Single mirror on screen one and choose the mirrors.tuna.tsinghua.edu.cn row, described as Mirror by Tsinghua University TUNA Association.",
+                null,null,null,null,null,null});
         M.put("adbInjectFail", new String[]{"注入没成功","Injection failed",null,null,null,null,null,null});
         M.put("termuxAutoInstall", new String[]{"没检测到 Termux，正在自动下载并按 ABI 拉起安装…","Termux not found: downloading and launching the installer automatically…",null,null,null,null,null,null});
         M.put("termuxDownloading", new String[]{"正在下载 Termux","Downloading Termux",null,null,null,null,null,null});
