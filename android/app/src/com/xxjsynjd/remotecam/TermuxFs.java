@@ -28,7 +28,7 @@ public final class TermuxFs {
     /**
      * 在 Termux 终端里打开 camctl 控制台：
      * 走同一条 RUN_COMMAND 通道，但 BACKGROUND=false + 新建会话，命令结束时留一个交互 bash，
-     * 效果等于用户自己在 Termux 里敲 camctl（无参数进系统视图，<> / [] 提示符那套）。
+     * 效果等于用户自己在 Termux 里敲 camctl config（进配置视图，<> / [] 提示符那套）。
      * Termux 没装 / 没开 allow-external-apps 时返回 false，由调用方回退到复制命令。
      */
     public static boolean openConsole(Context ctx) {
@@ -37,7 +37,7 @@ public final class TermuxFs {
         it.setClassName(TERMUX_PKG, TERMUX_SVC);
         it.putExtra("com.termux.RUN_COMMAND_PATH", bin + "/bash");
         it.putExtra("com.termux.RUN_COMMAND_ARGUMENTS", new String[]{
-                "-lc", "cd ~; " + bin + "/camctl; exec " + bin + "/bash"});
+                "-lc", "cd ~; " + bin + "/camctl config; exec " + bin + "/bash"});
         it.putExtra("com.termux.RUN_COMMAND_WORKDIR", "/data/data/com.termux/files/home");
         it.putExtra("com.termux.RUN_COMMAND_BACKGROUND", false);
         /* 2 = 新建会话，避免把用户正在用的那个终端顶掉 */

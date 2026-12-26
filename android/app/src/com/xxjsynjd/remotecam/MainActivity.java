@@ -632,7 +632,7 @@ public class MainActivity extends Activity {
         });
         root.addView(aclBtn);
 
-        /* Termux 控制台入口：点一下就在 Termux 里新开一个会话跑 camctl（无参数进系统视图），
+        /* Termux 控制台入口：点一下就在 Termux 里新开一个会话跑 camctl config（进配置视图），
            手机端和 Termux 端共用同一套口令与视图权限，不用回到桌面自己敲命令 */
         Button termuxBtn = new Button(this);
         termuxBtn.setText(L.t("termuxConsole"));
