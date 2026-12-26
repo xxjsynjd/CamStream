@@ -108,9 +108,10 @@ public final class MixerPopup {
             tv.setTextColor(it.enabled ? cText() : cTextOff());
             tv.setPadding((int) (dp * 12), (int) (dp * 7), (int) (dp * 12), (int) (dp * 7));
 
+            /* 每一项都撑满菜单宽度：QMenu 的 item:selected 是整行高亮，
+               菜单宽度由最宽那项决定，按下时高亮背景自然就是整个菜单的宽度 */
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    minWidth > 0 ? ViewGroup.LayoutParams.MATCH_PARENT
-                                 : ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT);
             if (i > 0) lp.topMargin = Math.max(1, (int) (dp * 1.5f));
             tv.setLayoutParams(lp);

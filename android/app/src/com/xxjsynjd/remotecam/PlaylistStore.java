@@ -47,6 +47,9 @@ public final class PlaylistStore {
          */
         public final java.util.LinkedHashMap<String, List<String>> instTracks =
                 new java.util.LinkedHashMap<String, List<String>>();
+        /** 每个实例的自定义名字（OBS 里源可以在菜单里 Rename）；没有就按类型自动编号 */
+        public final java.util.LinkedHashMap<String, String> srcNames =
+                new java.util.LinkedHashMap<String, String>();
         public Scene(String n) { name = n; }
 
         /** 这个实例的曲目；没有就建一个空的 */
@@ -185,6 +188,15 @@ public final class PlaylistStore {
                             if (isMedia(sid) && !sc.instTracks.containsKey(sid))
                                 sc.instTracks.put(sid, new ArrayList<String>());
                         }
+                        JSONObject nmO = so.optJSONObject("srcNames");
+                        if (nmO != null) {
+                            java.util.Iterator<String> itn = nmO.keys();
+                            while (itn.hasNext()) {
+                                String nk = itn.next();
+                                String nv = nmO.optString(nk, "");
+                                if (nv.length() > 0) sc.srcNames.put(nk, nv);
+                            }
+                        }
                         JSONObject pr = so.optJSONObject("props");
                         if (pr != null) {
                             java.util.Iterator<String> it = pr.keys();
@@ -272,6 +284,9 @@ public final class PlaylistStore {
                     JSONObject pro = new JSONObject();
                     for (String k : sc.props.keySet()) pro.put(k, sc.props.get(k));
                     sco.put("props", pro);
+                    JSONObject nm = new JSONObject();
+                    for (String k : sc.srcNames.keySet()) nm.put(k, sc.srcNames.get(k));
+                    sco.put("srcNames", nm);
                     scArr.put(sco);
                 }
                 so.put("scenes", scArr);
@@ -423,6 +438,32 @@ public final class PlaylistStore {
             return new ArrayList<String>();
         }
         return new ArrayList<String>(l);
+    }
+
+    /** 源的自定义名字（重命名过才有），没有返回空串 */
+    public synchronized String srcName(String col, String scene, String inst) {
+        load();
+        int i = indexOf(col);
+        if (i < 0 || inst == null) return "";
+        Scene sc = sets.get(i).scene(scene);
+        if (sc == null) return "";
+        String n = sc.srcNames.get(inst);
+        return n == null ? "" : n;
+    }
+
+    /** 重命名一个源；传空等于恢复自动编号名 */
+    public synchronized void setSrcName(String col, String scene, String inst, String name) {
+        load();
+        int i = indexOf(col);
+        if (i < 0 || inst == null) return;
+        Scene sc = sets.get(i).scene(scene);
+        if (sc == null) return;
+        String v = name == null ? "" : name.trim();
+        if (v.length() == 0) sc.srcNames.remove(inst);
+        else sc.srcNames.put(inst, v);
+        save();
+        DiagLog.log("源重命名：" + inst + " → " + (v.length() == 0 ? "（自动名）" : v)
+                + "（" + col + " / " + scene + "）");
     }
 
     /** 往某个实例的播放列表尾部追加 */

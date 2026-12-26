@@ -1000,7 +1000,7 @@ public class MainActivity extends Activity {
             p = Player.create(this, PlaylistStore.busOf(inst));
             players.put(inst, p);
             AudioBus b = AudioBus.get();
-            b.setSrcName(p.busSrc(), PlaylistStore.instLabel(inst, L.t("srcPlayer")));
+            b.setSrcName(p.busSrc(), sourceName(inst));
             /* 新加的实例跟着主播放器走：主的那路开着监听/输出，新加的也开，
                否则加完听不见，会以为是没生效 */
             /* 加进来就能听见：新实例一路默认开输出与监听，否则「可同时出声」等于没实现 */
@@ -1838,8 +1838,13 @@ public class MainActivity extends Activity {
         sourcesPage.addView(hint);
     }
 
-    /** 源名字 */
+    /** 源名字：重命名过就用自定义名，否则按类型自动编号（Media player 2 …） */
     private String sourceName(String id) {
+        if (id == null) return "";
+        PlaylistStore ps = PlaylistStore.get(this);
+        String col = ps.currentName();
+        String custom = ps.srcName(col, ps.curSceneName(col), id);
+        if (custom.length() > 0) return custom;
         return PlaylistStore.instLabel(id, "mic".equals(id) ? L.t("srcMic") : L.t("srcPlayer"));
     }
 
@@ -1861,6 +1866,49 @@ public class MainActivity extends Activity {
     private long lastTapAt;
 
     /** 源的一行：名字 + 实时状态 + 启停开关（开关只作显示，点整行切换） */
+    /** 源的长按菜单（OBS 右键菜单的那几项：Rename / Properties） */
+    private void showSourceMenu(View anchor, final String id) {
+        int[] loc = new int[2];
+        anchor.getLocationOnScreen(loc);
+        float dp = getResources().getDisplayMetrics().density;
+        java.util.List<MixerPopup.Item> items = new java.util.ArrayList<MixerPopup.Item>();
+        items.add(new MixerPopup.Item(1, L.t("setRename")));
+        items.add(new MixerPopup.Item(2, L.t("propsTitle")));
+        MixerPopup.show(this, anchor, loc[0], loc[1], items, new MixerPopup.OnPick() {
+            @Override public void onPick(int which) {
+                if (which == 1) renameSource(id);
+                else showSourceProps(id);
+            }
+        }, null);
+    }
+
+    /** 重命名这个源（OBS 里改名只影响显示名，不动实例本身） */
+    private void renameSource(final String id) {
+        final PlaylistStore ps = PlaylistStore.get(this);
+        final String col = ps.currentName();
+        final String scene = ps.curSceneName(col);
+        final android.widget.EditText ed = new android.widget.EditText(this);
+        ed.setSingleLine(true);
+        ed.setText(sourceName(id));
+        ed.setSelection(ed.getText().length());
+        new ObsDialog(this)
+                .setTitle(L.t("setRename"))
+                .setView(ed)
+                .setPositiveButton(L.t("ok"), new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int w) {
+                        ps.setSrcName(col, scene, id, ed.getText().toString());
+                        String nm = sourceName(id);
+                        AudioBus.get().setSrcName(PlaylistStore.busOf(id), nm);
+                        DiagLog.log("源已改名：" + id + " → " + nm);
+                        refreshPlayList();
+                        refreshSourcesPage();
+                        syncViews();
+                    }
+                })
+                .setNegativeButton(L.t("cancel"), null)
+                .show();
+    }
+
     /** 在场景里切换「要编辑哪个媒体源的播放列表」：点源行就选它 */
     /**
      * OBS 的选中语义：点一行只是「选中这个源」——高亮它，播放列表面板跟着它走。
@@ -1966,10 +2014,10 @@ public class MainActivity extends Activity {
                 selectSource(sid);
             }
         });
-        /* 长按 = OBS 右键 → Properties */
+        /* 长按 = OBS 右键菜单：重命名 / 属性（属性里就是原来那张面板） */
         row.setOnLongClickListener(new View.OnLongClickListener() {
             @Override public boolean onLongClick(View v) {
-                showSourceProps(id);
+                showSourceMenu(v, sid);
                 return true;
             }
         });
