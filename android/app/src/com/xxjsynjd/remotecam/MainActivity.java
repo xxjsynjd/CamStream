@@ -1502,6 +1502,7 @@ public class MainActivity extends Activity {
         eye.setClickable(false);
         eye.setFocusable(false);
         eye.setText("");
+        PanelKit.obsCheck(eye, dp);
         row.addView(eye);
 
         row.setOnClickListener(new View.OnClickListener() {
@@ -1510,7 +1511,145 @@ public class MainActivity extends Activity {
                 refreshSourcesPage();
             }
         });
+        /* 长按 = OBS 右键 → Properties */
+        row.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override public boolean onLongClick(View v) {
+                showSourceProps(id);
+                return true;
+            }
+        });
         return row;
+    }
+
+    /**
+     * 源属性面板（对应 OBS 右键 → Properties）。
+     * 里头每一项都直接落到 AudioBus 那一路的真实开关上，不做假选项。
+     */
+    private void showSourceProps(final String id) {
+        final float dp = getResources().getDisplayMetrics().density;
+        final int src = "mic".equals(id) ? AudioBus.MIC : AudioBus.PLAYER;
+        AudioBus bus = AudioBus.get();
+        final PlaylistStore ps = PlaylistStore.get(this);
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(0, (int) (dp * 4), 0, 0);
+
+        /* 输出到局域网 */
+        final android.widget.CheckBox cbOut = new android.widget.CheckBox(this);
+        cbOut.setText(L.t("propOutput"));
+        cbOut.setTextColor(Color.parseColor("#DDDDDD"));
+        cbOut.setTextSize(13);
+        cbOut.setChecked(bus.isOutput(src));
+        PanelKit.obsCheck(cbOut, dp);
+        cbOut.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+            @Override public void onCheckedChanged(android.widget.CompoundButton b, boolean on) {
+                AudioBus.get().setOutput(src, on);
+                DiagLog.log("属性：" + sourceName(id) + " 输出=" + on);
+            }
+        });
+        box.addView(cbOut);
+
+        /* 本地监听 */
+        final android.widget.CheckBox cbMon = new android.widget.CheckBox(this);
+        cbMon.setText(L.t("propMonitor"));
+        cbMon.setTextColor(Color.parseColor("#DDDDDD"));
+        cbMon.setTextSize(13);
+        cbMon.setChecked(bus.isMonitor(src));
+        PanelKit.obsCheck(cbMon, dp);
+        cbMon.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+            @Override public void onCheckedChanged(android.widget.CompoundButton b, boolean on) {
+                AudioBus.get().setMonitor(src, on);
+                if (on && src == AudioBus.MIC) {
+                    Toast.makeText(MainActivity.this, L.t("micMonitorWarn"), Toast.LENGTH_LONG).show();
+                }
+                DiagLog.log("属性：" + sourceName(id) + " 监听=" + on);
+            }
+        });
+        box.addView(cbMon);
+
+        /* 静音 */
+        final android.widget.CheckBox cbMute = new android.widget.CheckBox(this);
+        cbMute.setText(L.t("propMute"));
+        cbMute.setTextColor(Color.parseColor("#DDDDDD"));
+        cbMute.setTextSize(13);
+        cbMute.setChecked(bus.isMuted(src));
+        PanelKit.obsCheck(cbMute, dp);
+        cbMute.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+            @Override public void onCheckedChanged(android.widget.CompoundButton b, boolean on) {
+                AudioBus.get().setMuted(src, on);
+                DiagLog.log("属性：" + sourceName(id) + " 静音=" + on);
+            }
+        });
+        box.addView(cbMute);
+
+        /* 增益 */
+        TextView gainLab = new TextView(this);
+        gainLab.setText(L.t("propGain") + "：" + String.format(java.util.Locale.US, "%+.1f dB",
+                bus.gainDb(src)));
+        gainLab.setTextColor(PanelKit.TEXT_MUTED);
+        gainLab.setTextSize(12);
+        gainLab.setPadding(0, (int) (dp * 12), 0, (int) (dp * 4));
+        box.addView(gainLab);
+        final TextView gainVal = gainLab;
+
+        SliderBar gainBar = new SliderBar(this);
+        gainBar.setMax(1000);
+        int gp = (int) ((bus.gainDb(src) - AudioBus.GAIN_MIN_DB)
+                / (AudioBus.GAIN_MAX_DB - AudioBus.GAIN_MIN_DB) * 1000f);
+        gainBar.setProgress(Math.max(0, Math.min(1000, gp)));
+        gainBar.setOnChange(new SliderBar.OnChange() {
+            @Override public void onProgress(int p, boolean fromUser) {
+                float db = AudioBus.GAIN_MIN_DB
+                        + (AudioBus.GAIN_MAX_DB - AudioBus.GAIN_MIN_DB) * p / 1000f;
+                if (fromUser) AudioBus.get().setGainDb(src, db);
+                gainVal.setText(L.t("propGain") + "：" + String.format(java.util.Locale.US, "%+.1f dB", db));
+            }
+            @Override public void onStart() { }
+            @Override public void onStop() { }
+        });
+        box.addView(gainBar);
+
+        /* 同步延迟 */
+        TextView syncLab = new TextView(this);
+        syncLab.setText(L.t("propSync") + "：" + bus.syncMs(src) + " ms");
+        syncLab.setTextColor(PanelKit.TEXT_MUTED);
+        syncLab.setTextSize(12);
+        syncLab.setPadding(0, (int) (dp * 12), 0, (int) (dp * 4));
+        box.addView(syncLab);
+        final TextView syncVal = syncLab;
+
+        SliderBar syncBar = new SliderBar(this);
+        syncBar.setMax(500);
+        syncBar.setProgress(Math.max(0, Math.min(500, bus.syncMs(src))));
+        syncBar.setOnChange(new SliderBar.OnChange() {
+            @Override public void onProgress(int p, boolean fromUser) {
+                if (fromUser) AudioBus.get().setSyncMs(src, p);
+                syncVal.setText(L.t("propSync") + "：" + p + " ms");
+            }
+            @Override public void onStart() { }
+            @Override public void onStop() { }
+        });
+        box.addView(syncBar);
+
+        /* 只读信息 */
+        TextView info = new TextView(this);
+        if (src == AudioBus.MIC) {
+            info.setText(L.t("propMicInfo"));
+        } else {
+            info.setText(String.format(L.t("propPlInfo"),
+                    ps.tracksOf(ps.currentName()).size(), ps.currentName()));
+        }
+        info.setTextColor(PanelKit.TEXT_MUTED);
+        info.setTextSize(11);
+        info.setPadding(0, (int) (dp * 12), 0, 0);
+        box.addView(info);
+
+        new ObsDialog(this)
+                .setTitle(L.t("propsTitle") + " \u00b7 " + sourceName(id))
+                .setView(box)
+                .setNegativeButton(L.t("close"), null)
+                .show();
     }
 
     /** 启用/停用某个源（都是真的动到那一路，不是只改个标记） */

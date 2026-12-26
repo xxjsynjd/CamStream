@@ -183,6 +183,14 @@ public final class L {
         M.put("permNotiBody", new String[]{"通知权限用于显示「服务正在运行」的常驻通知，方便你随时从通知栏停止服务。","Notifications show the persistent “service running” notice so you can stop the service from the notification bar.",null,null,null,null,null,null});
         /* ---- 播放列表选项卡（播放列表 / 播放列表场景集合） ---- */
         M.put("plTabSets", new String[]{"播放列表场景集合","Playlist set scenes",null,null,null,null,null,null});
+        M.put("propsTitle", new String[]{"属性","Properties",null,null,null,null,null,null});
+        M.put("propOutput", new String[]{"输出到局域网（给 OBS / 浏览器）","Output to the LAN (OBS / browsers)",null,null,null,null,null,null});
+        M.put("propMonitor", new String[]{"本地监听（本机扬声器/耳机）","Monitor locally (speaker / headphones)",null,null,null,null,null,null});
+        M.put("propMute", new String[]{"静音","Mute",null,null,null,null,null,null});
+        M.put("propGain", new String[]{"增益","Gain",null,null,null,null,null,null});
+        M.put("propSync", new String[]{"同步延迟","Sync delay",null,null,null,null,null,null});
+        M.put("propMicInfo", new String[]{"手机麦克风 · 48 kHz · 2 声道；开关在面板上点这一行。","Phone microphone · 48 kHz · 2 ch. Toggle it by tapping the row in the panel.",null,null,null,null,null,null});
+        M.put("propPlInfo", new String[]{"播放列表源 · 当前 %d 首 · 集合：%s。切歌与循环在「播放列表」页。","Player source · %d track(s) · set: %s. Switch tracks on the Playlist tab.",null,null,null,null,null,null});
         M.put("plTabSources", new String[]{"播放源","Sources",null,null,null,null,null,null});
         M.put("srcPlayer", new String[]{"媒体播放器","Media player",null,null,null,null,null,null});
         M.put("srcMic", new String[]{"麦克风","Microphone",null,null,null,null,null,null});
