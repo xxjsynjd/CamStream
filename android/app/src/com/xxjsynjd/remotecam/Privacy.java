@@ -35,7 +35,7 @@ public final class Privacy {
     private static final int VER = 1;
 
     /** 发布在公网的隐私政策页（渠道审核与用户都要能直接打开） */
-    public static final String URL = "https://dcn5c0o5j38w.doubao.link/app/app_17mp5tb2ujx";
+    public static final String URL = "https://xxjsynjd.github.io/CamStream/p/";
 
     private Privacy() { }
 

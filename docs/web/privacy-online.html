@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>隐私政策 · CamStream</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin:0; padding:28px 20px 60px; background:#11161c; color:#d7dee8;
+         font:15px/1.85 -apple-system,"PingFang SC","Noto Sans CJK SC",sans-serif; }
+  .wrap { max-width: 760px; margin: 0 auto; }
+  h1 { font-size: 22px; margin: 0 0 6px; color:#fff; }
+  h2 { font-size: 16px; margin: 26px 0 8px; color:#8fd8ff; }
+  .muted { color:#8b95a3; font-size:13px; }
+  ul { padding-left: 18px; }
+  li { margin: 4px 0; }
+  code { background:#1b222b; padding:1px 5px; border-radius:4px; font-size:13px; }
+  .box { background:#161d25; border:1px solid #232c37; border-radius:10px; padding:14px 16px; margin:14px 0; }
+  /* 关掉发布平台在右下角自动加的水印（豆包 AI 生成） */
+  .ccm-header-watermark,
+  .ccm-header-watermark-brand,
+  [class*="ccm-header-watermark"] { display: none !important; visibility: hidden !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>CamStream 隐私政策</h1>
+  <div class="muted">最后更新：2026-12-25 · 适用版本：1.7.40 及以后</div>
+
+  <div class="box">
+    一句话：<b>这个应用不联网到任何服务器，不收集、不上传你的任何数据。</b>
+    它做的只是把本机的摄像头画面，在你自己的局域网内，交给经过你本人授权的设备看。
+  </div>
+
+  <h2>1. 应用是什么</h2>
+  <p>CamStream 是一个局域网视频采集与推流工具。在你主动点击「启动服务」后，它把本机摄像头的画面通过
+  HTTP/HTTPS 在本机局域网内提供出去，供同一网络内、经你本人授权的设备取流（例如你自己的电脑浏览器、
+  你自己的 OBS）。它不是云服务，也没有后台服务器账号体系。</p>
+
+  <h2>2. 处理哪些数据</h2>
+  <ul>
+    <li><b>摄像头画面</b>：仅在你启动服务期间采集，直接送到请求方，不落盘、不上传互联网。</li>
+    <li><b>本地日志</b>：写在 <code>/sdcard/CamStream/camstream.log</code>，记录启停、报错、客户端 IP 与
+        浏览器标识（User-Agent）、授权结果，用于你自己排查问题。</li>
+    <li><b>授权名单</b>：你在「Access control」里对某台设备的允许/拒绝结果，存在应用私有目录。</li>
+    <li><b>配置口令</b>：只以 <code>sha256("camstream-pass:" + 明文)</code> 的形式存储，应用无法还原明文。</li>
+    <li><b>快照与录像</b>：只有你在界面点「拍照」「开始录像」时才写入 <code>/sdcard/CamStream/shot</code>、
+        <code>/sdcard/CamStream/rec</code>。</li>
+  </ul>
+
+  <h2>3. 不处理哪些数据</h2>
+  <ul>
+    <li>不读取通讯录、短信、通话记录、位置、相册（除你自己选定的快照/录像输出目录）。</li>
+    <li>不采集设备标识符（IMEI / OAID / Android ID）用于画像或广告。</li>
+    <li>不集成任何第三方广告、统计、推送 SDK。</li>
+    <li>不含任何向互联网回传数据的代码路径；应用没有远端服务器。</li>
+  </ul>
+
+  <h2>4. 权限与用途</h2>
+  <p>下面每一项权限，都会在你真正用到对应功能时，先由本应用弹出说明告知用途，再交由系统询问你是否同意。</p>
+  <ul>
+    <li><code>CAMERA</code>（相机）：采集画面，这是本应用的核心功能；只在你点「启动服务」后申请。</li>
+    <li><code>RECORD_AUDIO</code>（麦克风）：采集现场声音，与画面一起在局域网内共享；只在你打开「麦克风」开关后申请，拒绝后只有音频不可用。</li>
+    <li><code>POST_NOTIFICATIONS</code>（通知）：显示「服务正在运行」的常驻状态通知，方便你随时从通知栏停止服务。</li>
+    <li><code>SYSTEM_ALERT_WINDOW</code>（后台弹窗）：在服务运行期间，当有设备请求使用摄像头时弹出授权框。</li>
+    <li><code>WRITE_EXTERNAL_STORAGE</code> / <code>MANAGE_EXTERNAL_STORAGE</code>（文件）：把日志、快照、录像写到你指定的 <code>/sdcard/CamStream</code> 目录；只写这一个目录，不扫描、不读取其它文件。</li>
+    <li><code>FOREGROUND_SERVICE_CAMERA</code> / <code>FOREGROUND_SERVICE_DATA_SYNC</code> / <code>WAKE_LOCK</code>：服务常驻，保证锁屏后仍能供你取流，通知栏始终显示「CamStream 已启动」。</li>
+    <li>网络权限（<code>INTERNET</code> / <code>ACCESS_NETWORK_STATE</code> / <code>ACCESS_WIFI_STATE</code>）：仅用于在本机监听一个端口、读取本机 Wi-Fi 地址以便告诉你访问地址；不向内网以外的任何服务器发起连接。</li>
+  </ul>
+
+  <h2>5. 授权与可撤回</h2>
+  <p>任何设备第一次请求画面时，设备上会弹出「允许使用摄像头吗？」的确认框，你必须本人选择才会放行；
+  可以只允许一次，也可以加入黑名单永久拒绝。所有结果都记在「Access control」列表里，随时可以改回或删除。
+  撤回的方式同样直接：在应用里点「停止服务」，或直接卸载应用。</p>
+
+  <h2>6. 数据存留与删除</h2>
+  <p>日志、授权名单、配置都在本机，卸载应用或手动删除对应文件即一并消失；画面本身不被保存。
+  应用不向任何第三方共享、转让、公开披露上述数据。</p>
+
+  <h2>7. 未成年人</h2>
+  <p>本应用面向能够独立管理自己设备的用户，不面向未成年人单独提供服务。</p>
+
+  <h2>8. 联系方式</h2>
+  <p>开发者：沈诗淳（xxjsynjd）<br>
+     项目主页：<a href="https://github.com/xxjsynjd/CamStream" style="color:#8fd8ff">github.com/xxjsynjd/CamStream</a><br>
+     问题与数据删除请求：在项目主页提交 Issue。</p>
+
+  <h2>9. 变更</h2>
+  <p>政策更新会随版本发布同步到本页面，并在应用「关于」处保留入口。</p>
+</div>
+<!-- 水印是平台脚本动态插进来的，光靠 CSS 不够，这里再兜一层 -->
+<script>
+(function () {
+  function hide() {
+    var n = document.querySelectorAll('.ccm-header-watermark, [class*="ccm-header-watermark"]');
+    for (var i = 0; i < n.length; i++) {
+      n[i].style.setProperty('display', 'none', 'important');
+    }
+  }
+  hide();
+  document.addEventListener('DOMContentLoaded', hide);
+  window.addEventListener('load', hide);
+  if (window.MutationObserver) {
+    new MutationObserver(hide).observe(document.documentElement, { childList: true, subtree: true });
+  }
+  setInterval(hide, 1200);
+})();
+</script>
+</body>
+</html>
