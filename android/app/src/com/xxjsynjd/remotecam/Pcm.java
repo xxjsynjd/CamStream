@@ -43,9 +43,19 @@ public class Pcm {
     private final Runnable onEof;
     private Thread th;
 
+    /** 媒体源属性：用第几条音轨、要不要优先硬件解码 */
+    private final int audioTrackIdx;
+    private final boolean preferHw;
+
     public Pcm(File f, Runnable eofCallback) {
+        this(f, eofCallback, 0, true);
+    }
+
+    public Pcm(File f, Runnable eofCallback, int trackIdx, boolean hw) {
         file = f;
         onEof = eofCallback;
+        audioTrackIdx = Math.max(0, trackIdx);
+        preferHw = hw;
     }
 
     public void start() {
@@ -150,6 +160,50 @@ public class Pcm {
         notifyAll();
     }
 
+    /**
+     * 按「优先硬件解码」挑解码器：挑不到就退回系统默认。
+     * OBS 里这个开关默认开着，关掉时走软解（省得某些机器的硬解色彩/采样率不老实）。
+     */
+    private static MediaCodec createDecoder(String mime, boolean preferHw) {
+        try {
+            android.media.MediaCodecList list =
+                    new android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS);
+            MediaCodec fallback = null;
+            for (android.media.MediaCodecInfo ci : list.getCodecInfos()) {
+                if (ci.isEncoder()) continue;
+                boolean typeOk = false;
+                String[] types = ci.getSupportedTypes();
+                if (types != null) for (String t : types) {
+                    if (t != null && t.equalsIgnoreCase(mime)) { typeOk = true; break; }
+                }
+                if (!typeOk) continue;
+                boolean sw;
+                if (android.os.Build.VERSION.SDK_INT >= 29) {
+                    sw = ci.isSoftwareOnly();
+                } else {
+                    String n = ci.getName() == null ? "" : ci.getName().toLowerCase();
+                    sw = n.startsWith("omx.google.") || n.contains(".sw.") || n.contains("software");
+                }
+                if (preferHw != sw) {
+                    try {
+                        return MediaCodec.createByCodecName(ci.getName());
+                    } catch (Throwable ignored) { }
+                }
+                if (fallback == null) {
+                    try {
+                        fallback = MediaCodec.createByCodecName(ci.getName());
+                    } catch (Throwable ignored) { }
+                }
+            }
+            if (fallback != null) return fallback;
+        } catch (Throwable ignored) { }
+        try {
+            return MediaCodec.createDecoderByType(mime);
+        } catch (Throwable t) {
+            throw new RuntimeException(t);      /* 交给 loop 的 catch 统一记日志 */
+        }
+    }
+
     /* ---------------- 解码 ---------------- */
 
     private void loop() {
@@ -158,18 +212,22 @@ public class Pcm {
         try {
             ex = new MediaExtractor();
             ex.setDataSource(file.getAbsolutePath());
-            int track = -1;
-            MediaFormat fmt = null;
+            /* 先把这个文件里所有音轨列出来，属性页选的第几轨就取第几轨 */
+            java.util.List<Integer> audioTracks = new java.util.ArrayList<Integer>();
             for (int i = 0; i < ex.getTrackCount(); i++) {
                 MediaFormat mf = ex.getTrackFormat(i);
                 String mime = mf.getString(MediaFormat.KEY_MIME);
-                if (mime != null && mime.startsWith("audio/")) {
-                    track = i;
-                    fmt = mf;
-                    break;
-                }
+                if (mime != null && mime.startsWith("audio/")) audioTracks.add(i);
             }
-            if (track < 0) { DiagLog.log("没有音轨：" + file.getName()); eof = true; fireEof(); return; }
+            if (audioTracks.isEmpty()) {
+                DiagLog.log("没有音轨：" + file.getName());
+                eof = true;
+                fireEof();
+                return;
+            }
+            int pick = Math.min(audioTrackIdx, audioTracks.size() - 1);
+            int track = audioTracks.get(pick);
+            MediaFormat fmt = ex.getTrackFormat(track);
             ex.selectTrack(track);
             durMs = fmt.containsKey(MediaFormat.KEY_DURATION)
                     ? fmt.getLong(MediaFormat.KEY_DURATION) / 1000 : 0;
@@ -179,7 +237,7 @@ public class Pcm {
                     ? fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE) : 44100;
             int srcCh = fmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)
                     ? fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT) : CH;
-            dec = MediaCodec.createDecoderByType(mime);
+            dec = createDecoder(mime, preferHw);
             dec.configure(fmt, null, null, 0);
             dec.start();
             DiagLog.log("解码：" + file.getName() + " " + srcRate + "Hz/" + srcCh + "ch");

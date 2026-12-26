@@ -25,6 +25,8 @@ public final class Mic {
     private int rPos, wPos, count;
 
     private volatile boolean running;
+    /** 属性页显示用：实际开起来的 source / 采样率 */
+    private static volatile String lastDesc = "";
     private Thread worker;
     private AudioRecord rec;
 
@@ -45,6 +47,9 @@ public final class Mic {
     }
 
     public synchronized boolean running() { return running; }
+
+    /** 属性页「设备」那一行：空串表示还没开过 */
+    public static String describe() { return lastDesc; }
 
     /** 采样率 / 声道，供 HTTP 头拼 Content-Type */
     public static int rate() { return RATE; }
@@ -122,6 +127,8 @@ public final class Mic {
                     continue;
                 }
                 rec = r;
+                lastDesc = (asrc == MediaRecorder.AudioSource.UNPROCESSED ? "UNPROCESSED" : "MIC")
+                        + " · " + rate + " Hz 单声道 → " + RATE + " Hz 双声道";
                 DiagLog.log("麦克风：AudioRecord 就绪 source="
                         + (asrc == MediaRecorder.AudioSource.UNPROCESSED ? "UNPROCESSED" : "MIC")
                         + " " + rate + "Hz 单声道");

@@ -38,6 +38,9 @@ public final class PlaylistStore {
         public final List<String> sources = new ArrayList<String>();
         /** 这个场景自己的播放列表：切场景就换这套曲目（OBS 里播放列表属于媒体源，媒体源属于场景） */
         public final List<String> tracks = new ArrayList<String>();
+        /** 源的属性表（OBS 右键 → 属性 里那些）：键写成 "src.key"，比如 player.loop */
+        public final java.util.LinkedHashMap<String, String> props =
+                new java.util.LinkedHashMap<String, String>();
         public Scene(String n) { name = n; }
     }
 
@@ -112,6 +115,14 @@ public final class PlaylistStore {
                             String p = sts.optString(m, "");
                             if (p.length() > 0) sc.tracks.add(p);
                         }
+                        JSONObject pr = so.optJSONObject("props");
+                        if (pr != null) {
+                            java.util.Iterator<String> it = pr.keys();
+                            while (it.hasNext()) {
+                                String pk = it.next();
+                                sc.props.put(pk, pr.optString(pk, ""));
+                            }
+                        }
                         st.scenes.add(sc);
                     }
                     if (st.scenes.isEmpty()) {
@@ -175,6 +186,9 @@ public final class PlaylistStore {
                     JSONArray sts = new JSONArray();
                     for (String p : sc.tracks) sts.put(p);
                     sco.put("tracks", sts);
+                    JSONObject pro = new JSONObject();
+                    for (String k : sc.props.keySet()) pro.put(k, sc.props.get(k));
+                    sco.put("props", pro);
                     scArr.put(sco);
                 }
                 so.put("scenes", scArr);
@@ -451,6 +465,48 @@ public final class PlaylistStore {
     }
 
     /** 便捷版：当前场景的源 */
+    /* ---------------- 源属性（OBS 右键 → 属性） ---------------- */
+
+    /** 读某个源的一条属性；没有就用 def */
+    public synchronized String srcProp(String col, String scene, String src, String key, String def) {
+        Set st = get(col);
+        if (st == null) return def;
+        Scene sc = st.scene(scene);
+        String v = sc.props.get(src + "." + key);
+        return v == null ? def : v;
+    }
+
+    public synchronized boolean srcFlag(String col, String scene, String src, String key,
+                                       boolean def) {
+        return "1".equals(srcProp(col, scene, src, key, def ? "1" : "0"));
+    }
+
+    public synchronized int srcInt(String col, String scene, String src, String key, int def) {
+        try {
+            return Integer.parseInt(srcProp(col, scene, src, key, String.valueOf(def)));
+        } catch (Throwable t) {
+            return def;
+        }
+    }
+
+    /** 写一条属性并落盘（值传 null 等于删掉，回到默认） */
+    public synchronized void setSrcProp(String col, String scene, String src, String key,
+                                        String val) {
+        Set st = get(col);
+        if (st == null) return;
+        Scene sc = st.scene(scene);
+        if (sc == null) return;
+        String k = src + "." + key;
+        if (val == null) sc.props.remove(k);
+        else sc.props.put(k, val);
+        save();
+    }
+
+    public synchronized void setSrcFlag(String col, String scene, String src, String key,
+                                        boolean on) {
+        setSrcProp(col, scene, src, key, on ? "1" : "0");
+    }
+
     public synchronized List<String> sourcesOf(String col) {
         load();
         int i = indexOf(col);

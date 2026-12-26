@@ -46,6 +46,13 @@ public class Player {
     private volatile boolean playing;
     private volatile String dir = "";
 
+    /* 媒体源的属性（OBS 右键 → 属性）：循环、优先硬解、用第几轨 */
+    private volatile boolean loopList = true;
+    private volatile boolean preferHw = true;
+    private volatile int audioTrack;
+    /** OBS 媒体源的「自定义 FFmpeg 选项」：手机端不执行，原样存着随 /api/player/list 交给插件 */
+    private volatile String ffmpegOpts = "";
+
     /** 队列是否已经由外部（场景）装好：装过之后 ensure() 不再偷偷扫曲库补队 */
     private volatile boolean queueSet;
 
@@ -82,6 +89,19 @@ public class Player {
         DiagLog.log("媒体库：" + tracks.size() + " 首 / " + dir);
         queueSet = true;
     }
+
+    /** 套用当前场景这个媒体源的属性；下一次起播生效（正在放的这首不打断） */
+    public void applySourceProps(boolean loop, boolean hw, int track) {
+        loopList = loop;
+        preferHw = hw;
+        audioTrack = Math.max(0, track);
+    }
+
+    public boolean loopList() { return loopList; }
+
+    public void setFfmpegOptions(String s) { ffmpegOpts = s == null ? "" : s; }
+
+    public String ffmpegOptions() { return ffmpegOpts; }
 
     /** 换曲库目录（自定义文件夹）：存进配置 + 重扫 + 停掉当前曲 */
     public void setDir(final String d) {
@@ -182,11 +202,18 @@ public class Player {
                             @Override public void run() {
                                 /* 只有它还占着 pcm 才连播，防止被切歌后旧实例的
                                    回调把新歌再推一跳（会变成连环跳） */
-                                if (pcm == ref[0]) Player.this.next();
+                                if (pcm != ref[0]) return;
+                                if (!loopList && idx >= tracks.size() - 1) {
+                                    /* 循环关着：放到最后一首就停在这儿，别偷偷绕回第一首 */
+                                    release();
+                                    DiagLog.log("播放列表到底了（循环未开），已停止");
+                                    return;
+                                }
+                                Player.this.next();
                             }
                         });
                     }
-                });
+                }, audioTrack, preferHw);
                 ref[0] = p;
                 p.setVolume(vol);
                 pcm = p;
@@ -339,13 +366,15 @@ public class Player {
     }
 
     public String listJson() {
-        synchronized (this) {
-            if (tracks.isEmpty()) scan();
-        }
-        StringBuilder sb = new StringBuilder(220);
+        /* 这里以前会「队列为空就扫曲库」——空场景一被网页拉列表就被灌满，删掉 */
+        StringBuilder sb = new StringBuilder(260);
         sb.append("{\"ok\":true,\"dir\":\"").append(json(dir))
           .append("\",\"count\":").append(count())
           .append(",\"idx\":").append(idx)
+          .append(",\"loop\":").append(loopList)
+          .append(",\"hw\":").append(preferHw)
+          .append(",\"track\":").append(audioTrack)
+          .append(",\"ffmpeg\":\"").append(json(ffmpegOpts)).append('"')
           .append(",\"items\":[");
         synchronized (this) {
             for (int k = 0; k < tracks.size(); k++) {

@@ -1797,17 +1797,224 @@ public class MainActivity extends Activity {
      * 源属性面板（对应 OBS 右键 → Properties）。
      * 里头每一项都直接落到 AudioBus 那一路的真实开关上，不做假选项。
      */
+    /* ---------------- 源属性（照 OBS 右键 → 属性 那一页排） ---------------- */
+
     private void showSourceProps(final String id) {
         final float dp = getResources().getDisplayMetrics().density;
         final int src = "mic".equals(id) ? AudioBus.MIC : AudioBus.PLAYER;
-        AudioBus bus = AudioBus.get();
+        final AudioBus bus = AudioBus.get();
         final PlaylistStore ps = PlaylistStore.get(this);
+        final String col = ps.currentName();
+        final String scene = ps.curSceneName(col);
 
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(0, (int) (dp * 4), 0, 0);
 
-        /* 输出到局域网 */
+        if ("player".equals(id)) {
+            /* ---- 播放：OBS 媒体源 Playback 那组 ---- */
+            box.addView(sectionLabel(L.t("propGroupPlayback"), dp));
+            box.addView(propFlag("player", "loop", L.t("propLoop"), true, dp));
+            box.addView(propFlag("player", "autoActive", L.t("propAutoActive"), false, dp));
+            TextView cnt = new TextView(this);
+            cnt.setText(String.format(L.t("propSceneTracksFmt"), player == null ? 0 : player.count(),
+                    scene));
+            cnt.setTextColor(PanelKit.TEXT_MUTED);
+            cnt.setTextSize(11);
+            cnt.setPadding(0, (int) (dp * 2), 0, (int) (dp * 6));
+            box.addView(cnt);
+
+            /* ---- 解码：硬解 + 音轨 ---- */
+            box.addView(sectionLabel(L.t("propGroupDecoding"), dp));
+            box.addView(propFlag("player", "hw", L.t("propHwDecode"), true, dp));
+
+            final int tracks = countAudioTracks(player == null ? "" : player.trackPath(player.index()));
+            final TextView trackLab = new TextView(this);
+            trackLab.setText(String.format(L.t("propTrackFmt"),
+                    ps.srcInt(col, scene, "player", "track", 0) + 1, tracks));
+            trackLab.setTextColor(Color.parseColor("#DDDDDD"));
+            trackLab.setTextSize(13);
+            trackLab.setPadding(0, (int) (dp * 4), 0, (int) (dp * 4));
+            trackLab.setBackground(PanelKit.roundBg(PanelKit.GREY6, PanelKit.GREY6, dp, 3));
+            trackLab.setPadding((int) (dp * 10), (int) (dp * 8),
+                    (int) (dp * 10), (int) (dp * 8));
+            trackLab.setClickable(true);
+            trackLab.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    java.util.List<MixerPopup.Item> its = new java.util.ArrayList<MixerPopup.Item>();
+                    for (int i = 0; i < tracks; i++) {
+                        its.add(new MixerPopup.Item(10 + i,
+                                String.format(L.t("propTrackItemFmt"), i + 1),
+                                true, false, i == PlaylistStore.get(MainActivity.this)
+                                .srcInt(PlaylistStore.get(MainActivity.this).currentName(),
+                                        PlaylistStore.get(MainActivity.this)
+                                                .curSceneName(PlaylistStore.get(MainActivity.this)
+                                                        .currentName()),
+                                        "player", "track", 0)));
+                    }
+                    int[] loc = new int[2];
+                    v.getLocationOnScreen(loc);
+                    MixerPopup.show(MainActivity.this, v, loc[0], loc[1] + v.getHeight(), its,
+                            new MixerPopup.OnPick() {
+                                @Override public void onPick(int id) {
+                                    PlaylistStore p2 = PlaylistStore.get(MainActivity.this);
+                                    String c2 = p2.currentName();
+                                    String s2 = p2.curSceneName(c2);
+                                    p2.setSrcProp(c2, s2, "player", "track",
+                                            String.valueOf(id - 10));
+                                    if (player != null) player.applySourceProps(
+                                            p2.srcFlag(c2, s2, "player", "loop", true),
+                                            p2.srcFlag(c2, s2, "player", "hw", true),
+                                            p2.srcInt(c2, s2, "player", "track", 0));
+                                    trackLab.setText(String.format(L.t("propTrackFmt"),
+                                            id - 10 + 1, tracks));
+                                    DiagLog.log("属性：音轨=" + (id - 10 + 1));
+                                }
+                            }, null);
+                }
+            });
+            box.addView(trackLab);
+
+            /* ---- 音频：输出 / 监听 / 静音 / 增益 / 同步（原来那几个） ---- */
+            box.addView(sectionLabel(L.t("propGroupAudio"), dp));
+            box.addView(propAudioBus(id, src, bus, dp));
+
+            /* ---- FFmpeg 选项：OBS 媒体源最后那组 ---- */
+            box.addView(sectionLabel(L.t("propGroupFfmpeg"), dp));
+            final android.widget.EditText ff = new android.widget.EditText(this);
+            ff.setText(ps.srcProp(col, scene, "player", "ffmpeg",
+                    player == null ? "" : player.ffmpegOptions()));
+            ff.setHint("-af \"volume=1.0\"");
+            ff.setTextColor(PanelKit.TEXT);
+            ff.setTextSize(12);
+            ff.setHintTextColor(PanelKit.TEXT_MUTED);
+            ff.setBackground(PanelKit.inputBg(dp));
+            ff.setPadding((int) (dp * 8), (int) (dp * 6), (int) (dp * 8), (int) (dp * 6));
+            ff.setMinLines(2);
+            ff.setMaxLines(4);
+            ff.setEnabled(ps.srcFlag(col, scene, "player", "ffmpegOn", false));
+            ff.addTextChangedListener(new android.text.TextWatcher() {
+                @Override public void afterTextChanged(android.text.Editable e) {
+                    PlaylistStore p5 = PlaylistStore.get(MainActivity.this);
+                    String c5 = p5.currentName();
+                    String s5 = p5.curSceneName(c5);
+                    String txt = e.toString().trim();
+                    p5.setSrcProp(c5, s5, "player", "ffmpeg", txt);
+                    if (player != null) player.setFfmpegOptions(txt);
+                }
+                @Override public void beforeTextChanged(CharSequence cs, int a2, int b2, int c2) { }
+                @Override public void onTextChanged(CharSequence cs, int a2, int b2, int c2) { }
+            });
+
+            final android.widget.CheckBox ffOn = new android.widget.CheckBox(this);
+            ffOn.setText(L.t("propFfmpeg"));
+            ffOn.setTextColor(Color.parseColor("#DDDDDD"));
+            ffOn.setTextSize(13);
+            ffOn.setChecked(ps.srcFlag(col, scene, "player", "ffmpegOn", false));
+            PanelKit.obsCheck(ffOn, dp);
+            ffOn.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+                @Override public void onCheckedChanged(android.widget.CompoundButton b, boolean on) {
+                    ff.setEnabled(on);
+                    PlaylistStore p3 = PlaylistStore.get(MainActivity.this);
+                    String c3 = p3.currentName();
+                    String s3 = p3.curSceneName(c3);
+                    p3.setSrcFlag(c3, s3, "player", "ffmpegOn", on);
+                    DiagLog.log("属性：自定义 FFmpeg 选项=" + on);
+                }
+            });
+            /* 先「使用下列…」再填，跟 OBS 的读法一致 */
+            box.addView(ffOn);
+            box.addView(ff, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+            TextView ffHint = new TextView(this);
+            ffHint.setText(L.t("propFfmpegHint"));
+            ffHint.setTextColor(PanelKit.TEXT_MUTED);
+            ffHint.setTextSize(10);
+            ffHint.setPadding(0, (int) (dp * 6), 0, 0);
+            box.addView(ffHint);
+        } else {
+            /* ---- 麦克风源：设备 + 音频 ---- */
+            box.addView(sectionLabel(L.t("propGroupDevice"), dp));
+            TextView dev = new TextView(this);
+            String desc = Mic.describe();
+            dev.setText(desc.length() == 0 ? L.t("micOffDesc") : desc);
+            dev.setTextColor(PanelKit.TEXT_MUTED);
+            dev.setTextSize(11);
+            dev.setPadding(0, 0, 0, (int) (dp * 6));
+            box.addView(dev);
+
+            box.addView(sectionLabel(L.t("propGroupAudio"), dp));
+            box.addView(propAudioBus(id, src, bus, dp));
+        }
+
+        new ObsDialog(this)
+                .setTitle(L.t("propsTitle") + " \u00b7 " + sourceName(id))
+                .setView(box)
+                .setPositiveButton(L.t("ok"), new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int w) {
+                        playPropSync();     /* 把这一页的配置灌给播放器 */
+                        syncViews();
+                    }
+                })
+                .setNegativeButton(L.t("cancel"), null)
+                .show();
+    }
+
+    /** 音轨下拉用的：这个文件里有几条音轨 */
+    private int countAudioTracks(String path) {
+        if (path == null || path.length() == 0) return 1;
+        android.media.MediaExtractor ex = new android.media.MediaExtractor();
+        try {
+            ex.setDataSource(path);
+            int n = 0;
+            for (int i = 0; i < ex.getTrackCount(); i++) {
+                String m = ex.getTrackFormat(i).getString(android.media.MediaFormat.KEY_MIME);
+                if (m != null && m.startsWith("audio/")) n++;
+            }
+            return Math.max(1, n);
+        } catch (Throwable t) {
+            return 1;
+        } finally {
+            try { ex.release(); } catch (Throwable ignored) { }
+        }
+    }
+
+    /** 一个属性复选：勾了就写回当前场景的源配置，并让 Player 立刻按新配置来 */
+    private View propFlag(final String srcId, final String key, String label, boolean def,
+                          float dp) {
+        final PlaylistStore ps = PlaylistStore.get(this);
+        final String c0 = ps.currentName();
+        final String s0 = ps.curSceneName(c0);
+        final android.widget.CheckBox cb = new android.widget.CheckBox(this);
+        cb.setText(label);
+        cb.setTextColor(Color.parseColor("#DDDDDD"));
+        cb.setTextSize(13);
+        cb.setChecked(ps.srcFlag(c0, s0, srcId, key, def));
+        PanelKit.obsCheck(cb, dp);
+        cb.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+            @Override public void onCheckedChanged(android.widget.CompoundButton b, boolean on) {
+                PlaylistStore p = PlaylistStore.get(MainActivity.this);
+                String c = p.currentName();
+                String sc = p.curSceneName(c);
+                p.setSrcFlag(c, sc, srcId, key, on);
+                if ("player".equals(srcId)) {
+                    if (player != null) player.applySourceProps(
+                            p.srcFlag(c, sc, "player", "loop", true),
+                            p.srcFlag(c, sc, "player", "hw", true),
+                            p.srcInt(c, sc, "player", "track", 0));
+                }
+                DiagLog.log("属性：" + sourceName(srcId) + " " + key + "=" + on);
+            }
+        });
+        return cb;
+    }
+
+    /** 音频那组：输出 / 监听 / 静音 / 增益 / 同步（原属性框里的东西，原样搬进来） */
+    private View propAudioBus(final String id, final int src, final AudioBus bus, float dp) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+
         final android.widget.CheckBox cbOut = new android.widget.CheckBox(this);
         cbOut.setText(L.t("propOutput"));
         cbOut.setTextColor(Color.parseColor("#DDDDDD"));
@@ -1822,7 +2029,6 @@ public class MainActivity extends Activity {
         });
         box.addView(cbOut);
 
-        /* 本地监听 */
         final android.widget.CheckBox cbMon = new android.widget.CheckBox(this);
         cbMon.setText(L.t("propMonitor"));
         cbMon.setTextColor(Color.parseColor("#DDDDDD"));
@@ -1840,7 +2046,6 @@ public class MainActivity extends Activity {
         });
         box.addView(cbMon);
 
-        /* 静音 */
         final android.widget.CheckBox cbMute = new android.widget.CheckBox(this);
         cbMute.setText(L.t("propMute"));
         cbMute.setTextColor(Color.parseColor("#DDDDDD"));
@@ -1855,7 +2060,6 @@ public class MainActivity extends Activity {
         });
         box.addView(cbMute);
 
-        /* 增益 */
         TextView gainLab = new TextView(this);
         gainLab.setText(L.t("propGain") + "：" + String.format(java.util.Locale.US, "%+.1f dB",
                 bus.gainDb(src)));
@@ -1882,7 +2086,6 @@ public class MainActivity extends Activity {
         });
         box.addView(gainBar);
 
-        /* 同步延迟 */
         TextView syncLab = new TextView(this);
         syncLab.setText(L.t("propSync") + "：" + bus.syncMs(src) + " ms");
         syncLab.setTextColor(PanelKit.TEXT_MUTED);
@@ -1903,25 +2106,20 @@ public class MainActivity extends Activity {
             @Override public void onStop() { }
         });
         box.addView(syncBar);
+        return box;
+    }
 
-        /* 只读信息 */
-        TextView info = new TextView(this);
-        if (src == AudioBus.MIC) {
-            info.setText(L.t("propMicInfo"));
-        } else {
-            info.setText(String.format(L.t("propPlInfo"),
-                    ps.tracksOf(ps.currentName()).size(), ps.currentName()));
-        }
-        info.setTextColor(PanelKit.TEXT_MUTED);
-        info.setTextSize(11);
-        info.setPadding(0, (int) (dp * 12), 0, 0);
-        box.addView(info);
-
-        new ObsDialog(this)
-                .setTitle(L.t("propsTitle") + " \u00b7 " + sourceName(id))
-                .setView(box)
-                .setNegativeButton(L.t("close"), null)
-                .show();
+    /** 把当前场景的媒体源属性灌给 Player（切场景、改属性之后调） */
+    private void playPropSync() {
+        if (player == null) return;
+        PlaylistStore p = PlaylistStore.get(this);
+        String c = p.currentName();
+        String sc = p.curSceneName(c);
+        player.applySourceProps(
+                p.srcFlag(c, sc, "player", "loop", true),
+                p.srcFlag(c, sc, "player", "hw", true),
+                p.srcInt(c, sc, "player", "track", 0));
+        player.setFfmpegOptions(p.srcProp(c, sc, "player", "ffmpeg", ""));
     }
 
     /** 启用/停用某个源（都是真的动到那一路，不是只改个标记） */
@@ -2071,15 +2269,27 @@ public class MainActivity extends Activity {
     private void sceneMenu(final String name) {
         new ObsDialog(this)
                 .setTitle(name)
-                .setItems(new String[] { L.t("setRename"), L.t("sceneDel") },
+                .setItems(new String[] { L.t("propsTitle"), L.t("setRename"), L.t("sceneDel") },
                         new android.content.DialogInterface.OnClickListener() {
                             @Override public void onClick(android.content.DialogInterface d, int w) {
-                                if (w == 0) renameScene(name);
+                                if (w == 0) openSceneProps(name);
+                                else if (w == 1) renameScene(name);
                                 else delScene(name);
                             }
                         })
                 .setNegativeButton(L.t("cancel"), null)
                 .show();
+    }
+
+    /** 场景菜单里的「属性」：打开这个场景里那个源的属性页（先切到该场景再开） */
+    private void openSceneProps(String name) {
+        PlaylistStore ps = PlaylistStore.get(this);
+        String col = ps.currentName();
+        applyScene(col, name, true);
+        java.util.List<String> srcs = ps.sourcesOf(col, name);
+        if (srcs.contains("player")) showSourceProps("player");
+        else if (srcs.contains("mic")) showSourceProps("mic");
+        else Toast.makeText(this, L.t("srcAddNone"), Toast.LENGTH_SHORT).show();
     }
 
     private void applyScene(String col, String name) {
@@ -2118,8 +2328,16 @@ public class MainActivity extends Activity {
                 if (f.isFile() && f.length() > 0) files.add(f);
                 else lost++;
             }
-            /* 本来就在放才接着放；冷启动恢复队列时不要自己出声 */
-            player.setQueue(files, 0, wantPl && wasPlaying);
+            /* 这个场景的媒体源属性先灌进去，下一次起播就按它来 */
+            boolean loopOn = ps.srcFlag(col, name, "player", "loop", true);
+            boolean hwOn = ps.srcFlag(col, name, "player", "hw", true);
+            int trk = ps.srcInt(col, name, "player", "track", 0);
+            player.applySourceProps(loopOn, hwOn, trk);
+            player.setFfmpegOptions(ps.srcProp(col, name, "player", "ffmpeg", ""));
+            boolean autoActive = ps.srcFlag(col, name, "player", "autoActive", false);
+            /* 本来就在放就接着放；勾了「源激活时自动播放」也直接从头起；
+               冷启动恢复队列时不要自己出声 */
+            player.setQueue(files, 0, wantPl && (wasPlaying || autoActive));
             playerPlaying = wantPl;
             DiagLog.log("切到场景 " + col + " / " + name + "：" + files.size() + " 首"
                     + (lost > 0 ? "（" + lost + " 个文件找不到，已跳过）" : "")
