@@ -1893,6 +1893,9 @@ public class MainActivity extends Activity {
             ff.setMinLines(2);
             ff.setMaxLines(4);
             ff.setEnabled(ps.srcFlag(col, scene, "player", "ffmpegOn", false));
+            ff.setAlpha(ps.srcFlag(col, scene, "player", "ffmpegOn", false) ? 1f : 0.55f);
+            final android.os.Handler ffH = new android.os.Handler(android.os.Looper.getMainLooper());
+            final Runnable[] ffReload = new Runnable[1];
             ff.addTextChangedListener(new android.text.TextWatcher() {
                 @Override public void afterTextChanged(android.text.Editable e) {
                     PlaylistStore p5 = PlaylistStore.get(MainActivity.this);
@@ -1900,7 +1903,20 @@ public class MainActivity extends Activity {
                     String s5 = p5.curSceneName(c5);
                     String txt = e.toString().trim();
                     p5.setSrcProp(c5, s5, "player", "ffmpeg", txt);
-                    if (player != null) player.setFfmpegOptions(txt);
+                    if (player != null) {
+                        player.setFfmpegOptions(txt);
+                        /* 打完了再生效：停手 700ms 才重载，免得边打字边重启 */
+                        if (player.isPlayingNow()
+                                && p5.srcFlag(c5, s5, "player", "ffmpegOn", false)) {
+                            if (ffReload[0] != null) ffH.removeCallbacks(ffReload[0]);
+                            ffReload[0] = new Runnable() {
+                                @Override public void run() {
+                                    if (player != null) player.reloadCurrent();
+                                }
+                            };
+                            ffH.postDelayed(ffReload[0], 700);
+                        }
+                    }
                 }
                 @Override public void beforeTextChanged(CharSequence cs, int a2, int b2, int c2) { }
                 @Override public void onTextChanged(CharSequence cs, int a2, int b2, int c2) { }
@@ -1926,13 +1942,15 @@ public class MainActivity extends Activity {
                     String c3 = p3.currentName();
                     String s3 = p3.curSceneName(c3);
                     p3.setSrcFlag(c3, s3, "player", "ffmpegOn", on);
+                    ff.setAlpha(on ? 1f : 0.55f);
                     if (player != null) {
-                        /* 立刻生效：下一次起播就走（或不走）内置 ffmpeg */
                         player.applySourceProps(
                                 p3.srcFlag(c3, s3, "player", "loop", true),
                                 p3.srcFlag(c3, s3, "player", "hw", true),
                                 p3.srcInt(c3, s3, "player", "track", 0),
                                 on);
+                        /* 当场重载这一首：不然继续用老解码链路，听起来「一模一样」 */
+                        if (player.isPlayingNow()) player.reloadCurrent();
                     }
                     DiagLog.log("属性：自定义 FFmpeg 选项=" + on);
                 }

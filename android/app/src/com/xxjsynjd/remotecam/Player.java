@@ -231,6 +231,31 @@ public class Player {
         });
     }
 
+    /**
+     * 源属性改了要当场听得出差别：重建当前这首的解码链路，并从原位置接着放。
+     * OBS 里改媒体源属性也是立刻重载源，不会等下一首。
+     */
+    public void reloadCurrent() {
+        ui.post(new Runnable() {
+            @Override public void run() {
+                if (tracks.isEmpty()) return;
+                final int keep = idx < 0 ? 0 : idx;
+                Pcm p0 = pcm;
+                final long at = p0 == null ? 0 : p0.posMs();
+                release();
+                play(keep);
+                if (at > 1500) {
+                    ui.postDelayed(new Runnable() {
+                        @Override public void run() {
+                            Pcm p = pcm;
+                            if (p != null) p.seek(at);
+                        }
+                    }, 400);
+                }
+            }
+        });
+    }
+
     public void pause() {
         ui.post(new Runnable() {
             @Override public void run() {
