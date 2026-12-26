@@ -643,6 +643,22 @@ public class MainActivity extends Activity {
         });
         root.addView(termuxBtn);
 
+        /* 更新 Termux 里的 camctl：把 APK 自带的那份覆盖进 $PREFIX/bin/camctl */
+        Button termuxUpBtn = new Button(this);
+        termuxUpBtn.setText(L.t("termuxUpdate"));
+        termuxUpBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { doTermuxUpdate(); }
+        });
+        root.addView(termuxUpBtn);
+
+        /* 安装 Termux 终端 / 初始化环境：先弹警告说清 ADB 与 Allow External Apps 这两件事 */
+        Button termuxSetupBtn = new Button(this);
+        termuxSetupBtn.setText(L.t("termuxSetup"));
+        termuxSetupBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { warnTermuxSetup(); }
+        });
+        root.addView(termuxSetupBtn);
+
         /* 隐私政策入口：渠道要求「除了首次启动的弹窗，进入应用后还必须随时能打开隐私政策」，
            点一下用浏览器打开发布在公网的隐私政策页（等同「设置/我的」板块里的那一项） */
         Button privBtn = new Button(this);
@@ -1555,6 +1571,124 @@ public class MainActivity extends Activity {
         ticker.removeCallbacksAndMessages(null);
         audioTickOn = false;
         audioTicker.removeCallbacksAndMessages(null);
+    }
+
+    private boolean termuxInstalled() {
+        try {
+            getPackageManager().getPackageInfo("com.termux", 0);
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private void copyText(String s) {
+        try {
+            android.content.ClipboardManager cm = (android.content.ClipboardManager)
+                    getSystemService(CLIPBOARD_SERVICE);
+            if (cm != null) cm.setPrimaryClip(android.content.ClipData.newPlainText("camstream", s));
+        } catch (Throwable ignored) {}
+    }
+
+    /** 没装 Termux：把 adb 安装命令抄给用户，同时打开官方下载页 */
+    private void termuxNeedInstall() {
+        final String adb = "adb install -r termux-app_v0.118.3+github-debug_arm64-v8a.apk";
+        copyText(adb);
+        Toast.makeText(this, L.t("termuxNeedTermux"), Toast.LENGTH_LONG).show();
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW,
+                    Uri.parse("https://github.com/termux/termux-app/releases")));
+        } catch (Throwable ignored) {}
+    }
+
+    /** 通道被拒：给手动改法 + ADB 命令 */
+    private void termuxManualGuide() {
+        final String adb = "adb shell run-as com.termux sh -c \'mkdir -p ~/.termux; "
+                + "grep -q ^allow-external-apps ~/.termux/termux.properties || "
+                + "echo allow-external-apps = true >> ~/.termux/termux.properties\'";
+        copyText(adb);
+        DiagLog.log("Termux 通道被拒，已复制 ADB 命令");
+        new ObsDialog(this)
+                .setTitle(L.t("termuxManualTitle"))
+                .setMessage(L.t("termuxManualBody") + "\n\n" + adb)
+                .setPositiveButton(L.t("ok"), null)
+                .show();
+    }
+
+    private void termuxChannelProblem(TermuxSetup.R r) {
+        String brief = r == null ? "" : r.brief();
+        DiagLog.log("Termux 操作失败：" + brief);
+        if (r == null || !r.reached) { termuxManualGuide(); return; }
+        Toast.makeText(this, L.t("termuxFailed") + "\n" + brief, Toast.LENGTH_LONG).show();
+    }
+
+    /** 更新 Termux 里的 camctl（随包版本覆盖） */
+    private void doTermuxUpdate() {
+        if (!termuxInstalled()) { termuxNeedInstall(); return; }
+        Toast.makeText(this, L.t("termuxWorking"), Toast.LENGTH_SHORT).show();
+        final String busy = L.t("termuxWorking");
+        new Thread(new Runnable() {
+            @Override public void run() {
+                final TermuxSetup.R r = TermuxSetup.updateCamctl(MainActivity.this, 40000);
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        if (r.ok()) {
+                            Toast.makeText(MainActivity.this,
+                                    L.t("termuxUpdateDone") + "\n" + r.brief(), Toast.LENGTH_LONG).show();
+                        } else {
+                            termuxChannelProblem(r);
+                        }
+                    }
+                });
+            }
+        }, "termux-update").start();
+    }
+
+    /** 安装 Termux 终端 / 初始化环境：先警告，再干活 */
+    private void warnTermuxSetup() {
+        new ObsDialog(this)
+                .setTitle(L.t("termuxSetupWarnTitle"))
+                .setMessage(L.t("termuxSetupWarnBody"))
+                .setPositiveButton(L.t("termuxSetupGo"), new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int w) { doTermuxSetup(); }
+                })
+                .setNegativeButton(L.t("cancel"), null)
+                .show();
+    }
+
+    private void doTermuxSetup() {
+        if (!termuxInstalled()) { termuxNeedInstall(); return; }
+        Toast.makeText(this, L.t("termuxWorking"), Toast.LENGTH_SHORT).show();
+        new Thread(new Runnable() {
+            @Override public void run() {
+                /* 先探通道：不通说明 allow-external-apps 没开或 Termux 没跑，只能走手动/ADB */
+                if (!TermuxSetup.channelOk(MainActivity.this)) {
+                    runOnUiThread(new Runnable() {
+                        @Override public void run() { termuxManualGuide(); }
+                    });
+                    return;
+                }
+                TermuxSetup.R a = TermuxSetup.updateCamctl(MainActivity.this, 40000);
+                if (!a.ok()) {
+                    final TermuxSetup.R fa = a;
+                    runOnUiThread(new Runnable() {
+                        @Override public void run() { termuxChannelProblem(fa); }
+                    });
+                    return;
+                }
+                final TermuxSetup.R b = TermuxSetup.initEnv(MainActivity.this, 25000);
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        if (b.ok()) {
+                            Toast.makeText(MainActivity.this,
+                                    L.t("termuxSetupDone") + "\n" + b.brief(), Toast.LENGTH_LONG).show();
+                        } else {
+                            termuxChannelProblem(b);
+                        }
+                    }
+                });
+            }
+        }, "termux-setup").start();
     }
 
     /** 打开 Termux 控制台：先确认 Termux 装了、有命令执行授权，再发 RUN_COMMAND；全失败就退回复制命令 */
