@@ -62,7 +62,10 @@ find "$WORK/classes" -name "*.class" > "$WORK/classes.txt"
 "$BT/d8" --lib "$PLATFORM" --min-api 21 --output "$WORK/dex" @"$WORK/classes.txt"
 
 echo "==> 5/6 塞 dex 和内置 ffmpeg 并对齐"
-python3 - "$WORK/unsigned.apk" "$WORK/dex/classes.dex" "$HERE/../tools/ffmpeg/out/bin/ffmpeg" <<'PY'
+FF_BIN="$HERE/../tools/ffmpeg/out-full/bin/ffmpeg"
+[ -f "$FF_BIN" ] || FF_BIN="$HERE/../tools/ffmpeg/out/bin/ffmpeg"
+
+python3 - "$WORK/unsigned.apk" "$WORK/dex/classes.dex" "$FF_BIN" <<'PY'
 import shutil, sys, zipfile, os
 apk, dex, ff = sys.argv[1], sys.argv[2], sys.argv[3]
 tmp = apk + ".tmp"
@@ -80,7 +83,7 @@ with zipfile.ZipFile(apk) as zin, zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED
             zout.writestr(zi, fh.read())
         print("   内置 ffmpeg 已打包：%.1f MB" % (os.path.getsize(ff) / 1048576.0))
     else:
-        print("   ！没找到 $HERE/../tools/ffmpeg/out/bin/ffmpeg，本包不带内置 ffmpeg")
+        print("   ！没找到内置 ffmpeg 二进制，本包不带")
 shutil.move(tmp, apk)
 PY
 

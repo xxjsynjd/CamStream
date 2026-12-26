@@ -23,3 +23,7 @@ tools/ffmpeg/build.log
 tools/ffmpeg/out/lib
 tools/ffmpeg/out/include
 tools/ffmpeg/out/share
+tools/ffmpeg/out-full/lib
+tools/ffmpeg/out-full/include
+tools/ffmpeg/out-full/share
+tools/ffmpeg/build_full.log
