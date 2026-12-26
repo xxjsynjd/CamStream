@@ -34,6 +34,8 @@ public final class PlaylistStore {
     public static final class Set {
         public String name;
         public final List<String> tracks = new ArrayList<String>();
+        /** 这个场景里录音设备（手机麦克风）是开着的 —— 切到它时一并应用 */
+        public boolean mic;
         public Set(String n) { name = n; }
     }
 
@@ -66,6 +68,7 @@ public final class PlaylistStore {
                     JSONObject s = arr.optJSONObject(i);
                     if (s == null) continue;
                     Set st = new Set(s.optString("name", "未命名"));
+                    st.mic = s.optBoolean("mic", false);
                     JSONArray ts = s.optJSONArray("tracks");
                     if (ts != null) for (int k = 0; k < ts.length(); k++) {
                         String p = ts.optString(k, "");
@@ -93,6 +96,7 @@ public final class PlaylistStore {
             for (Set s : sets) {
                 JSONObject so = new JSONObject();
                 so.put("name", s.name);
+                so.put("mic", s.mic);
                 JSONArray ts = new JSONArray();
                 for (String p : s.tracks) ts.put(p);
                 so.put("tracks", ts);
@@ -152,15 +156,22 @@ public final class PlaylistStore {
 
     /** 新建一套集合：name 已存在时返回 false，不覆盖 */
     public synchronized boolean create(String name, List<File> files) {
+        return create(name, files, false);
+    }
+
+    /** 新建一套场景：连录音设备状态一起存进去 */
+    public synchronized boolean create(String name, List<File> files, boolean mic) {
         load();
         String n = clean(name);
         if (n.length() == 0 || indexOf(n) >= 0) return false;
         Set st = new Set(n);
+        st.mic = mic;
         if (files != null)
             for (File f : files) st.tracks.add(f.getAbsolutePath());
         sets.add(st);
         save();
-        DiagLog.log("集合已新建：" + n + "（" + st.tracks.size() + " 首）");
+        DiagLog.log("集合已新建：" + n + "（" + st.tracks.size() + " 首，麦克风 "
+                + (mic ? "开" : "关") + "）");
         return true;
     }
 
@@ -206,6 +217,35 @@ public final class PlaylistStore {
         current = name;
         save();
         DiagLog.log("当前集合：" + current);
+    }
+
+    /** 这套场景里录音设备（麦克风）是否开着 */
+    public synchronized boolean micOf(String name) {
+        load();
+        int i = indexOf(name);
+        return i >= 0 && sets.get(i).mic;
+    }
+
+    /** 记下某套场景的录音设备状态 */
+    public synchronized void setMic(String name, boolean on) {
+        load();
+        int i = indexOf(name);
+        if (i < 0 || sets.get(i).mic == on) return;
+        sets.get(i).mic = on;
+        save();
+    }
+
+    /** 场景上移 / 下移（OBS 场景面板的 ↑ ↓） */
+    public synchronized boolean move(String name, int delta) {
+        load();
+        int i = indexOf(name);
+        int j = i + delta;
+        if (i < 0 || j < 0 || j >= sets.size()) return false;
+        Set st = sets.remove(i);
+        sets.add(j, st);
+        save();
+        DiagLog.log("场景顺序：" + name + " → 第 " + (j + 1) + " 位");
+        return true;
     }
 
     /** 下一套（自动切换用）：按声明顺序循环 */

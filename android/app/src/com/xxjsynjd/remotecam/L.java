@@ -183,6 +183,7 @@ public final class L {
         M.put("permNotiBody", new String[]{"通知权限用于显示「服务正在运行」的常驻通知，方便你随时从通知栏停止服务。","Notifications show the persistent “service running” notice so you can stop the service from the notification bar.",null,null,null,null,null,null});
         /* ---- 播放列表选项卡（播放列表 / 播放列表场景集合） ---- */
         M.put("plTabSets", new String[]{"播放列表场景集合","Playlist set scenes",null,null,null,null,null,null});
+        M.put("sceneHint", new String[]{"点一下切换场景；长按改名。一个场景 = 一套播放列表 + 录音设备开关。","Tap to switch, long-press to rename. A scene = one playlist + the recording device state.",null,null,null,null,null,null});
         M.put("recDevices", new String[]{"录音设备","Recording devices",null,null,null,null,null,null});
         M.put("recMic", new String[]{"麦克风（手机 MIC）","Microphone (phone MIC)",null,null,null,null,null,null});
         M.put("recOn", new String[]{"已启用","On",null,null,null,null,null,null});

@@ -43,6 +43,8 @@ public class MainActivity extends Activity {
     private TextView listTitle;
     private LinearLayout setsPage;                   /* 选项卡第二页：播放列表场景集合 */
     private Combo setSpin;
+    private android.widget.CheckBox micChk;           /* 录音设备开关，切换场景时要跟着场景走 */
+    private boolean applyingScene;                    /* 正在应用场景：此时麦克风变化不再回写场景 */
     private boolean m3uImportAsNewSet;               /* M3U8 导入目标：新集合 / 直接换队列 */
     private long lastRotateAt;                       /* 上次自动轮换时刻 */
     private int lastCycleIdx = -1;                   /* 整轮模式：上一拍的曲目序号 */
@@ -630,7 +632,7 @@ public class MainActivity extends Activity {
         });
         root.addView(plExport);
 
-        final android.widget.CheckBox micChk = new android.widget.CheckBox(this);
+        micChk = new android.widget.CheckBox(this);
         micChk.setText(L.t("micEnable"));
         micChk.setTextColor(Color.parseColor("#DDDDDD"));
         micChk.setChecked(new Config(this).micOn());
@@ -638,6 +640,13 @@ public class MainActivity extends Activity {
             @Override
             public void onCheckedChanged(android.widget.CompoundButton b, boolean on) {
                 new Config(MainActivity.this).setMicOn(on);
+                /* 手动开关录音设备 = 改当前场景的配置；切场景时的联动不回写，免得互相覆盖 */
+                if (!applyingScene) {
+                    try {
+                        PlaylistStore.get(MainActivity.this)
+                                .setMic(PlaylistStore.get(MainActivity.this).currentName(), on);
+                    } catch (Throwable ignored) { }
+                }
                 if (on) {
                     if (Build.VERSION.SDK_INT >= 23
                             && checkSelfPermission("android.permission.RECORD_AUDIO")
@@ -1315,66 +1324,88 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * 选项卡第二页：当前所有已加入的播放列表 + 录音设备。
-     * 照着 OBS「场景集合」的读法——一页看全，点一下切过去，不用翻菜单。
+     * 选项卡第二页：照 OBS 的「场景」面板。
+     * 一行一个场景，一个场景 = 一套播放列表 + 录音设备（手机麦克风）开关状态；
+     * 点一行切过去（队列和麦克风一起换），长按改名，下面一排 + − ↑ ↓。
      */
     private void refreshSetsPage() {
         if (setsPage == null) return;
         setsPage.removeAllViews();
-        float dp = getResources().getDisplayMetrics().density;
-        PlaylistStore ps = PlaylistStore.get(this);
-        java.util.List<String> names = ps.names();
-        String cur = ps.currentName();
-
-        TextView hSets = new TextView(this);
-        hSets.setText(String.format(L.t("setsTitle"), cur, names.size()));
-        hSets.setTextColor(PanelKit.TEXT_MUTED);
-        hSets.setTextSize(12);
-        hSets.setPadding((int) (dp * 4), 0, (int) (dp * 4), (int) (dp * 6));
-        setsPage.addView(hSets);
+        final float dp = getResources().getDisplayMetrics().density;
+        final PlaylistStore ps = PlaylistStore.get(this);
+        final java.util.List<String> names = ps.names();
+        final String cur = ps.currentName();
 
         for (int i = 0; i < names.size(); i++) {
             String n = names.get(i);
-            setsPage.addView(setRowView(n, ps.tracksOf(n).size(), n.equals(cur), dp));
+            setsPage.addView(sceneRow(n, n.equals(cur), dp));
         }
 
-        TextView hRec = new TextView(this);
-        hRec.setText(L.t("recDevices"));
-        hRec.setTextColor(PanelKit.TEXT_MUTED);
-        hRec.setTextSize(12);
-        hRec.setPadding((int) (dp * 4), (int) (dp * 12), (int) (dp * 4), (int) (dp * 6));
-        setsPage.addView(hRec);
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        blp.topMargin = (int) (dp * 8);
+        bar.setLayoutParams(blp);
+        bar.addView(toolBtn("+", dp, new View.OnClickListener() {
+            @Override public void onClick(View v) { newScene(); }
+        }));
+        bar.addView(toolBtn("\u2212", dp, new View.OnClickListener() {
+            @Override public void onClick(View v) { delScene(); }
+        }));
+        bar.addView(toolBtn("\u2191", dp, new View.OnClickListener() {
+            @Override public void onClick(View v) { moveScene(-1); }
+        }));
+        bar.addView(toolBtn("\u2193", dp, new View.OnClickListener() {
+            @Override public void onClick(View v) { moveScene(1); }
+        }));
+        setsPage.addView(bar);
 
-        setsPage.addView(recRowView(dp));
+        TextView hint = new TextView(this);
+        hint.setText(L.t("sceneHint"));
+        hint.setTextColor(PanelKit.TEXT_MUTED);
+        hint.setTextSize(11);
+        hint.setPadding(0, (int) (dp * 8), 0, 0);
+        setsPage.addView(hint);
     }
 
-    /** 集合一览里的一行：名字 + 曲目数 + 当前标记；点一下切过去，长按进集合管理 */
-    private View setRowView(final String name, int tracks, boolean active, float dp) {
+    /** OBS 场景面板的一行：名字 +（曲目数），录音设备开着时带 MIC 标记 */
+    private View sceneRow(final String name, boolean active, float dp) {
+        final PlaylistStore ps = PlaylistStore.get(this);
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        row.setBackground(PanelKit.roundBg(PanelKit.GREY6,
-                active ? PanelKit.PRIMARY : PanelKit.GREY6, dp, 4));
-        row.setPadding((int) (dp * 10), (int) (dp * 9), (int) (dp * 10), (int) (dp * 9));
+        row.setBackground(active
+                ? PanelKit.roundBg(PanelKit.GREY3, PanelKit.GREY3, dp, 3)
+                : PanelKit.roundBg(PanelKit.GREY6, PanelKit.GREY6, dp, 3));
+        row.setPadding((int) (dp * 10), (int) (dp * 8), (int) (dp * 10), (int) (dp * 8));
         LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        rlp.bottomMargin = (int) (dp * 6);
+        rlp.bottomMargin = (int) (dp * 4);
         row.setLayoutParams(rlp);
 
         TextView title = new TextView(this);
         title.setText(name);
         title.setTextColor(active ? PanelKit.TEXT : Color.parseColor("#D5D8DE"));
-        title.setTextSize(14);
+        title.setTextSize(13);
         title.setSingleLine(true);
         title.setEllipsize(android.text.TextUtils.TruncateAt.END);
         row.addView(title, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
+        if (ps.micOf(name)) {
+            TextView micTag = new TextView(this);
+            micTag.setText("MIC");
+            micTag.setTextColor(Color.parseColor("#8FD8FF"));
+            micTag.setTextSize(10);
+            micTag.setPadding((int) (dp * 6), 0, (int) (dp * 6), 0);
+            row.addView(micTag);
+        }
+
         TextView info = new TextView(this);
-        info.setText(String.format(L.t("trackCountFmt"), tracks) + (active ? "  ●" : ""));
-        info.setTextColor(active ? Color.parseColor("#8FD8FF") : PanelKit.TEXT_MUTED);
-        info.setTextSize(12);
-        info.setPadding((int) (dp * 8), 0, 0, 0);
+        info.setText(String.format(L.t("trackCountFmt"), ps.tracksOf(name).size()));
+        info.setTextColor(PanelKit.TEXT_MUTED);
+        info.setTextSize(11);
         row.addView(info);
 
         row.setOnClickListener(new View.OnClickListener() {
@@ -1385,54 +1416,75 @@ public class MainActivity extends Activity {
             }
         });
         row.setOnLongClickListener(new View.OnLongClickListener() {
-            @Override public boolean onLongClick(View v) { manageSets(); return true; }
+            @Override public boolean onLongClick(View v) { renameScene(name); return true; }
         });
         return row;
     }
 
-    /** 录音设备一行：麦克风（手机 MIC），点一下开关 */
-    private View recRowView(float dp) {
-        final boolean on = Mic.isOn();
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        row.setBackground(PanelKit.roundBg(PanelKit.GREY6, PanelKit.GREY6, dp, 4));
-        row.setPadding((int) (dp * 10), (int) (dp * 9), (int) (dp * 10), (int) (dp * 9));
+    /** 场景面板底下那几个小按钮（+ − ↑ ↓），样式跟面板其它按钮一致 */
+    private View toolBtn(String label, float dp, View.OnClickListener l) {
+        TextView b = new TextView(this);
+        b.setText(label);
+        b.setTextColor(PanelKit.TEXT);
+        b.setTextSize(15);
+        b.setGravity(android.view.Gravity.CENTER);
+        b.setBackground(PanelKit.buttonBg(dp));
+        b.setClickable(true);
+        b.setOnClickListener(l);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                (int) (dp * 40), (int) (dp * 32));
+        lp.rightMargin = (int) (dp * 6);
+        b.setLayoutParams(lp);
+        return b;
+    }
 
-        TextView title = new TextView(this);
-        title.setText(L.t("recMic"));
-        title.setTextColor(Color.parseColor("#D5D8DE"));
-        title.setTextSize(14);
-        row.addView(title, new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-
-        TextView info = new TextView(this);
-        info.setText((on ? L.t("recOn") : L.t("recOff")) + "  ·  "
-                + (Mic.rate() / 1000) + " kHz");
-        info.setTextColor(on ? Color.parseColor("#8FD8FF") : PanelKit.TEXT_MUTED);
-        info.setTextSize(12);
-        row.addView(info);
-
-        row.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                if (Mic.isOn()) {
-                    Mic.get().stop();
-                    refreshSetsPage();
+    /** + ：把当前队列和当前录音设备状态存成一个新场景 */
+    private void newScene() {
+        final PlaylistStore ps = PlaylistStore.get(this);
+        final String cur = ps.currentName();
+        askText(L.t("setNamePrompt"), cur + " " + L.t("copySuffix"), new TextCb() {
+            @Override public void onText(String v) {
+                if (!ps.create(v, player.queue(), Mic.isOn())) {
+                    Toast.makeText(MainActivity.this, L.t("nameBad"), Toast.LENGTH_SHORT).show();
                     return;
                 }
-                if (Build.VERSION.SDK_INT >= 23
-                        && checkSelfPermission("android.permission.RECORD_AUDIO")
-                        != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                    /* 先说用途再让系统问；授权成功后回来再点这一行 */
-                    PermAsk.ask(MainActivity.this, "android.permission.RECORD_AUDIO",
-                            L.t("permMicBody"), 4);
-                    return;
-                }
-                Mic.get().start(MainActivity.this);
-                refreshSetsPage();
+                refreshSets();
+                Toast.makeText(MainActivity.this, L.t("setNew"), Toast.LENGTH_SHORT).show();
             }
         });
-        return row;
+    }
+
+    /** − ：删掉当前场景（至少留一个） */
+    private void delScene() {
+        final PlaylistStore ps = PlaylistStore.get(this);
+        final String cur = ps.currentName();
+        new ObsDialog(this)
+                .setMessage(String.format(L.t("delKeepOne"), cur))
+                .setPositiveButton(L.t("del"), new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int w) {
+                        ps.remove(cur);
+                        refreshSets();
+                    }
+                })
+                .setNegativeButton(L.t("cancel"), null)
+                .show();
+    }
+
+    /** ↑ ↓ ：调场景顺序 */
+    private void moveScene(int delta) {
+        PlaylistStore ps = PlaylistStore.get(this);
+        ps.move(ps.currentName(), delta);
+        refreshSets();
+    }
+
+    /** 长按改名（对应 OBS 双击重命名） */
+    private void renameScene(final String name) {
+        askText(L.t("setRename"), name, new TextCb() {
+            @Override public void onText(String v) {
+                PlaylistStore.get(MainActivity.this).rename(name, v);
+                refreshSets();
+            }
+        });
     }
 
     /** 切集合：换成那套队列并立刻开播；空集合回落到曲库目录 */
@@ -1445,6 +1497,15 @@ public class MainActivity extends Activity {
             if (f.isFile() && f.length() > 0) files.add(f);
         }
         ps.setCurrent(name);
+        /* 场景里记的录音设备状态一起应用：切场景 = 换队列 + 换麦克风开关 */
+        if (micChk != null && micChk.isChecked() != ps.micOf(name)) {
+            applyingScene = true;
+            try {
+                micChk.setChecked(ps.micOf(name));   /* 走它的 listener 真正开关 Mic */
+            } finally {
+                applyingScene = false;
+            }
+        }
         if (!files.isEmpty()) {
             player.setQueue(files, 0, true);
             DiagLog.log("切到集合 " + name + "：" + files.size() + " 首");
