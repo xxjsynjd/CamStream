@@ -256,6 +256,8 @@ public final class L {
         M.put("listCountFmt", new String[]{"%d 首 · 集合：%s","%d track(s) · set: %s",null,null,null,null,null,null});
         M.put("trackCountFmt", new String[]{"%d 首","%d track(s)",null,null,null,null,null,null});
         M.put("privacyOpenWeb", new String[]{"在浏览器打开","Open in browser",null,null,null,null,null,null});
+        M.put("termuxConsole", new String[]{"在 Termux 终端打开控制台","Open console in Termux",null,null,null,null,null,null});
+        M.put("termuxConsoleCopy", new String[]{"没能在 Termux 里直接打开，已把 camctl 复制到剪贴板，粘到 Termux 里执行即可","Could not open Termux directly; camctl has been copied to the clipboard — paste it in Termux",null,null,null,null,null,null});
         M.put("privacyPolicy", new String[]{"隐私政策","Privacy Policy",null,null,null,null,null,null});
         M.put("privacyBody", new String[]{
                 "使用前请阅读以下要点，完整条款点下方链接：\n\n"

@@ -632,6 +632,26 @@ public class MainActivity extends Activity {
         });
         root.addView(aclBtn);
 
+        /* Termux 控制台入口：点一下就在 Termux 里新开一个会话跑 camctl（无参数进系统视图），
+           手机端和 Termux 端共用同一套口令与视图权限，不用回到桌面自己敲命令 */
+        Button termuxBtn = new Button(this);
+        termuxBtn.setText(L.t("termuxConsole"));
+        termuxBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (TermuxFs.openConsole(MainActivity.this)) return;
+                try {
+                    android.content.ClipboardManager cm = (android.content.ClipboardManager)
+                            getSystemService(CLIPBOARD_SERVICE);
+                    if (cm != null) {
+                        cm.setPrimaryClip(android.content.ClipData.newPlainText("camctl", "camctl"));
+                    }
+                } catch (Throwable ignored) {}
+                Toast.makeText(MainActivity.this, L.t("termuxConsoleCopy"), Toast.LENGTH_LONG).show();
+            }
+        });
+        root.addView(termuxBtn);
+
         /* 隐私政策入口：渠道要求「除了首次启动的弹窗，进入应用后还必须随时能打开隐私政策」，
            点一下用浏览器打开发布在公网的隐私政策页（等同「设置/我的」板块里的那一项） */
         Button privBtn = new Button(this);
