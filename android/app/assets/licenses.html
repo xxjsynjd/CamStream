@@ -66,6 +66,18 @@
       <td>GNU General Public License v2.0<br><span class="muted">GPL-2.0</span></td>
     </tr>
     <tr>
+      <td>FFmpeg（内置命令行引擎）</td>
+      <td>7.1</td>
+      <td>媒体源的自定义参数处理：解封装、解码、滤镜、封装与转码，随 APK 以 arm64 静态二进制形式分发（<code>lib/arm64-v8a/libffmpeg.so</code>）</td>
+      <td>GNU General Public License v3.0<br><span class="muted">因链接 libx264 而启用 <code>--enable-gpl --enable-version3</code>，整体按 GPL-3.0 分发</span></td>
+    </tr>
+    <tr>
+      <td>libx264</td>
+      <td>0.164.x</td>
+      <td>H.264/AVC 软件编码器，静态链接进上面的内置 FFmpeg（<code>-c:v libx264</code>、<code>libx264rgb</code> 可用）</td>
+      <td>GNU General Public License v2.0<br><span class="muted">GPL-2.0，与 GPL-3.0 的 FFmpeg 组合分发</span></td>
+    </tr>
+    <tr>
       <td>Android 平台 API</td>
       <td>随设备系统版本</td>
       <td>手机端只使用系统自带 API（相机、编码、网络、界面），未打包任何第三方运行库</td>
@@ -86,6 +98,8 @@
     <li>mbed TLS：<a href="https://github.com/Mbed-TLS/mbedtls" target="_blank">github.com/Mbed-TLS/mbedtls</a>（<code>LICENSE</code>）</li>
     <li>libjpeg-turbo：<a href="https://github.com/libjpeg-turbo/libjpeg-turbo" target="_blank">github.com/libjpeg-turbo/libjpeg-turbo</a>（<code>LICENSE.md</code>、<code>README.ijg</code>）</li>
     <li>OBS Studio：<a href="https://github.com/obsproject/obs-studio" target="_blank">github.com/obsproject/obs-studio</a>（<code>COPYING</code>）</li>
+    <li>FFmpeg：<a href="https://ffmpeg.org/download.html" target="_blank">ffmpeg.org</a>（<code>COPYING.GPLv3</code>），本项目内置二进制的编译脚本见仓库 <code>tools/ffmpeg/build_ffmpeg_x264.sh</code></li>
+    <li>libx264：<a href="https://code.videolan.org/videolan/x264" target="_blank">code.videolan.org/videolan/x264</a>（<code>COPYING</code>），交叉编译脚本见仓库 <code>tools/ffmpeg/build_x264_android.sh</code></li>
   </ul>
 
   <h2>五、无担保声明</h2>

@@ -27,3 +27,7 @@ tools/ffmpeg/out-full/lib
 tools/ffmpeg/out-full/include
 tools/ffmpeg/out-full/share
 tools/ffmpeg/build_full.log
+tools/ffmpeg/x264/
+tools/ffmpeg/out-x264/
+tools/ffmpeg/out-x264-full/
+tools/ffmpeg/build_x264.log
