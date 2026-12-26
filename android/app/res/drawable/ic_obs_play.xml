@@ -2,6 +2,9 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="20dp" android:height="20dp"
     android:viewportWidth="16" android:viewportHeight="16">
-    <!-- 播放：一个三角，与 OBS 媒体控制条的播放键同形 -->
-    <path android:fillColor="#FEFEFE" android:pathData="M5,3 L13.2,8 L5,13 Z" />
+    <!-- 播放：三角，三条边同色描边取圆角（形状内缩、描边外扩，视觉尺寸不变） -->
+    <path android:fillColor="#FEFEFE" android:strokeColor="#FEFEFE"
+        android:strokeWidth="1.6" android:strokeLineJoin="round"
+        android:strokeLineCap="round"
+        android:pathData="M6.2,4.2 L12.4,8 L6.2,11.8 Z" />
 </vector>

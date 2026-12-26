@@ -2,7 +2,13 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="20dp" android:height="20dp"
     android:viewportWidth="16" android:viewportHeight="16">
-    <!-- 上一曲：竖条 + 左指三角（skip_previous） -->
-    <path android:fillColor="#FEFEFE" android:pathData="M3,3 L5,3 L5,13 L3,13 Z" />
-    <path android:fillColor="#FEFEFE" android:pathData="M13,3 L6,8 L13,13 Z" />
+    <!-- 上一曲：圆角竖条 + 圆角左指三角 -->
+    <path android:fillColor="#FEFEFE" android:strokeColor="#FEFEFE"
+        android:strokeWidth="1.6" android:strokeLineJoin="round"
+        android:strokeLineCap="round"
+        android:pathData="M3.8,3.8 L4.6,3.8 L4.6,12.2 L3.8,12.2 Z" />
+    <path android:fillColor="#FEFEFE" android:strokeColor="#FEFEFE"
+        android:strokeWidth="1.6" android:strokeLineJoin="round"
+        android:strokeLineCap="round"
+        android:pathData="M12.4,4.2 L6.6,8 L12.4,11.8 Z" />
 </vector>
