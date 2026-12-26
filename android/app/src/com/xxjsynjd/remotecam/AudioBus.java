@@ -150,6 +150,7 @@ public final class AudioBus {
 
     public void setOutput(int src, boolean on) {
         outOn[src] = on;
+        if (!on) outRing[src].clear();       /* 别让再打开时先倒出几秒旧音 */
         save(src);
         DiagLog.log("音频总线：" + nameOf(src) + " 输出模式 " + (on ? "开" : "关"));
     }
@@ -270,6 +271,27 @@ public final class AudioBus {
             boolean c2 = updateChannel(base + 1, peakR, sumR / frames, gdb, now);
             clip = c1 || c2;
             if (clip) clipAt[src] = now;
+        }
+
+        /* 推流：输出开着才进这一路，OBS 那条流最后是把所有开着输出的路加在一起 */
+        if (outOn[src] && !muted[src]) {
+            float lg = (float) Math.pow(10.0, gainDb[src] / 20.0);
+            if (Math.abs(lg - 1f) < 0.001f) {
+                outRing[src].write(buf, len);
+            } else {
+                short[] o = outScratch[src];
+                if (o == null || o.length < len) {
+                    o = new short[Math.max(len, RATE / 5 * CH * 2)];
+                    outScratch[src] = o;
+                }
+                for (int i = 0; i < len; i++) {
+                    int v = Math.round(buf[i] * lg);
+                    if (v > 32767) v = 32767;
+                    else if (v < -32768) v = -32768;
+                    o[i] = (short) v;
+                }
+                outRing[src].write(o, len);
+            }
         }
 
         /* 监听：只有真开了监听、没静音才复制到环形缓冲（不做无谓的活） */
@@ -427,6 +449,18 @@ public final class AudioBus {
     /* ---------------- 监听：AudioTrack 混音 ---------------- */
 
     private final Mon[] monRing = {new Mon(), new Mon()};
+
+    /**
+     * 推流混音用的环：每路一份，跟监听那份分开。
+     * 同一路样本不能有两个消费者抢同一个环，所以监听与推流各存一遍。
+     */
+    private final Mon[] outRing = new Mon[SRC_COUNT];
+    private final short[][] outScratch = new short[SRC_COUNT][];
+    private final short[] mixTmp = new short[RATE / 5 * CH * 2];
+
+    {
+        for (int i = 0; i < SRC_COUNT; i++) outRing[i] = new Mon();
+    }
     private AudioTrack track;
     private Thread mixThread;
     private volatile boolean mixRun;
@@ -492,7 +526,42 @@ public final class AudioBus {
      */
     public void flushMonitor(int src) {
         monRing[src].clear();
+        outRing[src].clear();
         lastSrc[src] = null;
+    }
+
+    /**
+     * 推流混音：把所有开着输出的路的样本加起来，写进 dst（frames 帧）。
+     * 返回写入的样本数（0 = 这一轮没有任何一路有数据）。
+     */
+    public synchronized int readOutMix(short[] dst, int frames) {
+        int need = frames * CH;
+        if (dst.length < need) need = dst.length;
+        java.util.Arrays.fill(dst, 0, need, (short) 0);
+        int total = 0;
+        for (int s = 0; s < SRC_COUNT; s++) {
+            if (!outOn[s] || muted[s]) continue;
+            int got = outRing[s].read(mixTmp, (need / CH), 0);
+            if (got <= 0) continue;
+            total += got;
+            int n = Math.min(got, need);
+            for (int i = 0; i < n; i++) {
+                int v = dst[i] + mixTmp[i];
+                if (v > 32767) v = 32767;
+                else if (v < -32768) v = -32768;
+                dst[i] = (short) v;
+            }
+        }
+        return total <= 0 ? 0 : need;
+    }
+
+    /** 最近半秒内有没有哪一路（开着输出的）还在喂样本 */
+    public boolean anyOutputFeed() {
+        long now = System.currentTimeMillis();
+        for (int s = 0; s < SRC_COUNT; s++) {
+            if (outOn[s] && !muted[s] && now - lastTapAt[s] < 500) return true;
+        }
+        return false;
     }
 
     private synchronized void stopMonitor() {

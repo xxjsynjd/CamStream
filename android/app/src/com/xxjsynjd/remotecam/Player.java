@@ -350,47 +350,65 @@ public class Player {
 
     public int volumeValue() { return vol; }
 
-    /** PCM 流给 OBS 插件：48k/双声道/16bit LE，分块写出，断开即返回 */
-    public void setExternalPcm(Pcm p) { extPcm = p; }
-
+    /**
+     * PCM 流给 OBS 插件：把**所有开着输出的路**混成一条送出去（三个播放器实例就混三路），
+     * 48k/双声道/16bit LE，分块写出，断开即返回。
+     * DVD 外部音轨单独优先直通——它不挂播放列表，也不参与多路混音。
+     */
     public void audioStream(OutputStream out) {
+        AudioBus bus = AudioBus.get();
+        final int frames = Pcm.RATE / 20;                  /* 50 ms 一块 */
+        short[] buf = new short[frames * Pcm.CH];
         boolean started = false;
-        Pcm first = pcm != null ? pcm : extPcm;
-        if (first != null) first.discard();
         while (true) {
-            Pcm p = extPcm != null ? extPcm : pcm;
-            if (p == null) {
-                if (started) break;
-                try { Thread.sleep(150); } catch (Throwable ignored) { }
-                continue;
-            }
-            short[] buf = p.take(Pcm.RATE / 20, 120);   /* 50ms 一块 */
-            if (buf == null) {
-                if (p.eof()) {
-                    if (extPcm != null) {           /* DVD 连播：等下一集的音轨，不掐断 OBS 那条流 */
-                        try { Thread.sleep(60); } catch (Throwable ignored) { }
-                        continue;
-                    }
-                    break;
+            Pcm ext = extPcm;
+            if (ext != null) {
+                short[] chunk = ext.take(frames, 120);
+                if (chunk == null) {
+                    if (ext.eof()) { sleepQuiet(60); continue; }
+                    continue;
                 }
+                if (!bus.shapeOut(AudioBus.PLAYER, chunk, chunk.length))
+                    java.util.Arrays.fill(chunk, (short) 0);
+                if (!writePcm(out, chunk)) return;
+                started = true;
                 continue;
             }
-            byte[] b = new byte[buf.length * 2];
-            /* 输出模式关掉或静音时发静音；开着就按增益缩放（和监听那边同一把增益） */
-            if (!AudioBus.get().shapeOut(busSrc, buf, buf.length)) {
+            int n = bus.readOutMix(buf, frames);
+            if (n <= 0) {
+                if (!bus.anyOutputFeed()) {
+                    if (started) break;
+                    sleepQuiet(150);
+                    continue;
+                }
+                /* 输出开着、这一轮暂时没样本：送静音块，别让 OBS 那边断流 */
                 java.util.Arrays.fill(buf, (short) 0);
             }
-            for (int i = 0; i < buf.length; i++) {
-                b[i * 2] = (byte) (buf[i] & 0xff);
-                b[i * 2 + 1] = (byte) ((buf[i] >> 8) & 0xff);
-            }
-            try {
-                out.write(b);
-                out.flush();
-                started = true;
-            } catch (Throwable t) {
-                return;
-            }
+            if (!writePcm(out, buf)) return;
+            started = true;
+        }
+    }
+
+    /** DVD/视频文件夹播放时挂进来的外部音轨，优先直通 */
+    public void setExternalPcm(Pcm p) { extPcm = p; }
+
+    private static void sleepQuiet(long ms) {
+        try { Thread.sleep(ms); } catch (Throwable ignored) { }
+    }
+
+    /** 16bit LE 交错写出去；断了返回 false，调用方收工 */
+    private static boolean writePcm(OutputStream out, short[] buf) {
+        byte[] b = new byte[buf.length * 2];
+        for (int i = 0; i < buf.length; i++) {
+            b[i * 2] = (byte) (buf[i] & 0xff);
+            b[i * 2 + 1] = (byte) ((buf[i] >> 8) & 0xff);
+        }
+        try {
+            out.write(b);
+            out.flush();
+            return true;
+        } catch (Throwable t) {
+            return false;
         }
     }
 
