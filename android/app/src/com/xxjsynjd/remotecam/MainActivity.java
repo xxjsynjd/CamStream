@@ -651,6 +651,14 @@ public class MainActivity extends Activity {
         });
         root.addView(termuxUpBtn);
 
+        /* ADB 注入：APP 自己当 adb 客户端连本机无线调试，用 run-as 把 allow-external-apps 写进 Termux */
+        Button adbInjectBtn = new Button(this);
+        adbInjectBtn.setText(L.t("adbInject"));
+        adbInjectBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { doAdbInject(); }
+        });
+        root.addView(adbInjectBtn);
+
         /* 安装 Termux 终端 / 初始化环境：先弹警告说清 ADB 与 Allow External Apps 这两件事 */
         Button termuxSetupBtn = new Button(this);
         termuxSetupBtn.setText(L.t("termuxSetup"));
@@ -1571,6 +1579,95 @@ public class MainActivity extends Activity {
         ticker.removeCallbacksAndMessages(null);
         audioTickOn = false;
         audioTicker.removeCallbacksAndMessages(null);
+    }
+
+    /** ADB 注入：先试着直连（配对过就能连），连不上再要配对码 */
+    private void doAdbInject() {
+        if (!termuxInstalled()) { termuxNeedInstall(); return; }
+        Toast.makeText(this, L.t("termuxWorking"), Toast.LENGTH_SHORT).show();
+        new Thread(new Runnable() {
+            @Override public void run() {
+                final StringBuilder log = new StringBuilder();
+                String out = null;
+                try {
+                    if (AdbInject.connect(MainActivity.this, log)) {
+                        out = AdbInject.injectTermuxConfig(MainActivity.this);
+                    }
+                } catch (Throwable t) {
+                    DiagLog.log("ADB 注入异常：" + t);
+                    log.append(String.valueOf(t)).append("\n");
+                }
+                final String fo = out;
+                final String fl = log.toString();
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        if (fo != null) {
+                            Toast.makeText(MainActivity.this,
+                                    L.t("adbInjectDone") + "\n" + fo, Toast.LENGTH_LONG).show();
+                        } else {
+                            askPairCode(fl);
+                        }
+                    }
+                });
+            }
+        }, "adb-inject").start();
+    }
+
+    /** 要配对码：让用户去无线调试页开配对窗口，把 6 位码填进来 */
+    private void askPairCode(final String why) {
+        final EditText et = new EditText(this);
+        et.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        et.setHint(L.t("adbPairHint"));
+        new ObsDialog(this)
+                .setTitle(L.t("adbPairTitle"))
+                .setMessage(L.t("adbPairBody") + (why.isEmpty() ? "" : "\n\n" + why))
+                .setView(et)
+                .setPositiveButton(L.t("adbPairOk"), new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int w) {
+                        String code = et.getText().toString().trim();
+                        if (code.length() < 6) {
+                            Toast.makeText(MainActivity.this, L.t("adbPairBadCode"), Toast.LENGTH_LONG).show();
+                            return;
+                        }
+                        runPairAndInject(code);
+                    }
+                })
+                .setNegativeButton(L.t("cancel"), null)
+                .show();
+    }
+
+    private void runPairAndInject(final String code) {
+        Toast.makeText(this, L.t("termuxWorking"), Toast.LENGTH_SHORT).show();
+        new Thread(new Runnable() {
+            @Override public void run() {
+                final StringBuilder log = new StringBuilder();
+                boolean ok = false;
+                String out = null;
+                try {
+                    if (AdbInject.pair(MainActivity.this, code, log)) {
+                        ok = AdbInject.connect(MainActivity.this, log);
+                        if (ok) out = AdbInject.injectTermuxConfig(MainActivity.this);
+                    }
+                } catch (Throwable t) {
+                    DiagLog.log("ADB 配对/注入异常：" + t);
+                    log.append(String.valueOf(t));
+                }
+                final boolean fok = ok && out != null;
+                final String fo = out;
+                final String fl = log.toString();
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        if (fok) {
+                            Toast.makeText(MainActivity.this,
+                                    L.t("adbInjectDone") + "\n" + fo, Toast.LENGTH_LONG).show();
+                        } else {
+                            Toast.makeText(MainActivity.this,
+                                    L.t("adbInjectFail") + "\n" + fl, Toast.LENGTH_LONG).show();
+                        }
+                    }
+                });
+            }
+        }, "adb-pair").start();
     }
 
     private boolean termuxInstalled() {

@@ -50,7 +50,7 @@ echo "==> 2/6 链接资源与清单"
   $RES_ARG
 
 echo "==> 3/6 编译 Java"
-find "$APP/src" "$WORK/gen" -name "*.java" > "$WORK/sources.txt"
+find "$APP/src" "$WORK/gen" "$HERE/ext/src" -name "*.java" > "$WORK/sources.txt"
 "$JAVA_HOME/bin/javac" -encoding UTF-8 -source 8 -target 8 -nowarn \
   -bootclasspath "$PLATFORM" \
   -d "$WORK/classes" \
