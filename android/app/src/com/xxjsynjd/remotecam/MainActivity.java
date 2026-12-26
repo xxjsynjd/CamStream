@@ -326,24 +326,10 @@ public class MainActivity extends Activity {
         listTitle.setTextColor(Color.parseColor("#9CA3AF"));
         listTitle.setTextSize(13);
         listTitle.setPadding(0, pad, 0, pad / 2);
-        listTitle.setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_obs_media, 0,
-                R.drawable.ic_obs_down, 0);
+        listTitle.setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_obs_media, 0, 0, 0);
         listTitle.setCompoundDrawablePadding((int) (tdp * 6));
-        listTitle.setClickable(true);
-        listTitle.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { pickCurInst(); }
-        });
         listPage.addView(listTitle);
 
-        /* 明确一个可点的入口：现在编辑的是哪个媒体源（场景里可以有好几个播放器） */
-        editChip = new TextView(this);
-        editChip.setTextSize(12);
-        editChip.setTextColor(Color.parseColor("#8FD8FF"));
-        editChip.setPadding(0, 0, 0, pad / 2);
-        editChip.setCompoundDrawablesWithIntrinsicBounds(0, 0, R.drawable.ic_obs_down, 0);
-        editChip.setCompoundDrawablePadding((int) (tdp * 4));
-        editChip.setClickable(false);        /* 只是状态：改由「播放源」页点行来切 */
-        listPage.addView(editChip);
 
         playList = new android.widget.ListView(this);
         playList.setBackgroundColor(Color.parseColor("#181B21"));
@@ -1898,7 +1884,6 @@ public class MainActivity extends Activity {
 
     /** 播放列表页 / 进度条当前编辑与跟随的媒体源实例（默认主实例） */
     private String curInst = "player";
-    private TextView editChip;
     private String lastTapId;
     private long lastTapAt;
 
@@ -3108,8 +3093,6 @@ public class MainActivity extends Activity {
         for (int i = 0; i < n; i++)
             rows.add((i + 1) + ".  " + p.trackName(i));
         playAdapter.setRows(rows, p.index());
-        if (editChip != null)
-            editChip.setText(L.t("srcPick") + "：" + sourceName(curInst) + "（" + n + "）");
         if (listTitle != null) {
             /* 选项卡已经写着「播放列表」，这里报数量 + 集合 / 场景 / 正在编辑哪个媒体源 */
             PlaylistStore ps = PlaylistStore.get(this);
