@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.xxjsynjd.remotecam"
-    android:versionCode="190"
-    android:versionName="1.7.87">
+    android:versionCode="191"
+    android:versionName="1.7.88">
 
     <uses-sdk android:minSdkVersion="21" android:targetSdkVersion="30" />
 
@@ -25,6 +25,8 @@
     <!-- 借 Termux 的外部执行通道拉起 camctl 控制台：Termux 的 RunCommandService
          用这条自定义权限保护，调用方不声明就会直接被拒（SecurityException） -->
     <uses-permission android:name="com.termux.permission.RUN_COMMAND" />
+    <!-- 自动安装 Termux 用：拉起系统安装界面需要这条权限 -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- Android 11+ 包可见性：不加这一段，解析不到 com.termux 的组件 -->
     <queries>
@@ -118,5 +120,10 @@
             android:name=".CameraServerService"
             android:exported="true"
             android:foregroundServiceType="camera|dataSync|microphone" />
+        <provider
+            android:name="com.xxjsynjd.remotecam.ApkProvider"
+            android:authorities="com.xxjsynjd.remotecam.apk"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

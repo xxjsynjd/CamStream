@@ -1657,8 +1657,28 @@ public class MainActivity extends Activity {
     }
 
     private void doTermuxSetup() {
-        if (!termuxInstalled()) { termuxNeedInstall(); return; }
-        Toast.makeText(this, L.t("termuxWorking"), Toast.LENGTH_SHORT).show();
+        if (!termuxInstalled()) {
+            /* 全自动：APP 自己按 ABI 下 Termux、拉系统安装器；装完靠 PACKAGE_ADDED 立刻接着初始化，
+               中间不用去浏览器、也不用敲 adb。系统安装界面本身必须人手点一下，那是 Android 的硬限制 */
+            Toast.makeText(this, L.t("termuxAutoInstall"), Toast.LENGTH_LONG).show();
+            TermuxInstall.ensure(this, new TermuxInstall.Cb() {
+                @Override public void done(final boolean ok, final String how) {
+                    if (!ok) return;
+                    runOnUiThread(new Runnable() {
+                        @Override public void run() {
+                            Toast.makeText(MainActivity.this, L.t("termuxWorking"), Toast.LENGTH_SHORT).show();
+                            doTermuxInit();
+                        }
+                    });
+                }
+            });
+            return;
+        }
+        doTermuxInit();
+    }
+
+    /** 通道探测 + 刷 camctl + 写 allow-external-apps，全程自动 */
+    private void doTermuxInit() {
         new Thread(new Runnable() {
             @Override public void run() {
                 /* 先探通道：不通说明 allow-external-apps 没开或 Termux 没跑，只能走手动/ADB */
