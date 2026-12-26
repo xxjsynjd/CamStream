@@ -119,8 +119,8 @@ public final class Privacy {
 
     /**
      * 打开隐私政策：直接在应用内弹全文（WebView 读 APK 内 assets/privacy.html）。
-     * 渠道考核「APP 界面里能不能看到」，所以默认走应用内；想看网页版的，
-     * 全文弹窗里有「在浏览器打开」，界面底部那行网址点下去也是直接跳浏览器。
+     * 正文是完整打包进 APK 的 assets/privacy.html，离线可读，不联网、不依赖任何外部链接；
+     * 想看线上网页版的，只有全文弹窗里那个「在浏览器打开」按钮才会跳出去。
      */
     public static void openUrl(final Activity act) {
         try {
@@ -155,7 +155,13 @@ public final class Privacy {
 
         WebView wv = new WebView(act);
         WebSettings ws = wv.getSettings();
-        ws.setJavaScriptEnabled(false);
+        /* targetSdk 30 起 WebView 的 file 访问默认是关的，不显式打开的话
+           file:///android_asset/privacy.html 会白屏 —— 这条必须留着 */
+        ws.setAllowFileAccess(true);
+        ws.setAllowContentAccess(true);
+        ws.setAllowFileAccessFromFileURLs(true);
+        ws.setJavaScriptEnabled(true);      /* 页面内带着自己的水印屏蔽脚本 */
+        ws.setDomStorageEnabled(true);
         ws.setSupportZoom(true);
         ws.setBuiltInZoomControls(true);
         ws.setDisplayZoomControls(false);
@@ -189,7 +195,10 @@ public final class Privacy {
         close.setBackground(PanelKit.buttonBg(dp));
         close.setClickable(true);
         close.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { dlg.dismiss(); }
+            @Override public void onClick(View v) {
+                dlg.dismiss();
+                try { wv.destroy(); } catch (Throwable ignored) { }
+            }
         });
 
         TextView web = new TextView(act);

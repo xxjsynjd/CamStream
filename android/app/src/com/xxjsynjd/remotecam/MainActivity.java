@@ -654,9 +654,10 @@ public class MainActivity extends Activity {
                 (int) (getResources().getDisplayMetrics().density * 2),
                 (int) (getResources().getDisplayMetrics().density * 4), pad);
         privUrl.setClickable(true);
-        /* 这一行摆的就是网址本身，点它按用户预期直接跳浏览器 */
+        /* 这行只是把备案用的公网地址展示出来给人抄，点它仍然是打开 APK 内置的那份正文，
+           不跳浏览器 —— 隐私政策在应用内完整可读，不依赖任何外部链接 */
         privUrl.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { Privacy.openInBrowser(MainActivity.this); }
+            @Override public void onClick(View v) { Privacy.openUrl(MainActivity.this); }
         });
         root.addView(privUrl);
 
