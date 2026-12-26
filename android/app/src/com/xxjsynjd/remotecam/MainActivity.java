@@ -41,7 +41,8 @@ public class MainActivity extends Activity {
     private android.widget.ListView playList;
     private PlaylistAdapter playAdapter;
     private TextView listTitle;
-    private LinearLayout setsPage;                   /* 选项卡第二页：播放列表场景集合 */
+    private LinearLayout setsPage;                   /* 选项卡第二页：场景 */
+    private LinearLayout sourcesPage;                /* 选项卡第三页：播放源 */
     private Combo setSpin;
     private android.widget.CheckBox micChk;           /* 录音设备开关，切换场景时要跟着场景走 */
     private boolean applyingScene;                    /* 正在应用场景：此时麦克风变化不再回写场景 */
@@ -270,9 +271,29 @@ public class MainActivity extends Activity {
         tabSetsBox.addView(tabSetsBar, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, Math.max(1, (int) (tdp * 2))));
 
+        final LinearLayout tabSourcesBox = new LinearLayout(this);
+        tabSourcesBox.setOrientation(LinearLayout.VERTICAL);
+        final TextView tabSourcesTv = new TextView(this);
+        tabSourcesTv.setText(L.t("plTabSources"));
+        tabSourcesTv.setTextSize(13);
+        tabSourcesTv.setTextColor(PanelKit.TEXT_MUTED);
+        tabSourcesTv.setGravity(android.view.Gravity.CENTER);
+        tabSourcesTv.setPadding(0, (int) (tdp * 9), 0, (int) (tdp * 8));
+        tabSourcesBox.addView(tabSourcesTv);
+        final View tabSourcesBar = new View(this);
+        tabSourcesBar.setBackgroundColor(PanelKit.PRIMARY);
+        tabSourcesBar.setVisibility(View.INVISIBLE);
+        tabSourcesBox.addView(tabSourcesBar, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Math.max(1, (int) (tdp * 2))));
+
+        tabListBox.setTag(0);
+        tabSetsBox.setTag(1);
+        tabSourcesBox.setTag(2);
         tabRow.addView(tabListBox, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         tabRow.addView(tabSetsBox, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        tabRow.addView(tabSourcesBox, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         root.addView(tabRow);
 
@@ -341,22 +362,38 @@ public class MainActivity extends Activity {
                 android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
                 android.widget.FrameLayout.LayoutParams.MATCH_PARENT));
 
+        /* —— 第三页：播放源（当前场景里挂了哪些源） —— */
+        final android.widget.ScrollView sourcesScroll = new android.widget.ScrollView(this);
+        sourcesPage = new LinearLayout(this);
+        sourcesPage.setOrientation(LinearLayout.VERTICAL);
+        sourcesPage.setPadding(0, (int) (tdp * 6), 0, (int) (tdp * 6));
+        sourcesScroll.addView(sourcesPage);
+        sourcesScroll.setVisibility(View.GONE);
+        tabBody.addView(sourcesScroll, new android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT));
+
         root.addView(tabBody);
 
         final View.OnClickListener tabClick = new View.OnClickListener() {
             @Override public void onClick(View v) {
-                boolean sets = (v == tabSetsBox);
-                tabListBar.setVisibility(sets ? View.INVISIBLE : View.VISIBLE);
-                tabSetsBar.setVisibility(sets ? View.VISIBLE : View.INVISIBLE);
-                tabListTv.setTextColor(sets ? PanelKit.TEXT_MUTED : PanelKit.TEXT);
-                tabSetsTv.setTextColor(sets ? PanelKit.TEXT : PanelKit.TEXT_MUTED);
-                listPage.setVisibility(sets ? View.GONE : View.VISIBLE);
-                setsScroll.setVisibility(sets ? View.VISIBLE : View.GONE);
-                if (sets) refreshSetsPage();
+                int idx = (v.getTag() instanceof Integer) ? (Integer) v.getTag() : 0;
+                tabListBar.setVisibility(idx == 0 ? View.VISIBLE : View.INVISIBLE);
+                tabSetsBar.setVisibility(idx == 1 ? View.VISIBLE : View.INVISIBLE);
+                tabSourcesBar.setVisibility(idx == 2 ? View.VISIBLE : View.INVISIBLE);
+                tabListTv.setTextColor(idx == 0 ? PanelKit.TEXT : PanelKit.TEXT_MUTED);
+                tabSetsTv.setTextColor(idx == 1 ? PanelKit.TEXT : PanelKit.TEXT_MUTED);
+                tabSourcesTv.setTextColor(idx == 2 ? PanelKit.TEXT : PanelKit.TEXT_MUTED);
+                listPage.setVisibility(idx == 0 ? View.VISIBLE : View.GONE);
+                setsScroll.setVisibility(idx == 1 ? View.VISIBLE : View.GONE);
+                sourcesScroll.setVisibility(idx == 2 ? View.VISIBLE : View.GONE);
+                if (idx == 1) refreshSetsPage();
+                if (idx == 2) refreshSourcesPage();
             }
         };
         tabListBox.setOnClickListener(tabClick);
         tabSetsBox.setOnClickListener(tabClick);
+        tabSourcesBox.setOnClickListener(tabClick);
 
         playTime = new TextView(this);
         playTime.setTextColor(Color.parseColor("#9AA3B2"));
@@ -1367,6 +1404,209 @@ public class MainActivity extends Activity {
         hint.setTextSize(11);
         hint.setPadding(0, (int) (dp * 8), 0, 0);
         setsPage.addView(hint);
+    }
+
+    /**
+     * 选项卡第三页：播放源 —— 当前场景里挂了哪些源（对应 OBS 的「来源」面板）。
+     * 一个场景的源就是它实际输出的那几路：媒体播放器（播放列表）、麦克风（录音设备）。
+     * 点一行启用/停用，↑↓ 调顺序，+ − 增删（播放器源至少留一个）。
+     */
+    private void refreshSourcesPage() {
+        if (sourcesPage == null) return;
+        sourcesPage.removeAllViews();
+        final float dp = getResources().getDisplayMetrics().density;
+        final PlaylistStore ps = PlaylistStore.get(this);
+        final String cur = ps.currentName();
+        final java.util.List<String> srcs = ps.sourcesOf(cur);
+
+        for (int i = 0; i < srcs.size(); i++) {
+            sourcesPage.addView(sourceRow(srcs.get(i), dp));
+        }
+
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        blp.topMargin = (int) (dp * 8);
+        bar.setLayoutParams(blp);
+        bar.addView(toolBtn("+", dp, new View.OnClickListener() {
+            @Override public void onClick(View v) { addSource(); }
+        }));
+        bar.addView(toolBtn("\u2212", dp, new View.OnClickListener() {
+            @Override public void onClick(View v) { removeSource(); }
+        }));
+        bar.addView(toolBtn("\u2191", dp, new View.OnClickListener() {
+            @Override public void onClick(View v) { moveSource(-1); }
+        }));
+        bar.addView(toolBtn("\u2193", dp, new View.OnClickListener() {
+            @Override public void onClick(View v) { moveSource(1); }
+        }));
+        sourcesPage.addView(bar);
+
+        TextView hint = new TextView(this);
+        hint.setText(L.t("srcHint"));
+        hint.setTextColor(PanelKit.TEXT_MUTED);
+        hint.setTextSize(11);
+        hint.setPadding(0, (int) (dp * 8), 0, 0);
+        sourcesPage.addView(hint);
+    }
+
+    /** 源名字 */
+    private String sourceName(String id) {
+        if ("mic".equals(id)) return L.t("srcMic");
+        return L.t("srcPlayer");
+    }
+
+    /** 源当前是否在输出 */
+    private boolean sourceOn(String id) {
+        if ("mic".equals(id)) return Mic.isOn();
+        return playerPlaying;
+    }
+
+    /** 源的一行：名字 + 实时状态 + 启停开关（开关只作显示，点整行切换） */
+    private View sourceRow(final String id, float dp) {
+        final PlaylistStore ps = PlaylistStore.get(this);
+        final boolean on = sourceOn(id);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        row.setBackground(PanelKit.roundBg(PanelKit.GREY6, PanelKit.GREY6, dp, 3));
+        row.setPadding((int) (dp * 10), (int) (dp * 8), (int) (dp * 10), (int) (dp * 8));
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        rlp.bottomMargin = (int) (dp * 4);
+        row.setLayoutParams(rlp);
+
+        TextView title = new TextView(this);
+        title.setText(sourceName(id));
+        title.setTextColor(Color.parseColor("#D5D8DE"));
+        title.setTextSize(13);
+        row.addView(title, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView state = new TextView(this);
+        if ("mic".equals(id)) {
+            state.setText(on ? L.t("recOn") : L.t("recOff"));
+        } else {
+            state.setText(String.format(L.t("trackCountFmt"), ps.tracksOf(ps.currentName()).size()));
+        }
+        state.setTextColor(on ? Color.parseColor("#8FD8FF") : PanelKit.TEXT_MUTED);
+        state.setTextSize(11);
+        state.setPadding((int) (dp * 6), 0, (int) (dp * 8), 0);
+        row.addView(state);
+
+        /* 眼睛位：只表示开/关，点击交给整行，避免开关和行各触发一次 */
+        final android.widget.CheckBox eye = new android.widget.CheckBox(this);
+        eye.setChecked(on);
+        eye.setClickable(false);
+        eye.setFocusable(false);
+        eye.setText("");
+        row.addView(eye);
+
+        row.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                toggleSource(id);
+                refreshSourcesPage();
+            }
+        });
+        return row;
+    }
+
+    /** 启用/停用某个源（都是真的动到那一路，不是只改个标记） */
+    private void toggleSource(String id) {
+        if ("mic".equals(id)) {
+            if (Mic.isOn()) {
+                Mic.stopAll();
+                DiagLog.log("播放源：麦克风停用");
+                return;
+            }
+            if (Build.VERSION.SDK_INT >= 23
+                    && checkSelfPermission("android.permission.RECORD_AUDIO")
+                    != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                PermAsk.ask(MainActivity.this, "android.permission.RECORD_AUDIO",
+                        L.t("permMicBody"), 4);
+                return;
+            }
+            Mic.get().start(MainActivity.this);
+            DiagLog.log("播放源：麦克风启用");
+            return;
+        }
+        if (playerPlaying) {
+            player.pause();
+            playerPlaying = false;
+            DiagLog.log("播放源：媒体播放器停用");
+        } else if (playerHasTrack) {
+            player.resume();
+            playerPlaying = true;
+            DiagLog.log("播放源：媒体播放器启用");
+        } else {
+            player.play(-1);
+            playerPlaying = true;
+            DiagLog.log("播放源：媒体播放器启动");
+        }
+        if (playBtn != null) {
+            playBtn.setText(playerPlaying ? ("\u23f8 " + L.t("pause")) : ("\u25b6 " + L.t("play")));
+        }
+    }
+
+    /** + ：把还没加入的源加进当前场景 */
+    private void addSource() {
+        final PlaylistStore ps = PlaylistStore.get(this);
+        final String cur = ps.currentName();
+        final java.util.List<String> srcs = ps.sourcesOf(cur);
+        final java.util.List<String> can = new java.util.ArrayList<String>();
+        if (!srcs.contains("player")) can.add("player");
+        if (!srcs.contains("mic")) can.add("mic");
+        if (can.isEmpty()) {
+            Toast.makeText(this, L.t("srcAddNone"), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final String[] labels = new String[can.size()];
+        for (int i = 0; i < can.size(); i++) labels[i] = sourceName(can.get(i));
+        new ObsDialog(this)
+                .setTitle(L.t("srcAdd"))
+                .setItems(labels, new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int which) {
+                        java.util.List<String> ns = ps.sourcesOf(cur);
+                        ns.add(can.get(which));
+                        ps.setSources(cur, ns);
+                        refreshSourcesPage();
+                    }
+                })
+                .setNegativeButton(L.t("cancel"), null)
+                .show();
+    }
+
+    /** − ：把最后一个源从场景里移掉（播放器源不会被移掉） */
+    private void removeSource() {
+        PlaylistStore ps = PlaylistStore.get(this);
+        String cur = ps.currentName();
+        java.util.List<String> srcs = ps.sourcesOf(cur);
+        for (int i = srcs.size() - 1; i >= 0; i--) {
+            if (!"player".equals(srcs.get(i))) {
+                srcs.remove(i);
+                ps.setSources(cur, srcs);
+                refreshSourcesPage();
+                return;
+            }
+        }
+        Toast.makeText(this, L.t("srcKeepPlayer"), Toast.LENGTH_SHORT).show();
+    }
+
+    /** ↑ ↓ ：源顺序 */
+    private void moveSource(int delta) {
+        PlaylistStore ps = PlaylistStore.get(this);
+        String cur = ps.currentName();
+        java.util.List<String> srcs = ps.sourcesOf(cur);
+        if (srcs.size() < 2) return;
+        int i = delta < 0 ? 1 : 0;
+        int j = delta < 0 ? 0 : 1;
+        String t = srcs.get(i);
+        srcs.set(i, srcs.get(j));
+        srcs.set(j, t);
+        ps.setSources(cur, srcs);
+        refreshSourcesPage();
     }
 
     /** OBS 场景面板的一行：名字 +（曲目数），录音设备开着时带 MIC 标记 */

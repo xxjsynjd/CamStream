@@ -36,6 +36,8 @@ public final class PlaylistStore {
         public final List<String> tracks = new ArrayList<String>();
         /** 这个场景里录音设备（手机麦克风）是开着的 —— 切到它时一并应用 */
         public boolean mic;
+        /** 这个场景里挂了哪些源（OBS 来源面板那一层）：player / mic，按顺序输出 */
+        public final List<String> sources = new ArrayList<String>();
         public Set(String n) { name = n; }
     }
 
@@ -69,6 +71,15 @@ public final class PlaylistStore {
                     if (s == null) continue;
                     Set st = new Set(s.optString("name", "未命名"));
                     st.mic = s.optBoolean("mic", false);
+                    JSONArray ss = s.optJSONArray("sources");
+                    if (ss != null) for (int k = 0; k < ss.length(); k++) {
+                        String id = ss.optString(k, "");
+                        if (id.length() > 0 && !st.sources.contains(id)) st.sources.add(id);
+                    }
+                    if (st.sources.isEmpty()) {          /* 老数据：没有来源清单，按默认两类补 */
+                        st.sources.add("player");
+                        if (st.mic) st.sources.add("mic");
+                    }
                     JSONArray ts = s.optJSONArray("tracks");
                     if (ts != null) for (int k = 0; k < ts.length(); k++) {
                         String p = ts.optString(k, "");
@@ -96,7 +107,11 @@ public final class PlaylistStore {
             for (Set s : sets) {
                 JSONObject so = new JSONObject();
                 so.put("name", s.name);
+                s.mic = s.sources.contains("mic");       /* 来源清单是准的，mic 字段只为兼容旧版 */
                 so.put("mic", s.mic);
+                JSONArray ss = new JSONArray();
+                for (String id : s.sources) ss.put(id);
+                so.put("sources", ss);
                 JSONArray ts = new JSONArray();
                 for (String p : s.tracks) ts.put(p);
                 so.put("tracks", ts);
@@ -217,6 +232,27 @@ public final class PlaylistStore {
         current = name;
         save();
         DiagLog.log("当前集合：" + current);
+    }
+
+    /** 这套场景里挂了哪些源（按面板顺序） */
+    public synchronized List<String> sourcesOf(String name) {
+        load();
+        int i = indexOf(name);
+        if (i < 0) return new ArrayList<String>();
+        return new ArrayList<String>(sets.get(i).sources);
+    }
+
+    /** 改写这套场景的源清单 */
+    public synchronized void setSources(String name, List<String> ids) {
+        load();
+        int i = indexOf(name);
+        if (i < 0) return;
+        Set st = sets.get(i);
+        st.sources.clear();
+        if (ids != null) st.sources.addAll(ids);
+        if (!st.sources.contains("player")) st.sources.add(0, "player");  /* 至少留一个播放器源 */
+        st.mic = st.sources.contains("mic");
+        save();
     }
 
     /** 这套场景里录音设备（麦克风）是否开着 */

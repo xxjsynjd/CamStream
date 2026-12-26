@@ -183,6 +183,13 @@ public final class L {
         M.put("permNotiBody", new String[]{"通知权限用于显示「服务正在运行」的常驻通知，方便你随时从通知栏停止服务。","Notifications show the persistent “service running” notice so you can stop the service from the notification bar.",null,null,null,null,null,null});
         /* ---- 播放列表选项卡（播放列表 / 播放列表场景集合） ---- */
         M.put("plTabSets", new String[]{"播放列表场景集合","Playlist set scenes",null,null,null,null,null,null});
+        M.put("plTabSources", new String[]{"播放源","Sources",null,null,null,null,null,null});
+        M.put("srcPlayer", new String[]{"媒体播放器","Media player",null,null,null,null,null,null});
+        M.put("srcMic", new String[]{"麦克风","Microphone",null,null,null,null,null,null});
+        M.put("srcAdd", new String[]{"添加源","Add source",null,null,null,null,null,null});
+        M.put("srcAddNone", new String[]{"所有源都已经在这个场景里了","Every source is already in this scene",null,null,null,null,null,null});
+        M.put("srcKeepPlayer", new String[]{"播放器源不能移除，至少要留一个源","The player source stays — a scene needs at least one source",null,null,null,null,null,null});
+        M.put("srcHint", new String[]{"点一行启用或停用；↑↓ 调顺序，+ − 增删。这里列的就是当前场景实际输出的那几路。","Tap a row to toggle it; ↑↓ reorder, + − add/remove. These are the sources this scene actually outputs.",null,null,null,null,null,null});
         M.put("sceneHint", new String[]{"点一下切换场景；长按改名。一个场景 = 一套播放列表 + 录音设备开关。","Tap to switch, long-press to rename. A scene = one playlist + the recording device state.",null,null,null,null,null,null});
         M.put("recDevices", new String[]{"录音设备","Recording devices",null,null,null,null,null,null});
         M.put("recMic", new String[]{"麦克风（手机 MIC）","Microphone (phone MIC)",null,null,null,null,null,null});
