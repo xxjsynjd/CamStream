@@ -306,6 +306,14 @@ public final class AudioBus {
         long now = System.currentTimeMillis();
         int base = src * 2;
         synchronized (lk) {
+            /* 400 ms 没有新样本就当没信号：麦克风关掉或被别的应用占住后，
+               表不能卡在最后那一个峰值上一直满格（OBS 里源失联也是归零） */
+            if (now - lastTapAt[src] > 400) {
+                curPeakDb[base] = MIN_DB;
+                curPeakDb[base + 1] = MIN_DB;
+                curMagDb[base] = MIN_DB;
+                curMagDb[base + 1] = MIN_DB;
+            }
             for (int c = 0; c < 2; c++) {
                 int idx = base + c;
                 long last = calcAt[idx];
@@ -347,6 +355,13 @@ public final class AudioBus {
             }
             boolean clip = now - clipAt[src] < CLIP_FLASH_MS;
             return clip;
+        }
+    }
+
+    /** 诊断日志用：当前输入峰值 dB（左右取大） */
+    public float peakDbOf(int src) {
+        synchronized (lk) {
+            return Math.max(curPeakDb[src * 2], curPeakDb[src * 2 + 1]);
         }
     }
 

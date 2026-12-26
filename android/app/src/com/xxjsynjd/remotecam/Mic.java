@@ -73,8 +73,7 @@ public final class Mic {
         }, "cam-mic");
         worker.setDaemon(true);
         worker.start();
-        DiagLog.log("麦克风：已开启（" + SRC_RATE + "Hz → " + RATE
-                + "Hz 双声道 16bit，走 /api/mic）");
+        DiagLog.log("麦克风：已开启（采集后统一转 " + RATE + "Hz 双声道 16bit，走 /api/mic）");
     }
 
     public synchronized void stop() {
@@ -97,45 +96,67 @@ public final class Mic {
 
     /* ---------------- 采集线程 ---------------- */
 
+    /* 打开采集器：优先 UNPROCESSED（关掉厂商 AGC/降噪，电平才是真实输入），
+       采样率优先 48k（省掉重采样），都不行再退回 MIC / 44.1k。
+       返回实际采样率，0 表示都没开起来。 */
+    private int openRecorder() {
+        int[] rates = { RATE, SRC_RATE, 16000 };
+        int[] srcs = { MediaRecorder.AudioSource.UNPROCESSED, MediaRecorder.AudioSource.MIC };
+        for (int ai = 0; ai < srcs.length; ai++) {
+            int asrc = srcs[ai];
+            for (int ri = 0; ri < rates.length; ri++) {
+                int rate = rates[ri];
+                int min = AudioRecord.getMinBufferSize(rate,
+                        AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
+                if (min <= 0) continue;
+                int bufBytes = Math.max(min * 2, rate / 5 * 2);
+                AudioRecord r;
+                try {
+                    r = new AudioRecord(asrc, rate,
+                            AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufBytes);
+                } catch (Throwable t) {
+                    continue;
+                }
+                if (r.getState() != AudioRecord.STATE_INITIALIZED) {
+                    try { r.release(); } catch (Throwable ignored) { }
+                    continue;
+                }
+                rec = r;
+                DiagLog.log("麦克风：AudioRecord 就绪 source="
+                        + (asrc == MediaRecorder.AudioSource.UNPROCESSED ? "UNPROCESSED" : "MIC")
+                        + " " + rate + "Hz 单声道");
+                return rate;
+            }
+        }
+        return 0;
+    }
+
     private void loop() {
-        int min = AudioRecord.getMinBufferSize(SRC_RATE,
-                AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
-        if (min <= 0) min = SRC_RATE / 5 * 2;
-        int bufBytes = Math.max(min * 2, SRC_RATE / 5 * 2);
-
-        AudioRecord r;
-        try {
-            r = new AudioRecord(MediaRecorder.AudioSource.MIC, SRC_RATE,
-                    AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
-                    bufBytes);
-        } catch (Throwable t) {
-            DiagLog.log("麦克风：AudioRecord 创建失败 " + t);
-            running = false;
-            return;
-        }
-        if (r.getState() != AudioRecord.STATE_INITIALIZED) {
+        final int rate = openRecorder();
+        if (rate == 0) {
             DiagLog.log("麦克风：AudioRecord 初始化失败（可能被别的应用占用）");
-            r.release();
             running = false;
             return;
         }
-
-        rec = r;
+        AudioRecord r = rec;
         try {
             r.startRecording();
         } catch (Throwable t) {
             DiagLog.log("麦克风：startRecording 失败 " + t);
-            r.release();
+            try { r.release(); } catch (Throwable ignored) { }
             rec = null;
             running = false;
             return;
         }
 
-        short[] in = new short[SRC_RATE / 50];      /* 20ms 一块 */
-        short[] out = new short[in.length * RATE / SRC_RATE + 8];
+        final int block = Math.max(160, rate / 50);   /* 20ms 一块 */
+        short[] in = new short[block];
+        /* 每块最多吐 block*RATE/rate 个采样点，双声道 → 长度要乘 CH */
+        short[] out = new short[block * RATE / rate * CH + 8];
         short prev = 0;
-        double t = 0.0;                              /* 到下一个输出点的剩余量 */
-        final double step = (double) SRC_RATE / RATE;
+        double t = 0.0;                                /* 到下一个输出点的剩余量 */
+        final double step = (double) rate / RATE;
+        long nextLog = System.currentTimeMillis() + 2000;
 
         while (running) {
             int n;
@@ -150,7 +171,7 @@ public final class Mic {
                 continue;
             }
 
-            /* 44.1k → 48k 线性插值，再复制成双声道 */
+            /* 任意采样率 → 48k 线性插值，再复制成双声道 */
             int oc = 0;
             for (int i = 0; i < n; i++) {
                 short cur = in[i];
@@ -168,6 +189,11 @@ public final class Mic {
                 /* 进总线：算电平（OBS 口径的 post-fader）、灌监听环 */
                 AudioBus.get().tap(AudioBus.MIC, out, oc);
                 push(out, oc);
+            }
+            if (System.currentTimeMillis() >= nextLog) {
+                nextLog = System.currentTimeMillis() + 2000;
+                DiagLog.log("麦克风电平：" + String.format(java.util.Locale.US, "%.1f",
+                        AudioBus.get().peakDbOf(AudioBus.MIC)) + " dBFS");
             }
         }
 
