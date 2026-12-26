@@ -280,6 +280,16 @@ public final class L {
         M.put("ntAskNo", new String[]{"先不继续","Not now",null,null,null,null,null,null});
         M.put("ntToastRun", new String[]{"运行：%s","Run: %s",null,null,null,null,null,null});
         M.put("ntToastNext", new String[]{"运行完成请在通知面板点击下一步。","When it finishes, tap next in the notification panel.",null,null,null,null,null,null});
+        M.put("guideTitle", new String[]{"操作指导","Guided steps",null,null,null,null,null,null});
+        M.put("guideBody", new String[]{"接下来会改 Termux 里的配置、装 camctl，并且用语音把每一步念给你听：哪一屏选哪一项、生成出来的地址是哪一条、为什么这么选。\n\n此文案由沈诗淳[江苏商贸职业学院-人工智能-计算机网络(2503)]策划。\n\n如果不想指导，可以选下面那句「我已知道操作步骤，请不要指导我操作。」，之后就不再弹框、也不再念；想恢复，长按「安装Termux终端(自动初始化环境)」按钮。","Next we touch the Termux config and install camctl, and read each step out loud: which entry to pick on each screen, which URL comes out of it, and why that choice.\n\nThis script is planned by Shen Shichun [Jiangsu Vocational College of Commerce - School of AI - Computer Networks, class 2503].\n\nIf you would rather not be guided, pick \"I know the steps, skip the guidance.\" below; no more dialogs and no more speech. To turn it back on, long-press the install button.",null,null,null,null,null,null});
+        M.put("guideOk", new String[]{"继续，听指导","Continue with guidance",null,null,null,null,null,null});
+        M.put("guideSkip", new String[]{"我已知道操作步骤，请不要指导我操作。","I know the steps, skip the guidance.",null,null,null,null,null,null});
+        M.put("guideOffToast", new String[]{"操作指导已关闭（长按「安装Termux终端」可恢复）","Guidance off. Long-press the install button to restore.",null,null,null,null,null,null});
+        M.put("guideOnToast", new String[]{"操作指导已开启","Guidance on",null,null,null,null,null,null});
+        M.put("guideBackTitle", new String[]{"重新打开操作指导？","Turn guidance back on?",null,null,null,null,null,null});
+        M.put("guideBackBody", new String[]{"打开后，下次初始化 Termux 前会再问一次要不要听指导，并继续语音播报换源要点。","Once on, the next Termux setup asks again and resumes the spoken mirror guidance.",null,null,null,null,null,null});
+        M.put("guideBackOk", new String[]{"打开指导","Turn on",null,null,null,null,null,null});
+        M.put("speakCredit", new String[]{"这段文案由沈诗淳，江苏商贸职业学院，人工智能学院，计算机网络二五零三班，策划。以后不想听指导，就在操作前弹出的警告框里选，我已知道操作步骤，请不要指导我操作。","This script is planned by Shen Shichun, Jiangsu Vocational College of Commerce, School of Artificial Intelligence, Computer Networks class 2503. If you stop wanting guidance, choose the skip option in the warning box before the next run.",null,null,null,null,null,null});
         M.put("ntProgTitle", new String[]{"初始化 Termux 环境","Setting up Termux",null,null,null,null,null,null});
         M.put("ntProgStep1", new String[]{"正在确认 Termux 命令通道（后台执行，不用管它）","Checking the Termux command channel (background, nothing to do)",null,null,null,null,null,null});
         M.put("ntProgStep2", new String[]{"正在后台安装 camctl 控制台程序","Installing the camctl console in the background",null,null,null,null,null,null});

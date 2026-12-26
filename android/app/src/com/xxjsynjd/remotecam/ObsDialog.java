@@ -165,14 +165,20 @@ public class ObsDialog {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         if (!btns.isEmpty()) {
+            /* 文案短就并排靠右（OBS 的观感）；有一句长到放不下就改竖排、每行一个整按钮，
+               否则长句子会被压成一行碎字 */
+            int totalChars = 0;
+            for (Object[] b : btns) totalChars += String.valueOf(b[1]).length();
+            final boolean stacked = totalChars > 14;
+
             LinearLayout row = new LinearLayout(act);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(Gravity.END);
+            row.setOrientation(stacked ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+            row.setGravity(stacked ? Gravity.END : Gravity.END);
             row.setPadding(0, (int) (dp * 14), 0, 0);
             /* Android 的次序：中立 → 否定 → 肯定，跟 OBS 对话框里按钮靠右一致 */
-            addBtn(row, NEUTRAL, dp, true);
-            addBtn(row, NEGATIVE, dp, true);
-            addBtn(row, POSITIVE, dp, false);
+            addBtn(row, NEUTRAL, dp, true, stacked);
+            addBtn(row, NEGATIVE, dp, true, stacked);
+            addBtn(row, POSITIVE, dp, false, stacked);
             panel.addView(row);
         }
 
@@ -191,7 +197,7 @@ public class ObsDialog {
         }
     }
 
-    private void addBtn(LinearLayout row, int kind, float dp, boolean marginLeft) {
+    private void addBtn(LinearLayout row, int kind, float dp, boolean marginLeft, boolean stacked) {
         for (final Object[] b : btns) {
             if (((Integer) b[0]) != kind) continue;
             TextView tv = new TextView(act);
@@ -209,9 +215,17 @@ public class ObsDialog {
                     if (cb != null) cb.onClick(dlg, 0);
                 }
             });
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            if (marginLeft) lp.leftMargin = (int) (dp * 8);
+            LinearLayout.LayoutParams lp = stacked
+                    ? new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                    : new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (stacked) {
+                lp.topMargin = (int) (dp * 8);      /* 竖排时靠上留白，不挤成一坨 */
+                tv.setSingleLine(false);
+            } else if (marginLeft) {
+                lp.leftMargin = (int) (dp * 8);
+            }
             row.addView(tv, lp);
             return;
         }

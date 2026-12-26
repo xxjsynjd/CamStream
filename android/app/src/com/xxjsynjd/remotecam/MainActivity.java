@@ -663,6 +663,10 @@ public class MainActivity extends Activity {
         /* 安装 Termux 终端 / 初始化环境：先弹警告说清 ADB 与 Allow External Apps 这两件事 */
         Button termuxSetupBtn = new Button(this);
         termuxSetupBtn.setText(L.t("termuxSetup"));
+        /* 长按：指导被关掉以后，从这里重新打开 */
+        termuxSetupBtn.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override public boolean onLongClick(View v) { askRestoreGuide(); return true; }
+        });
         termuxSetupBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { warnTermuxSetup(); }
         });
@@ -1775,20 +1779,68 @@ public class MainActivity extends Activity {
                     runOnUiThread(new Runnable() {
                         @Override public void run() {
                             Toast.makeText(MainActivity.this, L.t("termuxWorking"), Toast.LENGTH_SHORT).show();
-                            doTermuxInit();
+                            beginGuidedInit();
                         }
                     });
                 }
             });
             return;
         }
-        doTermuxInit();
+        beginGuidedInit();
+    }
+
+    /**
+     * 进初始化之前问一次：要不要听操作指导。
+     * 选「我已知道操作步骤，请不要指导我操作」就记住这个决定，以后不再弹框、不再播报；
+     * 想恢复，长按「安装Termux终端(自动初始化环境)」那个按钮。
+     */
+    private void beginGuidedInit() {
+        final Config cfg = new Config(this);
+        if (cfg.guideMuted()) {
+            Toast.makeText(this, L.t("guideOffToast"), Toast.LENGTH_SHORT).show();
+            doTermuxInit();
+            return;
+        }
+        new ObsDialog(this)
+                .setTitle(L.t("guideTitle"))
+                .setMessage(L.t("guideBody"))
+                .setPositiveButton(L.t("guideOk"), new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int w) { doTermuxInit(); }
+                })
+                .setNegativeButton(L.t("guideSkip"), new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int w) {
+                        cfg.setGuideMuted(true);
+                        Toast.makeText(MainActivity.this, L.t("guideOffToast"), Toast.LENGTH_LONG).show();
+                        doTermuxInit();
+                    }
+                })
+                .show();
+    }
+
+    /** 长按安装按钮：把被关掉的指导重新打开 */
+    private void askRestoreGuide() {
+        final Config cfg = new Config(this);
+        if (!cfg.guideMuted()) {
+            Toast.makeText(this, L.t("guideOnToast"), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        new ObsDialog(this)
+                .setTitle(L.t("guideBackTitle"))
+                .setMessage(L.t("guideBackBody"))
+                .setPositiveButton(L.t("guideBackOk"), new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int w) {
+                        cfg.setGuideMuted(false);
+                        Toast.makeText(MainActivity.this, L.t("guideOnToast"), Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .setNegativeButton(L.t("cancel"), null)
+                .show();
     }
 
     /** 通道探测 + 刷 camctl + 写 allow-external-apps，全程自动 */
     private void doTermuxInit() {
         /* 先把「该选哪个镜像源、为什么选它」念出来：这条命令一跑，后面所有 pkg/curl 都吃这个源 */
-        Speak.say(this, L.t("speakRepo"));
+        Speak.say(this, L.t("speakRepo") + " " + L.t("speakCredit"));
         Notify.progress(this, L.t("ntProgStep1"), -1);
         new Thread(new Runnable() {
             @Override public void run() {
@@ -1896,7 +1948,7 @@ public class MainActivity extends Activity {
         if (ii != null && ii.getBooleanExtra(EXTRA_TERMUX_READY, false)) {
             ii.removeExtra(EXTRA_TERMUX_READY);
             Toast.makeText(this, L.t("termuxWorking"), Toast.LENGTH_SHORT).show();
-            doTermuxInit();
+            beginGuidedInit();
         }
         if (!bootLoaded) {
             /* 冷启动第一次进来：把「当前集合 / 当前场景」的播放列表装回队列。

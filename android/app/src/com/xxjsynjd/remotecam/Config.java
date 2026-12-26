@@ -11,6 +11,10 @@ public class Config {
         sp = ctx.getSharedPreferences("camstream", Context.MODE_PRIVATE);
     }
 
+    /** 用户说过「我已知道操作步骤，请不要指导我操作」：之后不再弹指导框、不再语音播报 */
+    public boolean guideMuted() { return sp.getBoolean("guide_muted", false); }
+    public void setGuideMuted(boolean m) { sp.edit().putBoolean("guide_muted", m).apply(); }
+
     public int port() { return sp.getInt("port", 8080); }
     public void setPort(int p) { sp.edit().putInt("port", p).apply(); }
 
