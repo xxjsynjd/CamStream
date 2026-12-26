@@ -1626,7 +1626,8 @@ public class MainActivity extends Activity {
         if ("mic".equals(id)) {
             state.setText(on ? L.t("recOn") : L.t("recOff"));
         } else {
-            state.setText(String.format(L.t("trackCountFmt"), ps.tracksOf(ps.currentName()).size()));
+            state.setText(String.format(L.t("trackCountFmt"),
+                    ps.tracksOf(ps.currentName(), ps.curSceneName(ps.currentName())).size()));
         }
         state.setTextColor(on ? Color.parseColor("#8FD8FF") : PanelKit.TEXT_MUTED);
         state.setTextSize(11);
@@ -1943,12 +1944,45 @@ public class MainActivity extends Activity {
                 .show();
     }
 
-    /** 切场景：按这套场景的源清单启停播放器与麦克风（集合不变） */
     private void applyScene(String col, String name) {
+        applyScene(col, name, false);
+    }
+
+    /**
+     * 切场景：换这个场景自己的播放列表（列表跟着场景走），
+     * 再按它的源清单启停播放器与麦克风；集合不变。
+     * force=true 用于切集合后强制重设队列（场景名可能同名但属于另一套集合）。
+     */
+    private void applyScene(String col, String name, boolean force) {
         PlaylistStore ps = PlaylistStore.get(this);
+        String before = ps.curSceneName(col);
         if (!ps.setCurScene(col, name)) return;
+        boolean switched = force || !before.equals(name);
+
         java.util.List<String> srcs = ps.sourcesOf(col, name);
+        boolean wantPl = srcs.contains("player");
         boolean wantMic = srcs.contains("mic");
+
+        if (switched && player != null) {
+            java.util.List<java.io.File> files = new java.util.ArrayList<java.io.File>();
+            for (String p2 : ps.tracksOf(col, name)) {
+                java.io.File f = new java.io.File(p2);
+                if (f.isFile() && f.length() > 0) files.add(f);
+            }
+            if (!files.isEmpty()) {
+                player.setQueue(files, 0, wantPl);
+                DiagLog.log("切到场景 " + col + " / " + name + "：" + files.size() + " 首");
+            } else if (wantPl) {
+                player.play(0);
+                DiagLog.log("切到场景 " + col + " / " + name + "：本场景没曲目，回落到曲库目录");
+            } else {
+                player.pause();
+            }
+            playerPlaying = wantPl;
+        } else if (wantPl != playerPlaying) {
+            toggleSource("player");
+        }
+
         if (micChk != null && micChk.isChecked() != wantMic) {
             applyingScene = true;
             try {
@@ -1958,13 +1992,11 @@ public class MainActivity extends Activity {
             }
             ps.setMic(col, wantMic);
         }
-        boolean wantPl = srcs.contains("player");
-        if (wantPl != playerPlaying) toggleSource("player");
-        DiagLog.log("切到场景：" + col + " / " + name + "（" + srcs + "）");
+        DiagLog.log("场景源：" + col + " / " + name + "（" + srcs + "）");
         syncViews();
     }
 
-    /** 场景面板底下那几个小按钮（+ − ↑ ↓），样式跟面板其它按钮一致 */
+    /** 面板底下那几个小按钮（+ − ↑ ↓），样式跟面板其它按钮一致 */
     private View toolBtn(String label, float dp, View.OnClickListener l) {
         TextView b = new TextView(this);
         b.setText(label);
@@ -1981,7 +2013,7 @@ public class MainActivity extends Activity {
         return b;
     }
 
-    /** + ：在这个集合里新建一个场景（自带播放器源，建完切过去） */
+    /** + ：在这个集合里新建一个场景（自带播放器源与当前队列，建完切过去） */
     private void newScene() {
         final PlaylistStore ps = PlaylistStore.get(this);
         final String col = ps.currentName();
@@ -1992,7 +2024,9 @@ public class MainActivity extends Activity {
                     Toast.makeText(MainActivity.this, L.t("nameBad"), Toast.LENGTH_SHORT).show();
                     return;
                 }
-                syncViews();
+                /* 新场景继承当前这套曲目，免得建完是空的 */
+                ps.replaceTracks(col, v, player.queue());
+                applyScene(col, v, true);
                 Toast.makeText(MainActivity.this, L.t("sceneNewOk"), Toast.LENGTH_SHORT).show();
             }
         });
@@ -2000,7 +2034,8 @@ public class MainActivity extends Activity {
 
     /** − ：删当前场景（至少留一个） */
     private void delScene() {
-        delScene(PlaylistStore.get(this).curSceneName(PlaylistStore.get(this).currentName()));
+        PlaylistStore ps = PlaylistStore.get(this);
+        delScene(ps.curSceneName(ps.currentName()));
     }
 
     private void delScene(final String name) {
@@ -2015,7 +2050,7 @@ public class MainActivity extends Activity {
                 .setPositiveButton(L.t("del"), new android.content.DialogInterface.OnClickListener() {
                     @Override public void onClick(android.content.DialogInterface d, int w) {
                         ps.removeScene(col, name);
-                        syncViews();
+                        applyScene(col, ps.curSceneName(col), true);
                     }
                 })
                 .setNegativeButton(L.t("cancel"), null)
@@ -2042,34 +2077,13 @@ public class MainActivity extends Activity {
         });
     }
 
-    /** 切集合：换成那套队列并立刻开播；空集合回落到曲库目录 */
+    /** 切集合：换到这套集合当前选中的那个场景（播放列表 + 源一起换） */
     private void applySet(String name) {
         if (player == null || name == null) return;
         PlaylistStore ps = PlaylistStore.get(this);
-        java.util.List<java.io.File> files = new java.util.ArrayList<java.io.File>();
-        for (String p2 : ps.tracksOf(name)) {
-            java.io.File f = new java.io.File(p2);
-            if (f.isFile() && f.length() > 0) files.add(f);
-        }
         ps.setCurrent(name);
-        /* 场景里记的录音设备状态一起应用：切场景 = 换队列 + 换麦克风开关 */
-        if (micChk != null && micChk.isChecked() != ps.micOf(name)) {
-            applyingScene = true;
-            try {
-                micChk.setChecked(ps.micOf(name));   /* 走它的 listener 真正开关 Mic */
-            } finally {
-                applyingScene = false;
-            }
-        }
-        if (!files.isEmpty()) {
-            player.setQueue(files, 0, true);
-            DiagLog.log("切到集合 " + name + "：" + files.size() + " 首");
-        } else {
-            player.play(0);
-            DiagLog.log("切到集合 " + name + "：集合为空，回落到曲库目录");
-        }
-        /* 集合换了，第二页的场景列表、第三页的源、顶部下拉一起跟上 */
-        syncViews();
+        applyScene(name, ps.curSceneName(name), true);
+        DiagLog.log("切到集合：" + name);
     }
 
     /** 自动化切换：轮到下一套 */
@@ -2201,10 +2215,13 @@ public class MainActivity extends Activity {
         for (int i = 0; i < n; i++)
             rows.add((i + 1) + ".  " + player.trackName(i));
         playAdapter.setRows(rows, player.index());
-        if (listTitle != null)
-            /* 选项卡已经写着「播放列表」，这里只报数量和当前集合，不再重复标题 */
+        if (listTitle != null) {
+            /* 选项卡已经写着「播放列表」，这里报数量 + 当前集合 / 当前场景 */
+            PlaylistStore ps = PlaylistStore.get(this);
+            String col = ps.currentName();
             listTitle.setText(String.format(L.t("listCountFmt"), n,
-                    PlaylistStore.get(this).currentName()));
+                    col + " / " + ps.curSceneName(col)));
+        }
     }
 
     /**

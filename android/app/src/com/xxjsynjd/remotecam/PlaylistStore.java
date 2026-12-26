@@ -36,12 +36,13 @@ public final class PlaylistStore {
         public String name;
         /** 这个场景里挂了哪些源（OBS 来源面板那一层）：player / mic，按顺序输出 */
         public final List<String> sources = new ArrayList<String>();
+        /** 这个场景自己的播放列表：切场景就换这套曲目（OBS 里播放列表属于媒体源，媒体源属于场景） */
+        public final List<String> tracks = new ArrayList<String>();
         public Scene(String n) { name = n; }
     }
 
     public static final class Set {
         public String name;
-        public final List<String> tracks = new ArrayList<String>();
         /** 集合级：录音设备（OBS 场景集合里的全局音频设备，不属于任何场景） */
         public boolean mic;
         /** 集合里的场景，至少一个 */
@@ -106,6 +107,11 @@ public final class PlaylistStore {
                             if (id.length() > 0 && !sc.sources.contains(id)) sc.sources.add(id);
                         }
                         if (sc.sources.isEmpty()) sc.sources.add("player");
+                        JSONArray sts = so.optJSONArray("tracks");
+                        if (sts != null) for (int m = 0; m < sts.length(); m++) {
+                            String p = sts.optString(m, "");
+                            if (p.length() > 0) sc.tracks.add(p);
+                        }
                         st.scenes.add(sc);
                     }
                     if (st.scenes.isEmpty()) {
@@ -124,10 +130,15 @@ public final class PlaylistStore {
                     }
                     st.curScene = s.optInt("curScene", 0);
                     if (st.curScene < 0 || st.curScene >= st.scenes.size()) st.curScene = 0;
+                    /* 老数据（1.7.47 及以前）：曲目挂在集合上，迁到当前场景 */
                     JSONArray ts = s.optJSONArray("tracks");
-                    if (ts != null) for (int k = 0; k < ts.length(); k++) {
-                        String p = ts.optString(k, "");
-                        if (p.length() > 0) st.tracks.add(p);
+                    if (ts != null && ts.length() > 0) {
+                        Scene sc = st.scene();
+                        if (sc.tracks.isEmpty())
+                            for (int k = 0; k < ts.length(); k++) {
+                                String p = ts.optString(k, "");
+                                if (p.length() > 0) sc.tracks.add(p);
+                            }
                     }
                     sets.add(st);
                 }
@@ -161,6 +172,9 @@ public final class PlaylistStore {
                     JSONArray ss = new JSONArray();
                     for (String id : sc.sources) ss.put(id);
                     sco.put("sources", ss);
+                    JSONArray sts = new JSONArray();
+                    for (String p : sc.tracks) sts.put(p);
+                    sco.put("tracks", sts);
                     scArr.put(sco);
                 }
                 so.put("scenes", scArr);
@@ -168,8 +182,9 @@ public final class PlaylistStore {
                 JSONArray ss = new JSONArray();
                 for (String id : s.scene().sources) ss.put(id);
                 so.put("sources", ss);
+                /* 兼容旧版读取：把当前场景的曲目再平铺一份 */
                 JSONArray ts = new JSONArray();
-                for (String p : s.tracks) ts.put(p);
+                for (String p : s.scene().tracks) ts.put(p);
                 so.put("tracks", ts);
                 arr.put(so);
             }
@@ -216,11 +231,22 @@ public final class PlaylistStore {
         return sets.size();
     }
 
-    public synchronized List<String> tracksOf(String name) {
+    /** 指定场景的播放列表 */
+    public synchronized List<String> tracksOf(String col, String scene) {
         load();
-        int i = indexOf(name);
+        int i = indexOf(col);
         if (i < 0) return new ArrayList<String>();
-        return new ArrayList<String>(sets.get(i).tracks);
+        Scene sc = sets.get(i).scene(scene);
+        if (sc == null) return new ArrayList<String>();
+        return new ArrayList<String>(sc.tracks);
+    }
+
+    /** 便捷版：当前场景的播放列表 */
+    public synchronized List<String> tracksOf(String col) {
+        load();
+        int i = indexOf(col);
+        if (i < 0) return new ArrayList<String>();
+        return new ArrayList<String>(sets.get(i).scene().tracks);
     }
 
     /* ---------------- 修改 ---------------- */
@@ -241,10 +267,10 @@ public final class PlaylistStore {
         sc0.sources.add("player");
         if (mic) sc0.sources.add("mic");
         if (files != null)
-            for (File f : files) st.tracks.add(f.getAbsolutePath());
+            for (File f : files) sc0.tracks.add(f.getAbsolutePath());
         sets.add(st);
         save();
-        DiagLog.log("集合已新建：" + n + "（" + st.tracks.size() + " 首，麦克风 "
+        DiagLog.log("集合已新建：" + n + "（" + st.scene().tracks.size() + " 首，麦克风 "
                 + (mic ? "开" : "关") + "）");
         return true;
     }
@@ -273,14 +299,16 @@ public final class PlaylistStore {
         return true;
     }
 
-    public synchronized boolean replaceTracks(String name, List<File> files) {
+    /** 换掉指定场景的播放列表 */
+    public synchronized boolean replaceTracks(String col, String scene, List<File> files) {
         load();
-        int i = indexOf(name);
+        int i = indexOf(col);
         if (i < 0) return false;
-        Set st = sets.get(i);
-        st.tracks.clear();
+        Scene sc = sets.get(i).scene(scene);
+        if (sc == null) return false;
+        sc.tracks.clear();
         if (files != null)
-            for (File f : files) st.tracks.add(f.getAbsolutePath());
+            for (File f : files) sc.tracks.add(f.getAbsolutePath());
         save();
         return true;
     }
