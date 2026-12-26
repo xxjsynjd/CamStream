@@ -258,6 +258,8 @@ public final class L {
         M.put("privacyOpenWeb", new String[]{"在浏览器打开","Open in browser",null,null,null,null,null,null});
         M.put("termuxConsole", new String[]{"在 Termux 终端打开控制台","Open console in Termux",null,null,null,null,null,null});
         M.put("termuxConsoleCopy", new String[]{"没能在 Termux 里直接打开，已把 camctl 复制到剪贴板，粘到 Termux 里执行即可","Could not open Termux directly; camctl has been copied to the clipboard — paste it in Termux",null,null,null,null,null,null});
+        M.put("termuxMissing", new String[]{"没装 Termux。camctl config 已复制到剪贴板，装好 Termux 后粘进去执行","Termux is not installed. camctl config has been copied — paste it in Termux once installed",null,null,null,null,null,null});
+        M.put("termuxNoPerm", new String[]{"缺「Termux 命令执行」授权。请在弹框里点允许；camctl config 已复制到剪贴板","Missing the Termux command-execution grant. Allow it in the dialog; camctl config is already copied",null,null,null,null,null,null});
         M.put("privacyPolicy", new String[]{"隐私政策","Privacy Policy",null,null,null,null,null,null});
         M.put("privacyBody", new String[]{
                 "使用前请阅读以下要点，完整条款点下方链接：\n\n"

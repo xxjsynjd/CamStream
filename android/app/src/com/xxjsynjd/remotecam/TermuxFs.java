@@ -26,12 +26,12 @@ public final class TermuxFs {
     private TermuxFs() {}
 
     /**
-     * 在 Termux 终端里打开 camctl 控制台：
+     * 在 Termux 终端里打开 camctl 控制台（返回 null 表示已发出，否则为错误串）：
      * 走同一条 RUN_COMMAND 通道，但 BACKGROUND=false + 新建会话，命令结束时留一个交互 bash，
      * 效果等于用户自己在 Termux 里敲 camctl config（进配置视图，<> / [] 提示符那套）。
      * Termux 没装 / 没开 allow-external-apps 时返回 false，由调用方回退到复制命令。
      */
-    public static boolean openConsole(Context ctx) {
+    public static String openConsole(Context ctx) {
         final String bin = "/data/data/com.termux/files/usr/bin";
         Intent it = new Intent(RUN_ACTION);
         it.setClassName(TERMUX_PKG, TERMUX_SVC);
@@ -44,9 +44,18 @@ public final class TermuxFs {
         it.putExtra("com.termux.RUN_COMMAND_SESSION_ACTION", "2");
         try {
             ctx.startService(it);
-            return true;
+            DiagLog.log("Termux 控制台：startService 已发出");
+            return null;
         } catch (Throwable t1) {
-            try { ctx.startForegroundService(it); return true; } catch (Throwable t2) { return false; }
+            DiagLog.log("Termux 控制台 startService 失败：" + t1);
+            try {
+                ctx.startForegroundService(it);
+                DiagLog.log("Termux 控制台：startForegroundService 已发出");
+                return null;
+            } catch (Throwable t2) {
+                DiagLog.log("Termux 控制台 startForegroundService 失败：" + t2);
+                return String.valueOf(t2);
+            }
         }
     }
 

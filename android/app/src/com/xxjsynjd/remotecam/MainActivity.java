@@ -17,6 +17,8 @@ import android.widget.Toast;
 
 public class MainActivity extends Activity {
 
+    private static final int REQ_TERMUX = 0x7E01;
+
     private TextView status;
     private TextView sdStatusView;
     private Button toggle;
@@ -637,18 +639,7 @@ public class MainActivity extends Activity {
         Button termuxBtn = new Button(this);
         termuxBtn.setText(L.t("termuxConsole"));
         termuxBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                if (TermuxFs.openConsole(MainActivity.this)) return;
-                try {
-                    android.content.ClipboardManager cm = (android.content.ClipboardManager)
-                            getSystemService(CLIPBOARD_SERVICE);
-                    if (cm != null) {
-                        cm.setPrimaryClip(android.content.ClipData.newPlainText("camctl", "camctl"));
-                    }
-                } catch (Throwable ignored) {}
-                Toast.makeText(MainActivity.this, L.t("termuxConsoleCopy"), Toast.LENGTH_LONG).show();
-            }
+            @Override public void onClick(View v) { openTermuxConsole(); }
         });
         root.addView(termuxBtn);
 
@@ -917,6 +908,13 @@ public class MainActivity extends Activity {
                 startCamService();
             } else {
                 Toast.makeText(this, L.t("noPerm"), Toast.LENGTH_LONG).show();
+            }
+        } else if (code == REQ_TERMUX) {
+            if (res.length > 0 && res[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                String err = TermuxFs.openConsole(this);
+                if (err != null) termuxFallback(L.t("termuxConsoleCopy"), true);
+            } else {
+                termuxFallback(L.t("termuxNoPerm"), true);
             }
         }
     }
@@ -1557,6 +1555,51 @@ public class MainActivity extends Activity {
         ticker.removeCallbacksAndMessages(null);
         audioTickOn = false;
         audioTicker.removeCallbacksAndMessages(null);
+    }
+
+    /** 打开 Termux 控制台：先确认 Termux 装了、有命令执行授权，再发 RUN_COMMAND；全失败就退回复制命令 */
+    private void openTermuxConsole() {
+        final String perm = "com.termux.permission.RUN_COMMAND";
+        boolean installed;
+        try {
+            getPackageManager().getPackageInfo("com.termux", 0);
+            installed = true;
+        } catch (Throwable t) {
+            installed = false;
+        }
+        if (!installed) {
+            termuxFallback(L.t("termuxMissing"), true);
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 23) {
+            if (checkSelfPermission(perm) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                try {
+                    requestPermissions(new String[]{perm}, REQ_TERMUX);
+                } catch (Throwable t) {
+                    termuxFallback(L.t("termuxNoPerm"), true);
+                }
+                return;
+            }
+        }
+        String err = TermuxFs.openConsole(this);
+        if (err != null) termuxFallback(L.t("termuxConsoleCopy"), true);
+    }
+
+    /** 兜底：把 camctl config 放剪贴板、提示一句，并把 Termux 本体拉到前台，让人至少能粘上去跑 */
+    private void termuxFallback(String msg, boolean launch) {
+        try {
+            android.content.ClipboardManager cm = (android.content.ClipboardManager)
+                    getSystemService(CLIPBOARD_SERVICE);
+            if (cm != null) {
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("camctl", "camctl config"));
+            }
+        } catch (Throwable ignored) {}
+        Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
+        if (!launch) return;
+        try {
+            Intent i = getPackageManager().getLaunchIntentForPackage("com.termux");
+            if (i != null) startActivity(i);
+        } catch (Throwable ignored) {}
     }
 
     @Override
