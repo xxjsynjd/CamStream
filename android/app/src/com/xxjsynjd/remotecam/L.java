@@ -229,6 +229,10 @@ public final class L {
         M.put("srcPlayer", new String[]{"媒体播放器","Media player",null,null,null,null,null,null});
         M.put("srcMic", new String[]{"麦克风","Microphone",null,null,null,null,null,null});
         M.put("srcRemove", new String[]{"移除哪个源","Remove which source","Какой источник убрать","Retirer quelle source","どのソースを削除","Welche Quelle entfernen","Quitar qué fuente","Remover qual fonte"});
+        M.put("srcPick", new String[]{"切换要编辑的媒体源","Switch the media source to edit",null,null,null,null,null,null});
+        M.put("srcNoTrack", new String[]{"这个源还没有曲目：先在播放列表里给它加歌","This source has no tracks yet — add some in Playlist",null,null,null,null,null,null});
+        M.put("playOn", new String[]{"播放中","playing",null,null,null,null,null,null});
+        M.put("srcHint2", new String[]{"点一行把它设为播放列表里正在编辑的源；点右边眼睛启停这一路。↑↓ 调顺序，+ − 增删。","Tap a row to make it the source being edited in Playlist; tap the eye to start/stop that source. ↑↓ reorder, + − add/remove.",null,null,null,null,null,null});
         M.put("srcEdit", new String[]{"正在编辑","Editing","Редактируется","En cours d'édition","編集中","In Bearbeitung","Editando","Editando"});
         M.put("srcAdd", new String[]{"添加源","Add source",null,null,null,null,null,null});
         M.put("srcAddNone", new String[]{"所有源都已经在这个场景里了","Every source is already in this scene",null,null,null,null,null,null});

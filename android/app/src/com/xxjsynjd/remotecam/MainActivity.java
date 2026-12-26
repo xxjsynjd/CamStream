@@ -335,6 +335,19 @@ public class MainActivity extends Activity {
         });
         listPage.addView(listTitle);
 
+        /* 明确一个可点的入口：现在编辑的是哪个媒体源（场景里可以有好几个播放器） */
+        editChip = new TextView(this);
+        editChip.setTextSize(12);
+        editChip.setTextColor(Color.parseColor("#8FD8FF"));
+        editChip.setPadding(0, 0, 0, pad / 2);
+        editChip.setCompoundDrawablesWithIntrinsicBounds(0, 0, R.drawable.ic_obs_down, 0);
+        editChip.setCompoundDrawablePadding((int) (tdp * 4));
+        editChip.setClickable(true);
+        editChip.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { pickCurInst(); }
+        });
+        listPage.addView(editChip);
+
         playList = new android.widget.ListView(this);
         playList.setBackgroundColor(Color.parseColor("#181B21"));
         playList.setDividerHeight(0);
@@ -1854,7 +1867,7 @@ public class MainActivity extends Activity {
         sourcesPage.addView(bar);
 
         TextView hint = new TextView(this);
-        hint.setText(L.t("srcHint"));
+        hint.setText(L.t("srcHint2"));
         hint.setTextColor(PanelKit.TEXT_MUTED);
         hint.setTextSize(11);
         hint.setPadding(0, (int) (dp * 8), 0, 0);
@@ -1880,16 +1893,38 @@ public class MainActivity extends Activity {
 
     /** 播放列表页 / 进度条当前编辑与跟随的媒体源实例（默认主实例） */
     private String curInst = "player";
+    private TextView editChip;
 
     /** 源的一行：名字 + 实时状态 + 启停开关（开关只作显示，点整行切换） */
+    /** 在场景里切换「要编辑哪个媒体源的播放列表」：点源行就选它 */
+    private void selectSource(String id) {
+        if ("mic".equals(id)) { toggleSource(id); refreshSourcesPage(); syncViews(); return; }
+        if (id.equals(curInst)) { refreshPlayList(); return; }
+        curInst = id;
+        DiagLog.log("编辑源切换到：" + sourceName(id));
+        Toast.makeText(this, L.t("srcPick") + "：" + sourceName(id), Toast.LENGTH_SHORT).show();
+        refreshPlayList();
+        refreshSourcesPage();
+        syncViews();
+    }
+
     private View sourceRow(final String id, float dp) {
         final PlaylistStore ps = PlaylistStore.get(this);
-        final boolean on = sourceOn(id);
+        final boolean playing = sourceOn(id);
+        final int bsrc = PlaylistStore.busOf(id);
+        final AudioBus busRow = AudioBus.get();
+        /* 眼睛只表示这一路「输出开没开」（OBS 里眼睛=可见），跟正在播放与否分开，
+           否则点到另一个源、这一路一暂停，眼睛就莫名熄了 */
+        final boolean eyeOn = "mic".equals(id) ? Mic.isOn()
+                : (busRow.isOutput(bsrc) && !busRow.isMuted(bsrc));
+        final boolean sel = !"mic".equals(id) && id.equals(curInst);
+        final String sid = id;
 
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        row.setBackground(PanelKit.roundBg(PanelKit.GREY6, PanelKit.GREY6, dp, 3));
+        row.setBackground(PanelKit.roundBg(sel ? PanelKit.GREY4 : PanelKit.GREY6,
+                sel ? PanelKit.GREY4 : PanelKit.GREY6, dp, 3));
         row.setPadding((int) (dp * 10), (int) (dp * 8), (int) (dp * 10), (int) (dp * 8));
         LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -1915,27 +1950,44 @@ public class MainActivity extends Activity {
 
         TextView state = new TextView(this);
         if ("mic".equals(id)) {
-            state.setText(on ? L.t("recOn") : L.t("recOff"));
+            state.setText(playing ? L.t("recOn") : L.t("recOff"));
         } else {
             Player prow = playerFor(id);
-            state.setText(String.format(L.t("trackCountFmt"), prow == null ? 0 : prow.count()));
+            int cnt = prow == null ? 0 : prow.count();
+            state.setText(String.format(L.t("trackCountFmt"), cnt) + (playing ? " · " + L.t("playOn") : ""));
         }
-        state.setTextColor(on ? Color.parseColor("#8FD8FF") : PanelKit.TEXT_MUTED);
+        state.setTextColor(playing ? Color.parseColor("#8FD8FF") : PanelKit.TEXT_MUTED);
         state.setTextSize(11);
         state.setPadding((int) (dp * 6), 0, (int) (dp * 8), 0);
         row.addView(state);
 
         /* 眼睛位：OBS 的 visible / invisible 图标，只表示开/关，点击交给整行 */
         android.widget.ImageView eye = new android.widget.ImageView(this);
-        eye.setImageResource(on ? R.drawable.ic_obs_eye_on : R.drawable.ic_obs_eye_off);
+        eye.setImageResource(eyeOn ? R.drawable.ic_obs_eye_on : R.drawable.ic_obs_eye_off);
         eye.setScaleType(android.widget.ImageView.ScaleType.CENTER);
-        eye.setLayoutParams(new LinearLayout.LayoutParams((int) (dp * 22), (int) (dp * 22)));
+        eye.setPadding((int) (dp * 6), (int) (dp * 6), (int) (dp * 6), (int) (dp * 6));
+        eye.setLayoutParams(new LinearLayout.LayoutParams((int) (dp * 30), (int) (dp * 30)));
+        /* 眼睛：启停这一路（跟 OBS 点眼睛切显隐一个位置）；点完自己吃掉事件，不连带切源 */
+        eye.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                if (!"mic".equals(sid)) {
+                    Player ep = playerFor(sid);
+                    if (ep != null && ep.count() == 0 && !ep.isPlayingNow()) {
+                        Toast.makeText(MainActivity.this, L.t("srcNoTrack"),
+                                Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                }
+                toggleSource(sid);
+                refreshSourcesPage();
+                syncViews();
+            }
+        });
         row.addView(eye);
 
         row.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
-                toggleSource(id);
-                syncViews();
+                selectSource(sid);
             }
         });
         /* 长按 = OBS 右键 → Properties */
@@ -3035,6 +3087,8 @@ public class MainActivity extends Activity {
         for (int i = 0; i < n; i++)
             rows.add((i + 1) + ".  " + p.trackName(i));
         playAdapter.setRows(rows, p.index());
+        if (editChip != null)
+            editChip.setText(L.t("srcPick") + "：" + sourceName(curInst) + "（" + n + "）");
         if (listTitle != null) {
             /* 选项卡已经写着「播放列表」，这里报数量 + 集合 / 场景 / 正在编辑哪个媒体源 */
             PlaylistStore ps = PlaylistStore.get(this);
