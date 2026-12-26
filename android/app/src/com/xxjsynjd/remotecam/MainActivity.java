@@ -342,10 +342,7 @@ public class MainActivity extends Activity {
         editChip.setPadding(0, 0, 0, pad / 2);
         editChip.setCompoundDrawablesWithIntrinsicBounds(0, 0, R.drawable.ic_obs_down, 0);
         editChip.setCompoundDrawablePadding((int) (tdp * 4));
-        editChip.setClickable(true);
-        editChip.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { pickCurInst(); }
-        });
+        editChip.setClickable(false);        /* 只是状态：改由「播放源」页点行来切 */
         listPage.addView(editChip);
 
         playList = new android.widget.ListView(this);
@@ -1867,7 +1864,7 @@ public class MainActivity extends Activity {
         sourcesPage.addView(bar);
 
         TextView hint = new TextView(this);
-        hint.setText(L.t("srcHint2"));
+        hint.setText(L.t("srcHint3"));
         hint.setTextColor(PanelKit.TEXT_MUTED);
         hint.setTextSize(11);
         hint.setPadding(0, (int) (dp * 8), 0, 0);
@@ -1894,15 +1891,23 @@ public class MainActivity extends Activity {
     /** 播放列表页 / 进度条当前编辑与跟随的媒体源实例（默认主实例） */
     private String curInst = "player";
     private TextView editChip;
+    private String lastTapId;
+    private long lastTapAt;
 
     /** 源的一行：名字 + 实时状态 + 启停开关（开关只作显示，点整行切换） */
     /** 在场景里切换「要编辑哪个媒体源的播放列表」：点源行就选它 */
+    /**
+     * OBS 的选中语义：点一行只是「选中这个源」——高亮它，播放列表面板跟着它走。
+     * 不启停、不改可见性，选中本身不产生任何副作用的开关变化。
+     */
     private void selectSource(String id) {
-        if ("mic".equals(id)) { toggleSource(id); refreshSourcesPage(); syncViews(); return; }
+        if ("mic".equals(id)) {
+            refreshSourcesPage();
+            return;
+        }
         if (id.equals(curInst)) { refreshPlayList(); return; }
         curInst = id;
-        DiagLog.log("编辑源切换到：" + sourceName(id));
-        Toast.makeText(this, L.t("srcPick") + "：" + sourceName(id), Toast.LENGTH_SHORT).show();
+        DiagLog.log("选中源：" + sourceName(id));
         refreshPlayList();
         refreshSourcesPage();
         syncViews();
@@ -1967,18 +1972,15 @@ public class MainActivity extends Activity {
         eye.setScaleType(android.widget.ImageView.ScaleType.CENTER);
         eye.setPadding((int) (dp * 6), (int) (dp * 6), (int) (dp * 6), (int) (dp * 6));
         eye.setLayoutParams(new LinearLayout.LayoutParams((int) (dp * 30), (int) (dp * 30)));
-        /* 眼睛：启停这一路（跟 OBS 点眼睛切显隐一个位置）；点完自己吃掉事件，不连带切源 */
+        /* 眼睛 = 可见性：跟 OBS 一样只管「这个源出不出东西」，不动它的播放进度。
+           隐藏了它照样在播，只是不进混音、不推进流——对齐 OBS 里隐藏源不打断播放。 */
         eye.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
-                if (!"mic".equals(sid)) {
-                    Player ep = playerFor(sid);
-                    if (ep != null && ep.count() == 0 && !ep.isPlayingNow()) {
-                        Toast.makeText(MainActivity.this, L.t("srcNoTrack"),
-                                Toast.LENGTH_SHORT).show();
-                        return;
-                    }
+                if ("mic".equals(sid)) {
+                    toggleSource("mic");
+                } else {
+                    AudioBus.get().setOutput(bsrc, !AudioBus.get().isOutput(bsrc));
                 }
-                toggleSource(sid);
                 refreshSourcesPage();
                 syncViews();
             }
@@ -1987,6 +1989,14 @@ public class MainActivity extends Activity {
 
         row.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
+                long now = android.os.SystemClock.uptimeMillis();
+                if (sid.equals(lastTapId) && now - lastTapAt < 420) {
+                    lastTapId = null;               /* 双击 = OBS 的双击源 → Properties */
+                    showSourceProps(sid);
+                    return;
+                }
+                lastTapId = sid;
+                lastTapAt = now;
                 selectSource(sid);
             }
         });
