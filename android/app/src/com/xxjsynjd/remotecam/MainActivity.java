@@ -1807,6 +1807,21 @@ public class MainActivity extends Activity {
         final String col = ps.currentName();
         final String scene = ps.curSceneName(col);
 
+        /* 取消要能真取消：进来先把这一页会动到的值记下来，点 Cancel 原样还回去 */
+        final boolean sLoop = ps.srcFlag(col, scene, "player", "loop", true);
+        final boolean sAuto = ps.srcFlag(col, scene, "player", "autoActive", false);
+        final boolean sHw = ps.srcFlag(col, scene, "player", "hw", true);
+        final boolean sFfOn = ps.srcFlag(col, scene, "player", "ffmpegOn", false);
+        final int sTrack = ps.srcInt(col, scene, "player", "track", 0);
+        final String sFf = ps.srcProp(col, scene, "player", "ffmpeg", "");
+        final boolean sOut = bus.isOutput(src);
+        final boolean sMon = bus.isMonitor(src);
+        final boolean sMute = bus.isMuted(src);
+        final float sGain = bus.gainDb(src);
+        final int sSync = bus.syncMs(src);
+        final android.os.Handler ffH = new android.os.Handler(android.os.Looper.getMainLooper());
+        final Runnable[] ffReload = new Runnable[1];
+
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(0, (int) (dp * 4), 0, 0);
@@ -1894,8 +1909,6 @@ public class MainActivity extends Activity {
             ff.setMaxLines(4);
             ff.setEnabled(ps.srcFlag(col, scene, "player", "ffmpegOn", false));
             ff.setAlpha(ps.srcFlag(col, scene, "player", "ffmpegOn", false) ? 1f : 0.55f);
-            final android.os.Handler ffH = new android.os.Handler(android.os.Looper.getMainLooper());
-            final Runnable[] ffReload = new Runnable[1];
             ff.addTextChangedListener(new android.text.TextWatcher() {
                 @Override public void afterTextChanged(android.text.Editable e) {
                     PlaylistStore p5 = PlaylistStore.get(MainActivity.this);
@@ -2003,11 +2016,45 @@ public class MainActivity extends Activity {
                 .setView(box)
                 .setPositiveButton(L.t("ok"), new android.content.DialogInterface.OnClickListener() {
                     @Override public void onClick(android.content.DialogInterface d, int w) {
+                        /* 打了字还没到点就点 OK：立刻按新选项重载，不留到 700ms 后 */
+                        if (ffReload[0] != null) {
+                            ffH.removeCallbacks(ffReload[0]);
+                            Runnable r = ffReload[0];
+                            ffReload[0] = null;
+                            r.run();
+                        }
                         playPropSync();     /* 把这一页的配置灌给播放器 */
                         syncViews();
                     }
                 })
-                .setNegativeButton(L.t("cancel"), null)
+                .setNegativeButton(L.t("cancel"),
+                        new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int w) {
+                        /* Cancel 就该什么都不改：把进来时记下的值全部还回去，并让播放器按旧值重来 */
+                        if (ffReload[0] != null) {
+                            ffH.removeCallbacks(ffReload[0]);
+                            ffReload[0] = null;
+                        }
+                        ps.setSrcFlag(col, scene, "player", "loop", sLoop);
+                        ps.setSrcFlag(col, scene, "player", "autoActive", sAuto);
+                        ps.setSrcFlag(col, scene, "player", "hw", sHw);
+                        ps.setSrcProp(col, scene, "player", "track", String.valueOf(sTrack));
+                        ps.setSrcFlag(col, scene, "player", "ffmpegOn", sFfOn);
+                        ps.setSrcProp(col, scene, "player", "ffmpeg", sFf);
+                        AudioBus bx = AudioBus.get();
+                        bx.setOutput(src, sOut);
+                        bx.setMonitor(src, sMon);
+                        bx.setMuted(src, sMute);
+                        bx.setGainDb(src, sGain);
+                        bx.setSyncMs(src, sSync);
+                        if (player != null) {
+                            playPropSync();
+                            if (player.isPlayingNow()) player.reloadCurrent();
+                        }
+                        DiagLog.log("属性：" + sourceName(id) + " 取消，已还原");
+                        syncViews();
+                    }
+                })
                 .show();
     }
 
