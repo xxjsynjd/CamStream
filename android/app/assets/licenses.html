@@ -72,6 +72,66 @@
       <td>GNU General Public License v3.0<br><span class="muted">因链接 libx264 而启用 <code>--enable-gpl --enable-version3</code>，整体按 GPL-3.0 分发</span></td>
     </tr>
     <tr>
+      <td>libmp3lame（LAME）</td>
+      <td>3.100</td>
+      <td>内置 FFmpeg 的 MP3 编码器（<code>-c:a libmp3lame</code>）</td>
+      <td>GNU Lesser General Public License v2.1<br><span class="muted">LGPL-2.1</span></td>
+    </tr>
+    <tr>
+      <td>libopus（Opus）</td>
+      <td>1.4</td>
+      <td>内置 FFmpeg 的 Opus 编解码（<code>-c:a libopus</code>）</td>
+      <td>BSD 3-Clause<br><span class="muted">BSD-3-Clause</span></td>
+    </tr>
+    <tr>
+      <td>libogg / libvorbis</td>
+      <td>1.3.5 / 1.3.7</td>
+      <td>内置 FFmpeg 的 Ogg 容器与 Vorbis 音频编解码</td>
+      <td>BSD 3-Clause<br><span class="muted">BSD-3-Clause</span></td>
+    </tr>
+    <tr>
+      <td>libwebp</td>
+      <td>1.4.0</td>
+      <td>内置 FFmpeg 的 WebP 图片编解码</td>
+      <td>BSD 3-Clause<br><span class="muted">BSD-3-Clause</span></td>
+    </tr>
+    <tr>
+      <td>libsoxr</td>
+      <td>0.1.3</td>
+      <td>内置 FFmpeg 的高质量音频重采样</td>
+      <td>GNU Lesser General Public License v2.1<br><span class="muted">LGPL-2.1</span></td>
+    </tr>
+    <tr>
+      <td>FreeType</td>
+      <td>2.13.3</td>
+      <td>内置 FFmpeg 的字体渲染，供 <code>drawtext</code>、<code>subtitles</code> 使用</td>
+      <td>FreeType License（FTL）或 GPL-2.0<br><span class="muted">本项目按 FTL 条款使用</span></td>
+    </tr>
+    <tr>
+      <td>GNU FriBidi</td>
+      <td>1.0.15</td>
+      <td>内置 FFmpeg 的双向文字排版，供字幕渲染使用</td>
+      <td>GNU Lesser General Public License v2.1<br><span class="muted">LGPL-2.1</span></td>
+    </tr>
+    <tr>
+      <td>HarfBuzz</td>
+      <td>10.0.1</td>
+      <td>内置 FFmpeg 的文字整形，供字幕渲染使用</td>
+      <td>MIT<br><span class="muted">MIT</span></td>
+    </tr>
+    <tr>
+      <td>libass</td>
+      <td>0.17.3</td>
+      <td>内置 FFmpeg 的 ASS/SSA 字幕渲染（<code>ass</code>、<code>subtitles</code> 滤镜）</td>
+      <td>ISC<br><span class="muted">ISC</span></td>
+    </tr>
+    <tr>
+      <td>mbed TLS（内置 FFmpeg 侧）</td>
+      <td>3.6.2</td>
+      <td>内置 FFmpeg 的 TLS 实现，供 <code>https://</code>、<code>rtmps://</code> 拉流与推流</td>
+      <td>Apache License 2.0<br><span class="muted">Apache-2.0</span></td>
+    </tr>
+    <tr>
       <td>libx264</td>
       <td>0.164.x</td>
       <td>H.264/AVC 软件编码器，静态链接进上面的内置 FFmpeg（<code>-c:v libx264</code>、<code>libx264rgb</code> 可用）</td>
@@ -100,6 +160,7 @@
     <li>OBS Studio：<a href="https://github.com/obsproject/obs-studio" target="_blank">github.com/obsproject/obs-studio</a>（<code>COPYING</code>）</li>
     <li>FFmpeg：<a href="https://ffmpeg.org/download.html" target="_blank">ffmpeg.org</a>（<code>COPYING.GPLv3</code>），本项目内置二进制的编译脚本见仓库 <code>tools/ffmpeg/build_ffmpeg_x264.sh</code></li>
     <li>libx264：<a href="https://code.videolan.org/videolan/x264" target="_blank">code.videolan.org/videolan/x264</a>（<code>COPYING</code>），交叉编译脚本见仓库 <code>tools/ffmpeg/build_x264_android.sh</code></li>
+    <li>LAME / Opus / Ogg / Vorbis / libwebp / libsoxr / FreeType / FriBidi / HarfBuzz / libass / mbed TLS：源码地址与许可全文分别见其上游项目页；本项目的交叉编译脚本统一为 <code>tools/ffmpeg/build_deps_android.sh</code>，链接进内置 FFmpeg 的开关见 <code>tools/ffmpeg/build_ffmpeg_deps.sh</code></li>
   </ul>
 
   <h2>五、无担保声明</h2>

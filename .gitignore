@@ -31,3 +31,6 @@ tools/ffmpeg/x264/
 tools/ffmpeg/out-x264/
 tools/ffmpeg/out-x264-full/
 tools/ffmpeg/build_x264.log
+tools/ffmpeg/deps/
+tools/ffmpeg/out-deps/
+tools/ffmpeg/out-deps-full/

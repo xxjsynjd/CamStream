@@ -62,7 +62,8 @@ find "$WORK/classes" -name "*.class" > "$WORK/classes.txt"
 "$BT/d8" --lib "$PLATFORM" --min-api 21 --output "$WORK/dex" @"$WORK/classes.txt"
 
 echo "==> 5/6 塞 dex 和内置 ffmpeg 并对齐"
-FF_BIN="$HERE/../tools/ffmpeg/out-x264-full/bin/ffmpeg"   # 带 libx264 的完整版
+FF_BIN="$HERE/../tools/ffmpeg/out-deps-full/bin/ffmpeg"   # 全量第三方库版
+[ -f "$FF_BIN" ] || FF_BIN="$HERE/../tools/ffmpeg/out-x264-full/bin/ffmpeg"   # 只带 libx264
 [ -f "$FF_BIN" ] || FF_BIN="$HERE/../tools/ffmpeg/out-full/bin/ffmpeg"
 [ -f "$FF_BIN" ] || FF_BIN="$HERE/../tools/ffmpeg/out/bin/ffmpeg"
 
