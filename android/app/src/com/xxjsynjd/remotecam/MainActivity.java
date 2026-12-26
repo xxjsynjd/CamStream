@@ -2474,7 +2474,10 @@ public class MainActivity extends Activity {
 
     /** 把一批路径加进当前场景的播放列表；有重复的先问一次（用户选的就是「弹框问我一次」） */
     private void appendToScene(final java.util.List<String> paths) {
-        if (paths == null || paths.isEmpty()) return;
+        if (paths == null || paths.isEmpty()) {
+            Toast.makeText(this, L.t("appendEmpty"), Toast.LENGTH_SHORT).show();
+            return;
+        }
         PlaylistStore ps = PlaylistStore.get(this);
         String col = ps.currentName();
         String scene = ps.curSceneName(col);
@@ -3477,12 +3480,14 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int req, int res, android.content.Intent data) {
         super.onActivityResult(req, res, data);
-        if (res != RESULT_OK || data == null || data.getData() == null) return;
-        if (req == REQ_EXPORT) doExport(data.getData());
-        else if (req == REQ_IMPORT) doImport(data.getData());
-        else if (req == REQ_QSS) doQssPick(data == null ? null : data.getData());
-        else if (req == REQ_M3U_IN) doM3uImport(data.getData());
-        else if (req == REQ_M3U_OUT) doM3uExport(data.getData());
+        /* 注意：内置媒体选择器是 extras 回传（不 setData），所以这里不能要求 data.getData() 非空，
+           否则加单曲 / 追加文件夹会在这一步被静默吞掉 */
+        if (res != RESULT_OK || data == null) return;
+        if (req == REQ_EXPORT) { if (data.getData() != null) doExport(data.getData()); }
+        else if (req == REQ_IMPORT) { if (data.getData() != null) doImport(data.getData()); }
+        else if (req == REQ_QSS) doQssPick(data.getData());
+        else if (req == REQ_M3U_IN) { if (data.getData() != null) doM3uImport(data.getData()); }
+        else if (req == REQ_M3U_OUT) { if (data.getData() != null) doM3uExport(data.getData()); }
         else if (req == REQ_PICK_SONG) {
             if (res != RESULT_OK || data == null) return;
             java.util.ArrayList<String> ps2 = data.getStringArrayListExtra(PickMediaActivity.EXT_PATHS);

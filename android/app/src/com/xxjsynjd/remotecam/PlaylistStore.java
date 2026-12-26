@@ -441,6 +441,8 @@ public final class PlaylistStore {
             list.add(p);
             add++;
         }
+        /* tracksFor 给的是副本：改完必须写回这个实例自己那份，否则 player#2 之类的追加会当场丢掉 */
+        sc.instTracks.put(inst, list);
         if ("player".equals(inst)) {
             sc.tracks.clear();
             sc.tracks.addAll(list);
@@ -462,6 +464,7 @@ public final class PlaylistStore {
         List<String> list = sc.tracksFor(inst);
         list.clear();
         if (files != null) for (File f : files) list.add(f.getAbsolutePath());
+        sc.instTracks.put(inst, list);
         if ("player".equals(inst)) {
             sc.tracks.clear();
             sc.tracks.addAll(list);
