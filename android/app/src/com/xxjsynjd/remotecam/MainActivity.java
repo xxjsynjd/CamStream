@@ -1338,6 +1338,9 @@ public class MainActivity extends Activity {
         int[] arr = new int[as.size()];
         for (int i = 0; i < arr.length; i++) arr[i] = as.get(i);
         AudioAdvancedPanel.active = arr;
+        /* 旧轨道控件的引用先丢掉：轨道集合变了以后 Map 里的老 View 不该再被 ticker 摸到 */
+        faders.clear(); gainLabs.clear(); meters.clear(); dbLabs.clear();
+        outIcs.clear(); monIcs.clear();
         audioWrap.removeAllViews();
         audioWrap.addView(buildMeterArea());
     }
@@ -1670,6 +1673,11 @@ public class MainActivity extends Activity {
         refreshPlayList();
         refreshSetsPage();
         refreshSourcesPage();
+
+        /* 混音器（音频区轨道 + 高级混音器那张表）跟着场景走：
+           切场景后轨道换成这个场景挂的那几路，高级混音器的 active 也一起更新，
+           否则面板里还是上一个场景的轨道 */
+        rebuildAudio();
     }
 
     private void refreshSets() {
