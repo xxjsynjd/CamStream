@@ -465,6 +465,7 @@ public class MainActivity extends Activity {
                     @Override public void onClick(View v) { pickMediaIn(false); }
                 }, tdp);
 
+        /* 六个图标挤在同一排里，等宽均分（OBS 底栏就是一整排图标按钮） */
         int iconH = (int) (tdp * 42);
         LinearLayout libRow = new LinearLayout(this);
         libRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -472,31 +473,15 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         lrlp.topMargin = (int) (tdp * 6);
         libRow.setLayoutParams(lrlp);
-        libRow.addView(rescanBtn, new LinearLayout.LayoutParams(0, iconH, 1f));
-        LinearLayout.LayoutParams dlp2 = new LinearLayout.LayoutParams(0, iconH, 1f);
-        dlp2.leftMargin = (int) (tdp * 6);
-        libRow.addView(dirBtn, dlp2);
+        android.widget.ImageView[] libs = { rescanBtn, dirBtn, plImport, plExport,
+                plAddSong, plAddDir };
+        for (int k = 0; k < libs.length; k++) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, iconH, 1f);
+            lp.leftMargin = (int) (tdp * 3);
+            lp.rightMargin = (int) (tdp * 3);
+            libRow.addView(libs[k], lp);
+        }
         listPage.addView(libRow);
-
-        LinearLayout plRow2 = new LinearLayout(this);
-        plRow2.setOrientation(LinearLayout.HORIZONTAL);
-        plRow2.addView(plImport, new LinearLayout.LayoutParams(0, iconH, 1f));
-        LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(0, iconH, 1f);
-        elp.leftMargin = (int) (tdp * 6);
-        plRow2.addView(plExport, elp);
-        listPage.addView(plRow2);
-
-        LinearLayout plRow3 = new LinearLayout(this);
-        plRow3.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams l3 = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        l3.topMargin = (int) (tdp * 6);
-        plRow3.setLayoutParams(l3);
-        plRow3.addView(plAddSong, new LinearLayout.LayoutParams(0, iconH, 1f));
-        LinearLayout.LayoutParams dlp3 = new LinearLayout.LayoutParams(0, iconH, 1f);
-        dlp3.leftMargin = (int) (tdp * 6);
-        plRow3.addView(plAddDir, dlp3);
-        listPage.addView(plRow3);
 
         tabBody.addView(listPage);
 
