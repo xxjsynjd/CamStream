@@ -448,7 +448,7 @@ public final class AudioBus {
 
     /* ---------------- 监听：AudioTrack 混音 ---------------- */
 
-    private final Mon[] monRing = {new Mon(), new Mon()};
+    private final Mon[] monRing = new Mon[SRC_COUNT];
 
     /**
      * 推流混音用的环：每路一份，跟监听那份分开。
@@ -459,7 +459,10 @@ public final class AudioBus {
     private final short[] mixTmp = new short[RATE / 5 * CH * 2];
 
     {
-        for (int i = 0; i < SRC_COUNT; i++) outRing[i] = new Mon();
+        for (int i = 0; i < SRC_COUNT; i++) {
+            monRing[i] = new Mon();
+            outRing[i] = new Mon();
+        }
     }
     private AudioTrack track;
     private Thread mixThread;
