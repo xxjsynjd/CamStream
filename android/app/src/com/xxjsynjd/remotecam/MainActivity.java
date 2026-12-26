@@ -426,6 +426,16 @@ public class MainActivity extends Activity {
         dirBtn.setTextSize(12);
         plImport.setTextSize(12);
         plExport.setTextSize(12);
+        /* 图标跟 OBS 一致：曲库/文件夹/导入/导出 */
+        int ip = (int) (tdp * 5);
+        rescanBtn.setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_obs_refresh, 0, 0, 0);
+        rescanBtn.setCompoundDrawablePadding(ip);
+        dirBtn.setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_obs_folder, 0, 0, 0);
+        dirBtn.setCompoundDrawablePadding(ip);
+        plImport.setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_obs_import, 0, 0, 0);
+        plImport.setCompoundDrawablePadding(ip);
+        plExport.setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_obs_export, 0, 0, 0);
+        plExport.setCompoundDrawablePadding(ip);
 
         LinearLayout libRow = new LinearLayout(this);
         libRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -1459,16 +1469,16 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         blp.topMargin = (int) (dp * 8);
         bar.setLayoutParams(blp);
-        bar.addView(toolBtn("+", dp, new View.OnClickListener() {
+        bar.addView(toolIcon(R.drawable.ic_obs_plus, dp, new View.OnClickListener() {
             @Override public void onClick(View v) { newScene(); }
         }));
-        bar.addView(toolBtn("\u2212", dp, new View.OnClickListener() {
+        bar.addView(toolIcon(R.drawable.ic_obs_minus, dp, new View.OnClickListener() {
             @Override public void onClick(View v) { delScene(); }
         }));
-        bar.addView(toolBtn("\u2191", dp, new View.OnClickListener() {
+        bar.addView(toolIcon(R.drawable.ic_obs_up, dp, new View.OnClickListener() {
             @Override public void onClick(View v) { moveScene(-1); }
         }));
-        bar.addView(toolBtn("\u2193", dp, new View.OnClickListener() {
+        bar.addView(toolIcon(R.drawable.ic_obs_down, dp, new View.OnClickListener() {
             @Override public void onClick(View v) { moveScene(1); }
         }));
         setsPage.addView(bar);
@@ -1514,6 +1524,15 @@ public class MainActivity extends Activity {
         row.setBackground(PanelKit.roundBg(PanelKit.GREY6, PanelKit.GREY6, dp, 3));
         row.setPadding((int) (dp * 10), (int) (dp * 8), (int) (dp * 10), (int) (dp * 8));
 
+        android.widget.ImageView kind = new android.widget.ImageView(this);
+        kind.setImageResource(R.drawable.ic_obs_mic);
+        kind.setScaleType(android.widget.ImageView.ScaleType.CENTER);
+        LinearLayout.LayoutParams klp = new LinearLayout.LayoutParams(
+                (int) (dp * 20), (int) (dp * 20));
+        klp.rightMargin = (int) (dp * 8);
+        kind.setLayoutParams(klp);
+        row.addView(kind);
+
         TextView title = new TextView(this);
         title.setText(L.t("devAudio"));
         title.setTextColor(Color.parseColor("#D5D8DE"));
@@ -1528,12 +1547,10 @@ public class MainActivity extends Activity {
         state.setPadding((int) (dp * 6), 0, (int) (dp * 8), 0);
         row.addView(state);
 
-        android.widget.CheckBox eye = new android.widget.CheckBox(this);
-        eye.setChecked(on);
-        eye.setClickable(false);
-        eye.setFocusable(false);
-        eye.setText("");
-        PanelKit.obsCheck(eye, dp);
+        android.widget.ImageView eye = new android.widget.ImageView(this);
+        eye.setImageResource(on ? R.drawable.ic_obs_eye_on : R.drawable.ic_obs_eye_off);
+        eye.setScaleType(android.widget.ImageView.ScaleType.CENTER);
+        eye.setLayoutParams(new LinearLayout.LayoutParams((int) (dp * 22), (int) (dp * 22)));
         row.addView(eye);
 
         row.setOnClickListener(new View.OnClickListener() {
@@ -1584,16 +1601,16 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         blp.topMargin = (int) (dp * 8);
         bar.setLayoutParams(blp);
-        bar.addView(toolBtn("+", dp, new View.OnClickListener() {
+        bar.addView(toolIcon(R.drawable.ic_obs_plus, dp, new View.OnClickListener() {
             @Override public void onClick(View v) { addSource(); }
         }));
-        bar.addView(toolBtn("\u2212", dp, new View.OnClickListener() {
+        bar.addView(toolIcon(R.drawable.ic_obs_minus, dp, new View.OnClickListener() {
             @Override public void onClick(View v) { removeSource(); }
         }));
-        bar.addView(toolBtn("\u2191", dp, new View.OnClickListener() {
+        bar.addView(toolIcon(R.drawable.ic_obs_up, dp, new View.OnClickListener() {
             @Override public void onClick(View v) { moveSource(-1); }
         }));
-        bar.addView(toolBtn("\u2193", dp, new View.OnClickListener() {
+        bar.addView(toolIcon(R.drawable.ic_obs_down, dp, new View.OnClickListener() {
             @Override public void onClick(View v) { moveSource(1); }
         }));
         sourcesPage.addView(bar);
@@ -1633,6 +1650,16 @@ public class MainActivity extends Activity {
         rlp.bottomMargin = (int) (dp * 4);
         row.setLayoutParams(rlp);
 
+        /* 源类型图标：OBS 来源面板每个源前面都带类型图标 */
+        android.widget.ImageView kind = new android.widget.ImageView(this);
+        kind.setImageResource("mic".equals(id) ? R.drawable.ic_obs_mic : R.drawable.ic_obs_media);
+        kind.setScaleType(android.widget.ImageView.ScaleType.CENTER);
+        LinearLayout.LayoutParams klp = new LinearLayout.LayoutParams(
+                (int) (dp * 20), (int) (dp * 20));
+        klp.rightMargin = (int) (dp * 8);
+        kind.setLayoutParams(klp);
+        row.addView(kind);
+
         TextView title = new TextView(this);
         title.setText(sourceName(id));
         title.setTextColor(Color.parseColor("#D5D8DE"));
@@ -1652,13 +1679,11 @@ public class MainActivity extends Activity {
         state.setPadding((int) (dp * 6), 0, (int) (dp * 8), 0);
         row.addView(state);
 
-        /* 眼睛位：只表示开/关，点击交给整行，避免开关和行各触发一次 */
-        final android.widget.CheckBox eye = new android.widget.CheckBox(this);
-        eye.setChecked(on);
-        eye.setClickable(false);
-        eye.setFocusable(false);
-        eye.setText("");
-        PanelKit.obsCheck(eye, dp);
+        /* 眼睛位：OBS 的 visible / invisible 图标，只表示开/关，点击交给整行 */
+        android.widget.ImageView eye = new android.widget.ImageView(this);
+        eye.setImageResource(on ? R.drawable.ic_obs_eye_on : R.drawable.ic_obs_eye_off);
+        eye.setScaleType(android.widget.ImageView.ScaleType.CENTER);
+        eye.setLayoutParams(new LinearLayout.LayoutParams((int) (dp * 22), (int) (dp * 22)));
         row.addView(eye);
 
         row.setOnClickListener(new View.OnClickListener() {
@@ -2011,21 +2036,19 @@ public class MainActivity extends Activity {
         syncViews();
     }
 
-    /** 面板底下那几个小按钮（+ − ↑ ↓），样式跟面板其它按钮一致 */
-    private View toolBtn(String label, float dp, View.OnClickListener l) {
-        TextView b = new TextView(this);
-        b.setText(label);
-        b.setTextColor(PanelKit.TEXT);
-        b.setTextSize(15);
-        b.setGravity(android.view.Gravity.CENTER);
-        b.setBackground(PanelKit.buttonBg(dp));
-        b.setClickable(true);
-        b.setOnClickListener(l);
+    /** 面板底下的小图标按钮（照 OBS 场景/来源 dock 底栏的 + − ↑ ↓） */
+    private View toolIcon(int resId, float dp, View.OnClickListener l) {
+        android.widget.ImageView iv = new android.widget.ImageView(this);
+        iv.setImageResource(resId);
+        iv.setScaleType(android.widget.ImageView.ScaleType.CENTER);
+        iv.setBackground(PanelKit.buttonBg(dp));
+        iv.setClickable(true);
+        iv.setOnClickListener(l);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                (int) (dp * 40), (int) (dp * 32));
+                (int) (dp * 44), (int) (dp * 32));
         lp.rightMargin = (int) (dp * 6);
-        b.setLayoutParams(lp);
-        return b;
+        iv.setLayoutParams(lp);
+        return iv;
     }
 
     /** + ：在这个集合里新建一个场景（自带播放器源与当前队列，建完切过去） */
