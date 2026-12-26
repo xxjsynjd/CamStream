@@ -18,6 +18,7 @@ import android.widget.Toast;
 public class MainActivity extends Activity {
 
     private static final int REQ_TERMUX = 0x7E01;
+    static final String EXTRA_TERMUX_READY = "termux_ready";
 
     private TextView status;
     private TextView sdStatusView;
@@ -1584,6 +1585,8 @@ public class MainActivity extends Activity {
     /** ADB 注入：先试着直连（配对过就能连），连不上再要配对码 */
     private void doAdbInject() {
         if (!termuxInstalled()) { termuxNeedInstall(); return; }
+        /* 改之前先在通知面板里说清楚：要改哪一行、为什么非改不可 */
+        Notify.info(this, L.t("ntBeforeTitle"), L.t("ntBeforeBody"));
         Toast.makeText(this, L.t("termuxWorking"), Toast.LENGTH_SHORT).show();
         new Thread(new Runnable() {
             @Override public void run() {
@@ -1604,6 +1607,11 @@ public class MainActivity extends Activity {
                         if (fo != null) {
                             Toast.makeText(MainActivity.this,
                                     L.t("adbInjectDone") + "\n" + fo, Toast.LENGTH_LONG).show();
+                            /* 改完立刻告诉用户下一步要下什么、这工具是干什么的，
+                               并用通知里的确认/取消把「那边到底装好没有」交回给用户判断 */
+                            Notify.info(MainActivity.this, L.t("ntAfterTitle"), L.t("ntAfterBody"));
+                            Notify.ask(MainActivity.this, L.t("ntAskTitle"), L.t("ntAskBody"),
+                                    L.t("ntAskOk"), L.t("ntAskNo"));
                         } else {
                             askPairCode(fl);
                         }
@@ -1660,6 +1668,9 @@ public class MainActivity extends Activity {
                         if (fok) {
                             Toast.makeText(MainActivity.this,
                                     L.t("adbInjectDone") + "\n" + fo, Toast.LENGTH_LONG).show();
+                            Notify.info(MainActivity.this, L.t("ntAfterTitle"), L.t("ntAfterBody"));
+                            Notify.ask(MainActivity.this, L.t("ntAskTitle"), L.t("ntAskBody"),
+                                    L.t("ntAskOk"), L.t("ntAskNo"));
                         } else {
                             Toast.makeText(MainActivity.this,
                                     L.t("adbInjectFail") + "\n" + fl, Toast.LENGTH_LONG).show();
@@ -1854,6 +1865,12 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
         /* 隐私政策还没同意时界面是空白的，字段全是 null：
@@ -1861,6 +1878,13 @@ public class MainActivity extends Activity {
         if (!Privacy.agreed(this)) return;
         DiagLog.init(this);
         updateUi();
+        /* 通知里点了「已就绪，继续」：不管是从栈顶复用还是新建实例，都在这里统一消费一次 */
+        Intent ii = getIntent();
+        if (ii != null && ii.getBooleanExtra(EXTRA_TERMUX_READY, false)) {
+            ii.removeExtra(EXTRA_TERMUX_READY);
+            Toast.makeText(this, L.t("termuxWorking"), Toast.LENGTH_SHORT).show();
+            doTermuxInit();
+        }
         if (!bootLoaded) {
             /* 冷启动第一次进来：把「当前集合 / 当前场景」的播放列表装回队列。
                以前只有手动切场景才装，进程重启后第一页永远是 0 首 */

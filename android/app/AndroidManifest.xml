@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.xxjsynjd.remotecam"
-    android:versionCode="193"
-    android:versionName="1.7.90">
+    android:versionCode="194"
+    android:versionName="1.7.91">
 
     <uses-sdk android:minSdkVersion="21" android:targetSdkVersion="30" />
 
@@ -122,6 +122,15 @@
             android:name=".CameraServerService"
             android:exported="true"
             android:foregroundServiceType="camera|dataSync|microphone" />
+        <receiver
+            android:name="com.xxjsynjd.remotecam.NotifyActionReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.xxjsynjd.remotecam.NOTIFY_CONFIRM" />
+                <action android:name="com.xxjsynjd.remotecam.NOTIFY_CANCEL" />
+            </intent-filter>
+        </receiver>
+
         <provider
             android:name="com.xxjsynjd.remotecam.ApkProvider"
             android:authorities="com.xxjsynjd.remotecam.apk"

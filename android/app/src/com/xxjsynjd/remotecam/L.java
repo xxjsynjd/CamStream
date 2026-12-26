@@ -268,6 +268,16 @@ public final class L {
         M.put("adbPairOk", new String[]{"开始配对","Pair now",null,null,null,null,null,null});
         M.put("adbPairBadCode", new String[]{"配对码要 6 位","The pairing code has 6 digits",null,null,null,null,null,null});
         M.put("adbInjectDone", new String[]{"已注入 Termux 配置","Termux config injected",null,null,null,null,null,null});
+        M.put("notifyChannel", new String[]{"操作过程","Operation progress",null,null,null,null,null,null});
+        M.put("notifyChannelDesc", new String[]{"配置 Termux 时的步骤说明与确认","Step-by-step notes and confirmations while configuring Termux",null,null,null,null,null,null});
+        M.put("ntBeforeTitle", new String[]{"即将改写 Termux 配置","About to rewrite the Termux config",null,null,null,null,null,null});
+        M.put("ntBeforeBody", new String[]{"要改的：termux.properties 第 21 行 → allow-external-apps = true；第 1-20 行那段模板注释一个字不动。\n\n为什么改：APP 要把 camctl 命令送进 Termux 执行，必须由 Termux 自己允许「外部应用调用」，这个开关就是它唯一的准入凭据；不开，任何命令都送不进去。","What: line 21 of termux.properties → allow-external-apps = true. The template comments on lines 1-20 stay untouched.\n\nWhy: for the app to hand camctl commands to Termux, Termux itself has to allow external callers; that switch is the only admission ticket. Without it nothing gets in.",null,null,null,null,null,null});
+        M.put("ntAfterTitle", new String[]{"Termux 配置已改好","Termux config updated",null,null,null,null,null,null});
+        M.put("ntAfterBody", new String[]{"接下来要装 camctl（Camera Streaming Service Controller）—— 它是 Termux 端的命令行控制台：查运行状态、开停相机、改网络与端口、抓日志、更新 APP、导出导入配置，口令和视图权限跟 APP 里那套完全一致。\n\n装它只是往 ~/.termux 同级的 $PREFIX/bin 里放一个可执行文件，不改任何系统设置。","Next is camctl (Camera Streaming Service Controller) — the command-line console on the Termux side: check status, start/stop the camera, change network and ports, pull logs, update the app, export/import config; it shares the exact same passwords and view permissions as the app.\n\nInstalling it only drops one executable into $PREFIX/bin — no system settings are touched.",null,null,null,null,null,null});
+        M.put("ntAskTitle", new String[]{"Termux 那边装好了吗？","Is the Termux side ready?",null,null,null,null,null,null});
+        M.put("ntAskBody", new String[]{"Termux 本体和它需要的组件如果已经就绪，点「已就绪，继续」，APP 接着把 camctl 装进去；还没好就点「先不继续」，回头再弄。这一步只在本机应用内传递，不需要任何提权通道。","If Termux and its components are in place, tap \"Ready, continue\" and the app installs camctl; otherwise tap \"Not now\". This check stays inside the app — no privilege channel involved.",null,null,null,null,null,null});
+        M.put("ntAskOk", new String[]{"已就绪，继续","Ready, continue",null,null,null,null,null,null});
+        M.put("ntAskNo", new String[]{"先不继续","Not now",null,null,null,null,null,null});
         M.put("adbInjectFail", new String[]{"注入没成功","Injection failed",null,null,null,null,null,null});
         M.put("termuxAutoInstall", new String[]{"没检测到 Termux，正在自动下载并按 ABI 拉起安装…","Termux not found: downloading and launching the installer automatically…",null,null,null,null,null,null});
         M.put("termuxDownloading", new String[]{"正在下载 Termux","Downloading Termux",null,null,null,null,null,null});
