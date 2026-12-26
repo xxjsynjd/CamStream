@@ -65,6 +65,16 @@ public final class Notify {
 
     /** 带确认/取消的通知：点哪个都会回到 APP 里继续或中止 */
     public static void ask(Context c, String title, String text, String okLabel, String noLabel) {
+        ask(c, title, text, okLabel, noLabel, null);
+    }
+
+    /**
+     * 带确认/取消的通知，外加一条 Toast 把「终端里该敲什么、敲完去哪点下一步」讲到脸上：
+     * 通知面板容易划走，Toast 就在眼前，用户不用翻回去猜。
+     */
+    public static void ask(Context c, String title, String text,
+                           String okLabel, String noLabel, String cmd) {
+        if (cmd != null && cmd.length() > 0) toastRun(c, cmd);
         try {
             NotificationManager m = nm(c);
             if (m == null) return;
@@ -89,6 +99,26 @@ public final class Notify {
             m.notify(ID_ASK, b.build());
         } catch (Throwable t) {
             DiagLog.log("确认通知发不出去：" + t);
+        }
+    }
+
+    /** 「运行：xxx / 运行完成请在通知面板点击下一步。」—— 只在主线程能弹 Toast，回调线程一律转过去 */
+    private static void toastRun(final Context c, final String cmd) {
+        final Context app = c.getApplicationContext();
+        try {
+            new android.os.Handler(android.os.Looper.getMainLooper()).post(new Runnable() {
+                @Override public void run() {
+                    try {
+                        android.widget.Toast.makeText(app,
+                                String.format(L.t("ntToastRun"), cmd) + "\n" + L.t("ntToastNext"),
+                                android.widget.Toast.LENGTH_LONG).show();
+                    } catch (Throwable t) {
+                        DiagLog.log("Toast 弹不出来：" + t);
+                    }
+                }
+            });
+        } catch (Throwable t) {
+            DiagLog.log("Toast 弹不出来：" + t);
         }
     }
 

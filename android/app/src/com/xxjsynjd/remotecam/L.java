@@ -278,6 +278,8 @@ public final class L {
         M.put("ntAskBody", new String[]{"Termux 本体和它需要的组件如果已经就绪，点「已就绪，继续」，APP 接着把 camctl 装进去；还没好就点「先不继续」，回头再弄。这一步只在本机应用内传递，不需要任何提权通道。","If Termux and its components are in place, tap \"Ready, continue\" and the app installs camctl; otherwise tap \"Not now\". This check stays inside the app — no privilege channel involved.",null,null,null,null,null,null});
         M.put("ntAskOk", new String[]{"已就绪，继续","Ready, continue",null,null,null,null,null,null});
         M.put("ntAskNo", new String[]{"先不继续","Not now",null,null,null,null,null,null});
+        M.put("ntToastRun", new String[]{"运行：%s","Run: %s",null,null,null,null,null,null});
+        M.put("ntToastNext", new String[]{"运行完成请在通知面板点击下一步。","When it finishes, tap next in the notification panel.",null,null,null,null,null,null});
         M.put("adbInjectFail", new String[]{"注入没成功","Injection failed",null,null,null,null,null,null});
         M.put("termuxAutoInstall", new String[]{"没检测到 Termux，正在自动下载并按 ABI 拉起安装…","Termux not found: downloading and launching the installer automatically…",null,null,null,null,null,null});
         M.put("termuxDownloading", new String[]{"正在下载 Termux","Downloading Termux",null,null,null,null,null,null});

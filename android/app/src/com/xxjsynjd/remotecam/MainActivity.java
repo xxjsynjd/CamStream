@@ -1611,7 +1611,7 @@ public class MainActivity extends Activity {
                                并用通知里的确认/取消把「那边到底装好没有」交回给用户判断 */
                             Notify.info(MainActivity.this, L.t("ntAfterTitle"), L.t("ntAfterBody"));
                             Notify.ask(MainActivity.this, L.t("ntAskTitle"), L.t("ntAskBody"),
-                                    L.t("ntAskOk"), L.t("ntAskNo"));
+                                    L.t("ntAskOk"), L.t("ntAskNo"), "termux-change-repo");
                         } else {
                             askPairCode(fl);
                         }
@@ -1670,7 +1670,7 @@ public class MainActivity extends Activity {
                                     L.t("adbInjectDone") + "\n" + fo, Toast.LENGTH_LONG).show();
                             Notify.info(MainActivity.this, L.t("ntAfterTitle"), L.t("ntAfterBody"));
                             Notify.ask(MainActivity.this, L.t("ntAskTitle"), L.t("ntAskBody"),
-                                    L.t("ntAskOk"), L.t("ntAskNo"));
+                                    L.t("ntAskOk"), L.t("ntAskNo"), "termux-change-repo");
                         } else {
                             Toast.makeText(MainActivity.this,
                                     L.t("adbInjectFail") + "\n" + fl, Toast.LENGTH_LONG).show();
