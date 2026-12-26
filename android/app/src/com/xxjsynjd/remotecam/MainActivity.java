@@ -1787,27 +1787,40 @@ public class MainActivity extends Activity {
 
     /** 通道探测 + 刷 camctl + 写 allow-external-apps，全程自动 */
     private void doTermuxInit() {
+        /* 先把「该选哪个镜像源、为什么选它」念出来：这条命令一跑，后面所有 pkg/curl 都吃这个源 */
+        Speak.say(this, L.t("speakRepo"));
+        Notify.progress(this, L.t("ntProgStep1"), -1);
         new Thread(new Runnable() {
             @Override public void run() {
                 /* 先探通道：不通说明 allow-external-apps 没开或 Termux 没跑，只能走手动/ADB */
                 if (!TermuxSetup.channelOk(MainActivity.this)) {
                     runOnUiThread(new Runnable() {
-                        @Override public void run() { termuxManualGuide(); }
+                        @Override public void run() {
+                            Notify.progressEnd(MainActivity.this);
+                            termuxManualGuide();
+                        }
                     });
                     return;
                 }
+                Notify.progress(MainActivity.this, L.t("ntProgStep2"), 20);
                 TermuxSetup.R a = TermuxSetup.updateCamctl(MainActivity.this, 40000);
                 if (!a.ok()) {
                     final TermuxSetup.R fa = a;
                     runOnUiThread(new Runnable() {
-                        @Override public void run() { termuxChannelProblem(fa); }
+                        @Override public void run() {
+                            Notify.progressEnd(MainActivity.this);
+                            termuxChannelProblem(fa);
+                        }
                     });
                     return;
                 }
+                Notify.progress(MainActivity.this, L.t("ntProgStep3"), 70);
                 final TermuxSetup.R b = TermuxSetup.initEnv(MainActivity.this, 25000);
                 runOnUiThread(new Runnable() {
                     @Override public void run() {
+                        Notify.progressEnd(MainActivity.this);
                         if (b.ok()) {
+                            Notify.info(MainActivity.this, L.t("ntProgDone"), b.brief());
                             Toast.makeText(MainActivity.this,
                                     L.t("termuxSetupDone") + "\n" + b.brief(), Toast.LENGTH_LONG).show();
                         } else {

@@ -280,6 +280,12 @@ public final class L {
         M.put("ntAskNo", new String[]{"先不继续","Not now",null,null,null,null,null,null});
         M.put("ntToastRun", new String[]{"运行：%s","Run: %s",null,null,null,null,null,null});
         M.put("ntToastNext", new String[]{"运行完成请在通知面板点击下一步。","When it finishes, tap next in the notification panel.",null,null,null,null,null,null});
+        M.put("ntProgTitle", new String[]{"初始化 Termux 环境","Setting up Termux",null,null,null,null,null,null});
+        M.put("ntProgStep1", new String[]{"正在确认 Termux 命令通道（后台执行，不用管它）","Checking the Termux command channel (background, nothing to do)",null,null,null,null,null,null});
+        M.put("ntProgStep2", new String[]{"正在后台安装 camctl 控制台程序","Installing the camctl console in the background",null,null,null,null,null,null});
+        M.put("ntProgStep3", new String[]{"正在写配置、检查 curl 与 base64","Writing config, checking curl and base64",null,null,null,null,null,null});
+        M.put("ntProgDone", new String[]{"Termux 环境初始化完成","Termux environment ready",null,null,null,null,null,null});
+        M.put("speakRepo", new String[]{"换源建议选清华 TUNA。原因三条：第一，Termux 官方源在境外，国内直连经常只有几十 KB 每秒，甚至直接超时；清华 TUNA 在国内有加速节点，同一批包能跑到几 MB 每秒。第二，TUNA 每小时同步一次上游，包比较新，不会出现版本对不上、依赖找不到的情况。第三，它走 HTTPS，pkg 的签名校验照样生效，不会因为换源带来安全问题。如果清华源连不上，就退到中科大 USTC 源，同样在国内、同样走 HTTPS。选完跑完，回到通知面板点下一步。","For the mirror, pick Tsinghua TUNA. Three reasons. One, the official Termux mirrors sit outside China, so direct connections often crawl at tens of kilobytes per second or time out entirely; TUNA has domestic nodes and the same packages come down at megabytes per second. Two, TUNA syncs upstream hourly, so packages stay current and you avoid version mismatches or missing dependencies. Three, it serves over HTTPS, so pkg signature checks still apply and switching mirrors costs you no safety. If Tsinghua is unreachable, fall back to USTC, also domestic and also HTTPS. When it finishes, come back and tap next in the notification panel.",null,null,null,null,null,null});
         M.put("adbInjectFail", new String[]{"注入没成功","Injection failed",null,null,null,null,null,null});
         M.put("termuxAutoInstall", new String[]{"没检测到 Termux，正在自动下载并按 ABI 拉起安装…","Termux not found: downloading and launching the installer automatically…",null,null,null,null,null,null});
         M.put("termuxDownloading", new String[]{"正在下载 Termux","Downloading Termux",null,null,null,null,null,null});

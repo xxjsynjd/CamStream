@@ -18,6 +18,7 @@ public final class Notify {
     private static final String CHANNEL = "camstream_ops";
     private static final int ID_INFO = 0x5101;
     private static final int ID_ASK = 0x5102;
+    private static final int ID_PROGRESS = 0x5103;
 
     public static final String ACTION_CONFIRM = "com.xxjsynjd.remotecam.NOTIFY_CONFIRM";
     public static final String ACTION_CANCEL = "com.xxjsynjd.remotecam.NOTIFY_CANCEL";
@@ -100,6 +101,32 @@ public final class Notify {
         } catch (Throwable t) {
             DiagLog.log("确认通知发不出去：" + t);
         }
+    }
+
+    /**
+     * 后台跑东西时的进度条：命令全在 Termux 里后台执行，用户不用盯着终端，
+     * 抬头看通知面板就知道走到哪了。pct 传 -1 表示还在探路、给不出百分比。
+     */
+    public static void progress(Context c, String text, int pct) {
+        try {
+            NotificationManager m = nm(c);
+            if (m == null) return;
+            Notification.Builder b = base(c, L.t("ntProgTitle"), text, true);
+            b.setSmallIcon(android.R.drawable.stat_sys_download)
+                    .setOnlyAlertOnce(true)
+                    .setProgress(100, pct < 0 ? 0 : pct, pct < 0);
+            m.notify(ID_PROGRESS, b.build());
+        } catch (Throwable t) {
+            DiagLog.log("进度通知发不出去：" + t);
+        }
+    }
+
+    /** 收掉进度条（跑完了或断了都调，别让它一直挂在通知面板上转） */
+    public static void progressEnd(Context c) {
+        try {
+            NotificationManager m = nm(c);
+            if (m != null) m.cancel(ID_PROGRESS);
+        } catch (Throwable ignored) {}
     }
 
     /** 「运行：xxx / 运行完成请在通知面板点击下一步。」—— 只在主线程能弹 Toast，回调线程一律转过去 */
