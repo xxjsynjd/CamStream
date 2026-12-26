@@ -181,6 +181,14 @@ public final class L {
         M.put("permCamBody", new String[]{"相机权限用于采集画面，只在你自己的局域网内共享给 OBS 或浏览器，不上传服务器；拒绝不影响其它功能。","Camera is used to capture the picture and share it inside your own Wi-Fi only, never uploaded; declining keeps other features working.",null,null,null,null,null,null});
         M.put("permMicBody", new String[]{"麦克风权限用于采集现场声音，与画面一起在局域网内共享，不录音存档、不上传服务器。","Microphone is used to capture sound and share it with the video inside your own Wi-Fi; it is never recorded or uploaded.",null,null,null,null,null,null});
         M.put("permNotiBody", new String[]{"通知权限用于显示「服务正在运行」的常驻通知，方便你随时从通知栏停止服务。","Notifications show the persistent “service running” notice so you can stop the service from the notification bar.",null,null,null,null,null,null});
+        /* ---- 播放列表选项卡（播放列表 / 播放列表场景集合） ---- */
+        M.put("plTabSets", new String[]{"播放列表场景集合","Playlist set scenes",null,null,null,null,null,null});
+        M.put("recDevices", new String[]{"录音设备","Recording devices",null,null,null,null,null,null});
+        M.put("recMic", new String[]{"麦克风（手机 MIC）","Microphone (phone MIC)",null,null,null,null,null,null});
+        M.put("recOn", new String[]{"已启用","On",null,null,null,null,null,null});
+        M.put("recOff", new String[]{"已停用","Off",null,null,null,null,null,null});
+        M.put("listCountFmt", new String[]{"%d 首 · 集合：%s","%d track(s) · set: %s",null,null,null,null,null,null});
+        M.put("trackCountFmt", new String[]{"%d 首","%d track(s)",null,null,null,null,null,null});
         M.put("privacyPolicy", new String[]{"隐私政策","Privacy Policy",null,null,null,null,null,null});
         M.put("privacyBody", new String[]{
                 "使用前请阅读以下要点，完整条款点下方链接：\n\n"

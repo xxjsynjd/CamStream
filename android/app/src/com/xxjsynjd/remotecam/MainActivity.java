@@ -41,6 +41,7 @@ public class MainActivity extends Activity {
     private android.widget.ListView playList;
     private PlaylistAdapter playAdapter;
     private TextView listTitle;
+    private LinearLayout setsPage;                   /* 选项卡第二页：播放列表场景集合 */
     private Combo setSpin;
     private boolean m3uImportAsNewSet;               /* M3U8 导入目标：新集合 / 直接换队列 */
     private long lastRotateAt;                       /* 上次自动轮换时刻 */
@@ -231,19 +232,71 @@ public class MainActivity extends Activity {
         });
         root.addView(rotRow);
 
+        /* ---- 选项卡（照 OBS Yami 的 QTabBar）：①播放列表 ②播放列表场景集合 ---- */
+        final float tdp = getResources().getDisplayMetrics().density;
+
+        final LinearLayout tabRow = new LinearLayout(this);
+        tabRow.setOrientation(LinearLayout.HORIZONTAL);
+        tabRow.setPadding(0, (int) (tdp * 4), 0, 0);
+
+        final LinearLayout tabListBox = new LinearLayout(this);
+        tabListBox.setOrientation(LinearLayout.VERTICAL);
+        final TextView tabListTv = new TextView(this);
+        tabListTv.setText(L.t("playlist"));
+        tabListTv.setTextSize(13);
+        tabListTv.setTextColor(PanelKit.TEXT);
+        tabListTv.setGravity(android.view.Gravity.CENTER);
+        tabListTv.setPadding(0, (int) (tdp * 9), 0, (int) (tdp * 8));
+        tabListBox.addView(tabListTv);
+        final View tabListBar = new View(this);
+        tabListBar.setBackgroundColor(PanelKit.PRIMARY);
+        tabListBox.addView(tabListBar, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Math.max(1, (int) (tdp * 2))));
+
+        final LinearLayout tabSetsBox = new LinearLayout(this);
+        tabSetsBox.setOrientation(LinearLayout.VERTICAL);
+        final TextView tabSetsTv = new TextView(this);
+        tabSetsTv.setText(L.t("plTabSets"));
+        tabSetsTv.setTextSize(13);
+        tabSetsTv.setTextColor(PanelKit.TEXT_MUTED);
+        tabSetsTv.setGravity(android.view.Gravity.CENTER);
+        tabSetsTv.setPadding(0, (int) (tdp * 9), 0, (int) (tdp * 8));
+        tabSetsBox.addView(tabSetsTv);
+        final View tabSetsBar = new View(this);
+        tabSetsBar.setBackgroundColor(PanelKit.PRIMARY);
+        tabSetsBar.setVisibility(View.INVISIBLE);
+        tabSetsBox.addView(tabSetsBar, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Math.max(1, (int) (tdp * 2))));
+
+        tabRow.addView(tabListBox, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        tabRow.addView(tabSetsBox, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        root.addView(tabRow);
+
+        View tabLine = new View(this);
+        tabLine.setBackgroundColor(PanelKit.BORDER);
+        root.addView(tabLine, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Math.max(1, (int) tdp)));
+
+        final android.widget.FrameLayout tabBody = new android.widget.FrameLayout(this);
+        tabBody.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, (int) (tdp * 240)));
+
+        /* —— 第一页：播放列表 —— */
+        final LinearLayout listPage = new LinearLayout(this);
+        listPage.setOrientation(LinearLayout.VERTICAL);
+
         listTitle = new TextView(this);
         listTitle.setText(L.t("playlist"));
         listTitle.setTextColor(Color.parseColor("#9CA3AF"));
         listTitle.setTextSize(13);
         listTitle.setPadding(0, pad, 0, pad / 2);
-        root.addView(listTitle);
+        listPage.addView(listTitle);
 
         playList = new android.widget.ListView(this);
         playList.setBackgroundColor(Color.parseColor("#181B21"));
         playList.setDividerHeight(0);
-        playList.setLayoutParams(new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                (int) (getResources().getDisplayMetrics().density * 240)));
         playAdapter = new PlaylistAdapter();
         playList.setAdapter(playAdapter);
         playList.setOnItemClickListener(new android.widget.AdapterView.OnItemClickListener() {
@@ -271,7 +324,37 @@ public class MainActivity extends Activity {
                 return false;   /* 不吃事件，照常交给 ListView 自己滚 */
             }
         });
-        root.addView(playList);
+        listPage.addView(playList, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+        tabBody.addView(listPage);
+
+        /* —— 第二页：播放列表场景集合（所有已加入的播放列表 + 录音设备） —— */
+        final android.widget.ScrollView setsScroll = new android.widget.ScrollView(this);
+        setsPage = new LinearLayout(this);
+        setsPage.setOrientation(LinearLayout.VERTICAL);
+        setsPage.setPadding(0, (int) (tdp * 6), 0, (int) (tdp * 6));
+        setsScroll.addView(setsPage);
+        setsScroll.setVisibility(View.GONE);
+        tabBody.addView(setsScroll, new android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT));
+
+        root.addView(tabBody);
+
+        final View.OnClickListener tabClick = new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                boolean sets = (v == tabSetsBox);
+                tabListBar.setVisibility(sets ? View.INVISIBLE : View.VISIBLE);
+                tabSetsBar.setVisibility(sets ? View.VISIBLE : View.INVISIBLE);
+                tabListTv.setTextColor(sets ? PanelKit.TEXT_MUTED : PanelKit.TEXT);
+                tabSetsTv.setTextColor(sets ? PanelKit.TEXT : PanelKit.TEXT_MUTED);
+                listPage.setVisibility(sets ? View.GONE : View.VISIBLE);
+                setsScroll.setVisibility(sets ? View.VISIBLE : View.GONE);
+                if (sets) refreshSetsPage();
+            }
+        };
+        tabListBox.setOnClickListener(tabClick);
+        tabSetsBox.setOnClickListener(tabClick);
 
         playTime = new TextView(this);
         playTime.setTextColor(Color.parseColor("#9AA3B2"));
@@ -1228,6 +1311,128 @@ public class MainActivity extends Activity {
         int i = names.indexOf(ps.currentName());
         if (i >= 0) setSpin.setSelected(i);
         if (listTitle != null) refreshPlayList();
+        refreshSetsPage();
+    }
+
+    /**
+     * 选项卡第二页：当前所有已加入的播放列表 + 录音设备。
+     * 照着 OBS「场景集合」的读法——一页看全，点一下切过去，不用翻菜单。
+     */
+    private void refreshSetsPage() {
+        if (setsPage == null) return;
+        setsPage.removeAllViews();
+        float dp = getResources().getDisplayMetrics().density;
+        PlaylistStore ps = PlaylistStore.get(this);
+        java.util.List<String> names = ps.names();
+        String cur = ps.currentName();
+
+        TextView hSets = new TextView(this);
+        hSets.setText(String.format(L.t("setsTitle"), cur, names.size()));
+        hSets.setTextColor(PanelKit.TEXT_MUTED);
+        hSets.setTextSize(12);
+        hSets.setPadding((int) (dp * 4), 0, (int) (dp * 4), (int) (dp * 6));
+        setsPage.addView(hSets);
+
+        for (int i = 0; i < names.size(); i++) {
+            String n = names.get(i);
+            setsPage.addView(setRowView(n, ps.tracksOf(n).size(), n.equals(cur), dp));
+        }
+
+        TextView hRec = new TextView(this);
+        hRec.setText(L.t("recDevices"));
+        hRec.setTextColor(PanelKit.TEXT_MUTED);
+        hRec.setTextSize(12);
+        hRec.setPadding((int) (dp * 4), (int) (dp * 12), (int) (dp * 4), (int) (dp * 6));
+        setsPage.addView(hRec);
+
+        setsPage.addView(recRowView(dp));
+    }
+
+    /** 集合一览里的一行：名字 + 曲目数 + 当前标记；点一下切过去，长按进集合管理 */
+    private View setRowView(final String name, int tracks, boolean active, float dp) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        row.setBackground(PanelKit.roundBg(PanelKit.GREY6,
+                active ? PanelKit.PRIMARY : PanelKit.GREY6, dp, 4));
+        row.setPadding((int) (dp * 10), (int) (dp * 9), (int) (dp * 10), (int) (dp * 9));
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        rlp.bottomMargin = (int) (dp * 6);
+        row.setLayoutParams(rlp);
+
+        TextView title = new TextView(this);
+        title.setText(name);
+        title.setTextColor(active ? PanelKit.TEXT : Color.parseColor("#D5D8DE"));
+        title.setTextSize(14);
+        title.setSingleLine(true);
+        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        row.addView(title, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView info = new TextView(this);
+        info.setText(String.format(L.t("trackCountFmt"), tracks) + (active ? "  ●" : ""));
+        info.setTextColor(active ? Color.parseColor("#8FD8FF") : PanelKit.TEXT_MUTED);
+        info.setTextSize(12);
+        info.setPadding((int) (dp * 8), 0, 0, 0);
+        row.addView(info);
+
+        row.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                if (name.equals(PlaylistStore.get(MainActivity.this).currentName())) return;
+                applySet(name);
+                refreshSetsPage();
+            }
+        });
+        row.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override public boolean onLongClick(View v) { manageSets(); return true; }
+        });
+        return row;
+    }
+
+    /** 录音设备一行：麦克风（手机 MIC），点一下开关 */
+    private View recRowView(float dp) {
+        final boolean on = Mic.isOn();
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        row.setBackground(PanelKit.roundBg(PanelKit.GREY6, PanelKit.GREY6, dp, 4));
+        row.setPadding((int) (dp * 10), (int) (dp * 9), (int) (dp * 10), (int) (dp * 9));
+
+        TextView title = new TextView(this);
+        title.setText(L.t("recMic"));
+        title.setTextColor(Color.parseColor("#D5D8DE"));
+        title.setTextSize(14);
+        row.addView(title, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView info = new TextView(this);
+        info.setText((on ? L.t("recOn") : L.t("recOff")) + "  ·  "
+                + (Mic.rate() / 1000) + " kHz");
+        info.setTextColor(on ? Color.parseColor("#8FD8FF") : PanelKit.TEXT_MUTED);
+        info.setTextSize(12);
+        row.addView(info);
+
+        row.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                if (Mic.isOn()) {
+                    Mic.get().stop();
+                    refreshSetsPage();
+                    return;
+                }
+                if (Build.VERSION.SDK_INT >= 23
+                        && checkSelfPermission("android.permission.RECORD_AUDIO")
+                        != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                    /* 先说用途再让系统问；授权成功后回来再点这一行 */
+                    PermAsk.ask(MainActivity.this, "android.permission.RECORD_AUDIO",
+                            L.t("permMicBody"), 4);
+                    return;
+                }
+                Mic.get().start(MainActivity.this);
+                refreshSetsPage();
+            }
+        });
+        return row;
     }
 
     /** 切集合：换成那套队列并立刻开播；空集合回落到曲库目录 */
@@ -1380,7 +1585,8 @@ public class MainActivity extends Activity {
             rows.add((i + 1) + ".  " + player.trackName(i));
         playAdapter.setRows(rows, player.index());
         if (listTitle != null)
-            listTitle.setText(String.format(L.t("listTitle"), n,
+            /* 选项卡已经写着「播放列表」，这里只报数量和当前集合，不再重复标题 */
+            listTitle.setText(String.format(L.t("listCountFmt"), n,
                     PlaylistStore.get(this).currentName()));
     }
 
