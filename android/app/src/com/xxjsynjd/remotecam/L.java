@@ -198,7 +198,17 @@ public final class L {
         M.put("srcAddNone", new String[]{"所有源都已经在这个场景里了","Every source is already in this scene",null,null,null,null,null,null});
         M.put("srcKeepPlayer", new String[]{"播放器源不能移除，至少要留一个源","The player source stays — a scene needs at least one source",null,null,null,null,null,null});
         M.put("srcHint", new String[]{"点一行启用或停用；↑↓ 调顺序，+ − 增删。这里列的就是当前场景实际输出的那几路。","Tap a row to toggle it; ↑↓ reorder, + − add/remove. These are the sources this scene actually outputs.",null,null,null,null,null,null});
-        M.put("sceneHint", new String[]{"点一下切换场景；长按改名。一个场景 = 一套播放列表 + 录音设备开关。","Tap to switch, long-press to rename. A scene = one playlist + the recording device state.",null,null,null,null,null,null});
+        M.put("sceneHint", new String[]{"点一下切到这个场景（按它挂的源启停播放器与麦克风）；长按可改名或删除。","Tap to switch (its sources start or stop the player and mic); long-press to rename or delete.",null,null,null,null,null,null});
+        M.put("devSection", new String[]{"集合级设备","Collection-level devices",null,null,null,null,null,null});
+        M.put("devAudio", new String[]{"录音设备（麦克风）","Recording device (mic)",null,null,null,null,null,null});
+        M.put("devHint", new String[]{"属于整套集合，切集合才跟着变；场景里挂的源是另一层。","Belongs to the whole collection and follows it when you switch collections; the sources inside a scene are a different layer.",null,null,null,null,null,null});
+        M.put("sceneSection", new String[]{"场景","Scenes",null,null,null,null,null,null});
+        M.put("sceneNew", new String[]{"新建场景","New scene",null,null,null,null,null,null});
+        M.put("sceneNewOk", new String[]{"场景已新建","Scene created",null,null,null,null,null,null});
+        M.put("sceneNameFmt", new String[]{"场景","Scene",null,null,null,null,null,null});
+        M.put("sceneDel", new String[]{"删除场景","Delete scene",null,null,null,null,null,null});
+        M.put("sceneKeepOne", new String[]{"至少要留一个场景","At least one scene must remain",null,null,null,null,null,null});
+        M.put("srcCountFmt", new String[]{"%d 个源","%d sources",null,null,null,null,null,null});
         M.put("recDevices", new String[]{"录音设备","Recording devices",null,null,null,null,null,null});
         M.put("recMic", new String[]{"麦克风（手机 MIC）","Microphone (phone MIC)",null,null,null,null,null,null});
         M.put("recOn", new String[]{"已启用","On",null,null,null,null,null,null});

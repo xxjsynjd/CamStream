@@ -31,14 +31,37 @@ public final class PlaylistStore {
         return inst;
     }
 
+    /** 场景：一套源组合（OBS 的 Scene） */
+    public static final class Scene {
+        public String name;
+        /** 这个场景里挂了哪些源（OBS 来源面板那一层）：player / mic，按顺序输出 */
+        public final List<String> sources = new ArrayList<String>();
+        public Scene(String n) { name = n; }
+    }
+
     public static final class Set {
         public String name;
         public final List<String> tracks = new ArrayList<String>();
-        /** 这个场景里录音设备（手机麦克风）是开着的 —— 切到它时一并应用 */
+        /** 集合级：录音设备（OBS 场景集合里的全局音频设备，不属于任何场景） */
         public boolean mic;
-        /** 这个场景里挂了哪些源（OBS 来源面板那一层）：player / mic，按顺序输出 */
-        public final List<String> sources = new ArrayList<String>();
+        /** 集合里的场景，至少一个 */
+        public final List<Scene> scenes = new ArrayList<Scene>();
+        /** 当前场景下标 */
+        public int curScene;
         public Set(String n) { name = n; }
+
+        public Scene scene() {
+            if (scenes.isEmpty()) scenes.add(new Scene("场景 1"));
+            if (curScene < 0 || curScene >= scenes.size()) curScene = 0;
+            return scenes.get(curScene);
+        }
+
+        public Scene scene(String nm) {
+            for (Scene s : scenes) if (s.name.equals(nm)) return s;
+            return null;
+        }
+
+        public String curSceneName() { return scene().name; }
     }
 
     private final File file;
@@ -71,15 +94,36 @@ public final class PlaylistStore {
                     if (s == null) continue;
                     Set st = new Set(s.optString("name", "未命名"));
                     st.mic = s.optBoolean("mic", false);
-                    JSONArray ss = s.optJSONArray("sources");
-                    if (ss != null) for (int k = 0; k < ss.length(); k++) {
-                        String id = ss.optString(k, "");
-                        if (id.length() > 0 && !st.sources.contains(id)) st.sources.add(id);
+
+                    JSONArray scArr = s.optJSONArray("scenes");
+                    if (scArr != null) for (int k = 0; k < scArr.length(); k++) {
+                        JSONObject so = scArr.optJSONObject(k);
+                        if (so == null) continue;
+                        Scene sc = new Scene(so.optString("name", "场景 " + (k + 1)));
+                        JSONArray ss = so.optJSONArray("sources");
+                        if (ss != null) for (int m = 0; m < ss.length(); m++) {
+                            String id = ss.optString(m, "");
+                            if (id.length() > 0 && !sc.sources.contains(id)) sc.sources.add(id);
+                        }
+                        if (sc.sources.isEmpty()) sc.sources.add("player");
+                        st.scenes.add(sc);
                     }
-                    if (st.sources.isEmpty()) {          /* 老数据：没有来源清单，按默认两类补 */
-                        st.sources.add("player");
-                        if (st.mic) st.sources.add("mic");
+                    if (st.scenes.isEmpty()) {
+                        /* 老数据（1.7.45 及以前）：源是挂在集合上的，迁移成一个场景 */
+                        Scene sc = new Scene("场景 1");
+                        JSONArray ss = s.optJSONArray("sources");
+                        if (ss != null) for (int k = 0; k < ss.length(); k++) {
+                            String id = ss.optString(k, "");
+                            if (id.length() > 0 && !sc.sources.contains(id)) sc.sources.add(id);
+                        }
+                        if (sc.sources.isEmpty()) {
+                            sc.sources.add("player");
+                            if (st.mic) sc.sources.add("mic");
+                        }
+                        st.scenes.add(sc);
                     }
+                    st.curScene = s.optInt("curScene", 0);
+                    if (st.curScene < 0 || st.curScene >= st.scenes.size()) st.curScene = 0;
                     JSONArray ts = s.optJSONArray("tracks");
                     if (ts != null) for (int k = 0; k < ts.length(); k++) {
                         String p = ts.optString(k, "");
@@ -94,6 +138,7 @@ public final class PlaylistStore {
         }
         if (sets.isEmpty()) {
             Set st = new Set("默认");
+            st.scene();
             sets.add(st);
             current = st.name;
         }
@@ -107,10 +152,21 @@ public final class PlaylistStore {
             for (Set s : sets) {
                 JSONObject so = new JSONObject();
                 so.put("name", s.name);
-                s.mic = s.sources.contains("mic");       /* 来源清单是准的，mic 字段只为兼容旧版 */
-                so.put("mic", s.mic);
+                so.put("mic", s.mic);                    /* 集合级录音设备 */
+                so.put("curScene", s.curScene);
+                JSONArray scArr = new JSONArray();
+                for (Scene sc : s.scenes) {
+                    JSONObject sco = new JSONObject();
+                    sco.put("name", sc.name);
+                    JSONArray ss = new JSONArray();
+                    for (String id : sc.sources) ss.put(id);
+                    sco.put("sources", ss);
+                    scArr.put(sco);
+                }
+                so.put("scenes", scArr);
+                /* 兼容旧版读取：把当前场景的源再平铺一份 */
                 JSONArray ss = new JSONArray();
-                for (String id : s.sources) ss.put(id);
+                for (String id : s.scene().sources) ss.put(id);
                 so.put("sources", ss);
                 JSONArray ts = new JSONArray();
                 for (String p : s.tracks) ts.put(p);
@@ -181,6 +237,9 @@ public final class PlaylistStore {
         if (n.length() == 0 || indexOf(n) >= 0) return false;
         Set st = new Set(n);
         st.mic = mic;
+        Scene sc0 = st.scene();
+        sc0.sources.add("player");
+        if (mic) sc0.sources.add("mic");
         if (files != null)
             for (File f : files) st.tracks.add(f.getAbsolutePath());
         sets.add(st);
@@ -234,25 +293,149 @@ public final class PlaylistStore {
         DiagLog.log("当前集合：" + current);
     }
 
-    /** 这套场景里挂了哪些源（按面板顺序） */
-    public synchronized List<String> sourcesOf(String name) {
+    /* ---------------- 集合内部的场景 ---------------- */
+
+    /** 某个集合里的场景名 */
+    public synchronized List<String> sceneNames(String col) {
         load();
-        int i = indexOf(name);
-        if (i < 0) return new ArrayList<String>();
-        return new ArrayList<String>(sets.get(i).sources);
+        int i = indexOf(col);
+        List<String> out = new ArrayList<String>();
+        if (i < 0) return out;
+        for (Scene sc : sets.get(i).scenes) out.add(sc.name);
+        return out;
     }
 
-    /** 改写这套场景的源清单 */
-    public synchronized void setSources(String name, List<String> ids) {
+    /** 某个集合当前选中的场景名 */
+    public synchronized String curSceneName(String col) {
         load();
-        int i = indexOf(name);
-        if (i < 0) return;
+        int i = indexOf(col);
+        return i < 0 ? "" : sets.get(i).curSceneName();
+    }
+
+    public synchronized boolean setCurScene(String col, String scene) {
+        load();
+        int i = indexOf(col);
+        if (i < 0) return false;
         Set st = sets.get(i);
-        st.sources.clear();
-        if (ids != null) st.sources.addAll(ids);
-        if (!st.sources.contains("player")) st.sources.add(0, "player");  /* 至少留一个播放器源 */
-        st.mic = st.sources.contains("mic");
+        for (int k = 0; k < st.scenes.size(); k++) {
+            if (st.scenes.get(k).name.equals(scene)) {
+                st.curScene = k;
+                save();
+                DiagLog.log("当前场景：" + col + " / " + scene);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 新建场景：自带一个播放器源，并切过去 */
+    public synchronized boolean createScene(String col, String name) {
+        load();
+        int i = indexOf(col);
+        if (i < 0) return false;
+        Set st = sets.get(i);
+        String n = clean(name);
+        if (n.length() == 0 || st.scene(n) != null) return false;
+        Scene sc = new Scene(n);
+        sc.sources.add("player");
+        st.scenes.add(sc);
+        st.curScene = st.scenes.size() - 1;
         save();
+        DiagLog.log("场景已新建：" + col + " / " + n);
+        return true;
+    }
+
+    public synchronized boolean renameScene(String col, String from, String to) {
+        load();
+        int i = indexOf(col);
+        if (i < 0) return false;
+        Set st = sets.get(i);
+        Scene sc = st.scene(from);
+        String n = clean(to);
+        if (sc == null || n.length() == 0 || st.scene(n) != null) return false;
+        sc.name = n;
+        save();
+        DiagLog.log("场景已改名：" + from + " → " + n);
+        return true;
+    }
+
+    /** 删场景：至少留一个 */
+    public synchronized boolean removeScene(String col, String name) {
+        load();
+        int i = indexOf(col);
+        if (i < 0) return false;
+        Set st = sets.get(i);
+        if (st.scenes.size() <= 1) return false;
+        for (int k = 0; k < st.scenes.size(); k++) {
+            if (st.scenes.get(k).name.equals(name)) {
+                st.scenes.remove(k);
+                if (st.curScene >= st.scenes.size()) st.curScene = st.scenes.size() - 1;
+                save();
+                DiagLog.log("场景已删除：" + name);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 场景上移 / 下移 */
+    public synchronized boolean moveScene(String col, String name, int delta) {
+        load();
+        int i = indexOf(col);
+        if (i < 0) return false;
+        Set st = sets.get(i);
+        int from = -1;
+        for (int k = 0; k < st.scenes.size(); k++)
+            if (st.scenes.get(k).name.equals(name)) { from = k; break; }
+        int to = from + delta;
+        if (from < 0 || to < 0 || to >= st.scenes.size()) return false;
+        Scene sc = st.scenes.remove(from);
+        st.scenes.add(to, sc);
+        if (st.curScene == from) st.curScene = to;
+        else if (st.curScene == to) st.curScene = from;
+        save();
+        return true;
+    }
+
+    /* ---------------- 场景里的源 ---------------- */
+
+    /** 指定场景里挂了哪些源（按面板顺序） */
+    public synchronized List<String> sourcesOf(String col, String scene) {
+        load();
+        int i = indexOf(col);
+        if (i < 0) return new ArrayList<String>();
+        Scene sc = sets.get(i).scene(scene);
+        if (sc == null) return new ArrayList<String>();
+        return new ArrayList<String>(sc.sources);
+    }
+
+    /** 改写指定场景的源清单（播放器源至少留一个） */
+    public synchronized void setSources(String col, String scene, List<String> ids) {
+        load();
+        int i = indexOf(col);
+        if (i < 0) return;
+        Scene sc = sets.get(i).scene(scene);
+        if (sc == null) return;
+        sc.sources.clear();
+        if (ids != null) sc.sources.addAll(ids);
+        if (!sc.sources.contains("player")) sc.sources.add(0, "player");
+        save();
+    }
+
+    /** 便捷版：当前场景的源 */
+    public synchronized List<String> sourcesOf(String col) {
+        load();
+        int i = indexOf(col);
+        if (i < 0) return new ArrayList<String>();
+        return new ArrayList<String>(sets.get(i).scene().sources);
+    }
+
+    /** 便捷版：改写当前场景的源 */
+    public synchronized void setSources(String col, List<String> ids) {
+        load();
+        int i = indexOf(col);
+        if (i < 0) return;
+        setSources(col, sets.get(i).curSceneName(), ids);
     }
 
     /** 这套场景里录音设备（麦克风）是否开着 */

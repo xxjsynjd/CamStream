@@ -240,67 +240,43 @@ public class MainActivity extends Activity {
 
         final LinearLayout tabRow = new LinearLayout(this);
         tabRow.setOrientation(LinearLayout.HORIZONTAL);
-        tabRow.setPadding(0, (int) (tdp * 4), 0, 0);
+        LinearLayout.LayoutParams tabRowLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        tabRowLp.topMargin = (int) (tdp * 4);
+        tabRow.setLayoutParams(tabRowLp);
 
-        final LinearLayout tabListBox = new LinearLayout(this);
-        tabListBox.setOrientation(LinearLayout.VERTICAL);
-        final TextView tabListTv = new TextView(this);
-        tabListTv.setText(L.t("playlist"));
-        tabListTv.setTextSize(13);
-        tabListTv.setTextColor(PanelKit.TEXT);
-        tabListTv.setGravity(android.view.Gravity.CENTER);
-        tabListTv.setPadding(0, (int) (tdp * 9), 0, (int) (tdp * 8));
-        tabListBox.addView(tabListTv);
-        final View tabListBar = new View(this);
-        tabListBar.setBackgroundColor(PanelKit.PRIMARY);
-        tabListBox.addView(tabListBar, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, Math.max(1, (int) (tdp * 2))));
-
-        final LinearLayout tabSetsBox = new LinearLayout(this);
-        tabSetsBox.setOrientation(LinearLayout.VERTICAL);
-        final TextView tabSetsTv = new TextView(this);
-        tabSetsTv.setText(L.t("plTabSets"));
-        tabSetsTv.setTextSize(13);
-        tabSetsTv.setTextColor(PanelKit.TEXT_MUTED);
-        tabSetsTv.setGravity(android.view.Gravity.CENTER);
-        tabSetsTv.setPadding(0, (int) (tdp * 9), 0, (int) (tdp * 8));
-        tabSetsBox.addView(tabSetsTv);
-        final View tabSetsBar = new View(this);
-        tabSetsBar.setBackgroundColor(PanelKit.PRIMARY);
-        tabSetsBar.setVisibility(View.INVISIBLE);
-        tabSetsBox.addView(tabSetsBar, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, Math.max(1, (int) (tdp * 2))));
-
-        final LinearLayout tabSourcesBox = new LinearLayout(this);
-        tabSourcesBox.setOrientation(LinearLayout.VERTICAL);
-        final TextView tabSourcesTv = new TextView(this);
-        tabSourcesTv.setText(L.t("plTabSources"));
-        tabSourcesTv.setTextSize(13);
-        tabSourcesTv.setTextColor(PanelKit.TEXT_MUTED);
-        tabSourcesTv.setGravity(android.view.Gravity.CENTER);
-        tabSourcesTv.setPadding(0, (int) (tdp * 9), 0, (int) (tdp * 8));
-        tabSourcesBox.addView(tabSourcesTv);
-        final View tabSourcesBar = new View(this);
-        tabSourcesBar.setBackgroundColor(PanelKit.PRIMARY);
-        tabSourcesBar.setVisibility(View.INVISIBLE);
-        tabSourcesBox.addView(tabSourcesBar, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, Math.max(1, (int) (tdp * 2))));
-
-        tabListBox.setTag(0);
-        tabSetsBox.setTag(1);
-        tabSourcesBox.setTag(2);
-        tabRow.addView(tabListBox, new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        tabRow.addView(tabSetsBox, new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        tabRow.addView(tabSourcesBox, new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        final String[] tabLabels = { L.t("playlist"), L.t("plTabSets"), L.t("plTabSources") };
+        final LinearLayout[] tabBoxes = new LinearLayout[3];
+        final TextView[] tabTvs = new TextView[3];
+        for (int ti = 0; ti < 3; ti++) {
+            LinearLayout box = new LinearLayout(this);
+            box.setOrientation(LinearLayout.VERTICAL);
+            box.setTag(Integer.valueOf(ti));
+            TextView tv = new TextView(this);
+            tv.setText(tabLabels[ti]);
+            tv.setTextSize(12);
+            tv.setSingleLine(true);
+            tv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            tv.setGravity(android.view.Gravity.CENTER);
+            tv.setPadding((int) (tdp * 10), (int) (tdp * 7), (int) (tdp * 10), (int) (tdp * 7));
+            box.addView(tv, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT));
+            /* OBS 的 tab 是左对齐、宽度随文字（QTabWidget::tab-bar alignment: left） */
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            blp.rightMargin = (int) (tdp * 2);
+            tabRow.addView(box, blp);
+            tabBoxes[ti] = box;
+            tabTvs[ti] = tv;
+        }
         root.addView(tabRow);
 
         View tabLine = new View(this);
-        tabLine.setBackgroundColor(PanelKit.BORDER);
+        tabLine.setBackgroundColor(PanelKit.GREY6);      /* QTabWidget::pane 的顶边 */
         root.addView(tabLine, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, Math.max(1, (int) tdp)));
+                LinearLayout.LayoutParams.MATCH_PARENT, Math.max(1, (int) (tdp * 2))));
 
         final android.widget.FrameLayout tabBody = new android.widget.FrameLayout(this);
         tabBody.setLayoutParams(new LinearLayout.LayoutParams(
@@ -497,15 +473,24 @@ public class MainActivity extends Activity {
 
         root.addView(tabBody);
 
+        final int[] curTab = { 0 };
+        final Runnable paintTabs = new Runnable() {
+            @Override public void run() {
+                for (int i = 0; i < 3; i++) {
+                    boolean on = (i == curTab[0]);
+                    tabBoxes[i].setBackground(tabBg(
+                            on ? PanelKit.PRIMARY : PanelKit.GREY6,
+                            on ? Color.parseColor("#476BD7") : PanelKit.GREY6, tdp));
+                    tabTvs[i].setTextColor(on ? PanelKit.TEXT : PanelKit.TEXT_MUTED);
+                }
+            }
+        };
+
         final View.OnClickListener tabClick = new View.OnClickListener() {
             @Override public void onClick(View v) {
                 int idx = (v.getTag() instanceof Integer) ? (Integer) v.getTag() : 0;
-                tabListBar.setVisibility(idx == 0 ? View.VISIBLE : View.INVISIBLE);
-                tabSetsBar.setVisibility(idx == 1 ? View.VISIBLE : View.INVISIBLE);
-                tabSourcesBar.setVisibility(idx == 2 ? View.VISIBLE : View.INVISIBLE);
-                tabListTv.setTextColor(idx == 0 ? PanelKit.TEXT : PanelKit.TEXT_MUTED);
-                tabSetsTv.setTextColor(idx == 1 ? PanelKit.TEXT : PanelKit.TEXT_MUTED);
-                tabSourcesTv.setTextColor(idx == 2 ? PanelKit.TEXT : PanelKit.TEXT_MUTED);
+                curTab[0] = idx;
+                paintTabs.run();
                 listPage.setVisibility(idx == 0 ? View.VISIBLE : View.GONE);
                 setsScroll.setVisibility(idx == 1 ? View.VISIBLE : View.GONE);
                 sourcesScroll.setVisibility(idx == 2 ? View.VISIBLE : View.GONE);
@@ -513,9 +498,8 @@ public class MainActivity extends Activity {
                 if (idx == 2) refreshSourcesPage();
             }
         };
-        tabListBox.setOnClickListener(tabClick);
-        tabSetsBox.setOnClickListener(tabClick);
-        tabSourcesBox.setOnClickListener(tabClick);
+        for (int ti = 0; ti < 3; ti++) tabBoxes[ti].setOnClickListener(tabClick);
+        paintTabs.run();
 
         playTime = new TextView(this);
         playTime.setTextColor(Color.parseColor("#9AA3B2"));
@@ -1388,21 +1372,37 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * 选项卡第二页：照 OBS 的「场景」面板。
-     * 一行一个场景，一个场景 = 一套播放列表 + 录音设备（手机麦克风）开关状态；
-     * 点一行切过去（队列和麦克风一起换），长按改名，下面一排 + − ↑ ↓。
+     * 选项卡第二页：照 OBS 的「场景集合 → 场景」两层。
+     *
+     * 上半段是集合级的东西：录音设备（OBS 里场景集合的全局音频设备），
+     * 它属于整套集合，切集合才跟着变；
+     * 下半段是这套集合里的场景列表 —— 场景属于集合内部，一个集合可以有好几个场景，
+     * 场景里挂的源又是另一层（第三页）。
      */
     private void refreshSetsPage() {
         if (setsPage == null) return;
         setsPage.removeAllViews();
         final float dp = getResources().getDisplayMetrics().density;
         final PlaylistStore ps = PlaylistStore.get(this);
-        final java.util.List<String> names = ps.names();
-        final String cur = ps.currentName();
+        final String col = ps.currentName();
 
-        for (int i = 0; i < names.size(); i++) {
-            String n = names.get(i);
-            setsPage.addView(sceneRow(n, n.equals(cur), dp));
+        /* —— 集合级设备 —— */
+        setsPage.addView(sectionLabel(L.t("devSection"), dp));
+        setsPage.addView(deviceRow(dp));
+        TextView devHint = new TextView(this);
+        devHint.setText(L.t("devHint"));
+        devHint.setTextColor(PanelKit.TEXT_MUTED);
+        devHint.setTextSize(10);
+        devHint.setPadding(0, (int) (dp * 4), 0, (int) (dp * 12));
+        setsPage.addView(devHint);
+
+        /* —— 当前集合里的场景 —— */
+        setsPage.addView(sectionLabel(L.t("sceneSection") + " · " + col, dp));
+        final java.util.List<String> scenes = ps.sceneNames(col);
+        final String curSc = ps.curSceneName(col);
+        for (int i = 0; i < scenes.size(); i++) {
+            String n = scenes.get(i);
+            setsPage.addView(sceneRow(n, n.equals(curSc), dp));
         }
 
         LinearLayout bar = new LinearLayout(this);
@@ -1433,6 +1433,87 @@ public class MainActivity extends Activity {
         setsPage.addView(hint);
     }
 
+    /** Yami 的 QTabBar 标签页底：只有上圆角 4dp，1dp 描边 */
+    private static android.graphics.drawable.Drawable tabBg(int fill, int stroke, float dp) {
+        android.graphics.drawable.GradientDrawable g =
+                new android.graphics.drawable.GradientDrawable();
+        float r = dp * 4;
+        g.setCornerRadii(new float[] { r, r, r, r, 0, 0, 0, 0 });
+        g.setColor(fill);
+        g.setStroke(Math.max(1, (int) dp), stroke);
+        return g;
+    }
+
+    /** 面板里的小节标题 */
+    private View sectionLabel(String text, float dp) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextColor(PanelKit.TEXT_MUTED);
+        tv.setTextSize(11);
+        tv.setPadding(0, (int) (dp * 4), 0, (int) (dp * 6));
+        return tv;
+    }
+
+    /** 集合级设备的一行：录音设备（麦克风），跟场景里的源不是一层 */
+    private View deviceRow(float dp) {
+        final PlaylistStore ps = PlaylistStore.get(this);
+        final String col = ps.currentName();
+        final boolean on = Mic.isOn();          /* 显示真实硬件状态，不读配置文件 */
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        row.setBackground(PanelKit.roundBg(PanelKit.GREY6, PanelKit.GREY6, dp, 3));
+        row.setPadding((int) (dp * 10), (int) (dp * 8), (int) (dp * 10), (int) (dp * 8));
+
+        TextView title = new TextView(this);
+        title.setText(L.t("devAudio"));
+        title.setTextColor(Color.parseColor("#D5D8DE"));
+        title.setTextSize(13);
+        row.addView(title, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView state = new TextView(this);
+        state.setText(on ? L.t("recOn") : L.t("recOff"));
+        state.setTextColor(on ? Color.parseColor("#8FD8FF") : PanelKit.TEXT_MUTED);
+        state.setTextSize(11);
+        state.setPadding((int) (dp * 6), 0, (int) (dp * 8), 0);
+        row.addView(state);
+
+        android.widget.CheckBox eye = new android.widget.CheckBox(this);
+        eye.setChecked(on);
+        eye.setClickable(false);
+        eye.setFocusable(false);
+        eye.setText("");
+        PanelKit.obsCheck(eye, dp);
+        row.addView(eye);
+
+        row.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                boolean want = !PlaylistStore.get(MainActivity.this).micOf(col);
+                if (want && Build.VERSION.SDK_INT >= 23
+                        && checkSelfPermission("android.permission.RECORD_AUDIO")
+                        != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                    PermAsk.ask(MainActivity.this, "android.permission.RECORD_AUDIO",
+                            L.t("permMicBody"), 4);
+                    return;
+                }
+                if (micChk != null && micChk.isChecked() != want) {
+                    applyingScene = true;
+                    try {
+                        micChk.setChecked(want);        /* 走它的 listener 真正开关 Mic */
+                    } finally {
+                        applyingScene = false;
+                    }
+                }
+                PlaylistStore.get(MainActivity.this).setMic(col, want);
+                refreshSetsPage();
+                refreshSourcesPage();
+            }
+        });
+        return row;
+    }
+
     /**
      * 选项卡第三页：播放源 —— 当前场景里挂了哪些源（对应 OBS 的「来源」面板）。
      * 一个场景的源就是它实际输出的那几路：媒体播放器（播放列表）、麦克风（录音设备）。
@@ -1444,7 +1525,7 @@ public class MainActivity extends Activity {
         final float dp = getResources().getDisplayMetrics().density;
         final PlaylistStore ps = PlaylistStore.get(this);
         final String cur = ps.currentName();
-        final java.util.List<String> srcs = ps.sourcesOf(cur);
+        final java.util.List<String> srcs = ps.sourcesOf(cur, ps.curSceneName(cur));
 
         for (int i = 0; i < srcs.size(); i++) {
             sourcesPage.addView(sourceRow(srcs.get(i), dp));
@@ -1720,7 +1801,7 @@ public class MainActivity extends Activity {
     private void addSource() {
         final PlaylistStore ps = PlaylistStore.get(this);
         final String cur = ps.currentName();
-        final java.util.List<String> srcs = ps.sourcesOf(cur);
+        final java.util.List<String> srcs = ps.sourcesOf(cur, ps.curSceneName(cur));
         final java.util.List<String> can = new java.util.ArrayList<String>();
         if (!srcs.contains("player")) can.add("player");
         if (!srcs.contains("mic")) can.add("mic");
@@ -1775,9 +1856,10 @@ public class MainActivity extends Activity {
         refreshSourcesPage();
     }
 
-    /** OBS 场景面板的一行：名字 +（曲目数），录音设备开着时带 MIC 标记 */
+    /** 场景面板的一行：场景名 + 这个场景挂了几路源，当前场景高亮 */
     private View sceneRow(final String name, boolean active, float dp) {
         final PlaylistStore ps = PlaylistStore.get(this);
+        final String col = ps.currentName();
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(android.view.Gravity.CENTER_VERTICAL);
@@ -1799,32 +1881,59 @@ public class MainActivity extends Activity {
         row.addView(title, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-        if (ps.micOf(name)) {
-            TextView micTag = new TextView(this);
-            micTag.setText("MIC");
-            micTag.setTextColor(Color.parseColor("#8FD8FF"));
-            micTag.setTextSize(10);
-            micTag.setPadding((int) (dp * 6), 0, (int) (dp * 6), 0);
-            row.addView(micTag);
-        }
-
+        java.util.List<String> srcs = ps.sourcesOf(col, name);
         TextView info = new TextView(this);
-        info.setText(String.format(L.t("trackCountFmt"), ps.tracksOf(name).size()));
+        info.setText(String.format(L.t("srcCountFmt"), srcs.size()));
         info.setTextColor(PanelKit.TEXT_MUTED);
         info.setTextSize(11);
         row.addView(info);
 
         row.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
-                if (name.equals(PlaylistStore.get(MainActivity.this).currentName())) return;
-                applySet(name);
-                refreshSetsPage();
+                applyScene(col, name);
             }
         });
         row.setOnLongClickListener(new View.OnLongClickListener() {
-            @Override public boolean onLongClick(View v) { renameScene(name); return true; }
+            @Override public boolean onLongClick(View v) { sceneMenu(name); return true; }
         });
         return row;
+    }
+
+    /** 场景长按 = OBS 右键：重命名 / 删除 */
+    private void sceneMenu(final String name) {
+        new ObsDialog(this)
+                .setTitle(name)
+                .setItems(new String[] { L.t("setRename"), L.t("sceneDel") },
+                        new android.content.DialogInterface.OnClickListener() {
+                            @Override public void onClick(android.content.DialogInterface d, int w) {
+                                if (w == 0) renameScene(name);
+                                else delScene(name);
+                            }
+                        })
+                .setNegativeButton(L.t("cancel"), null)
+                .show();
+    }
+
+    /** 切场景：按这套场景的源清单启停播放器与麦克风（集合不变） */
+    private void applyScene(String col, String name) {
+        PlaylistStore ps = PlaylistStore.get(this);
+        if (!ps.setCurScene(col, name)) return;
+        java.util.List<String> srcs = ps.sourcesOf(col, name);
+        boolean wantMic = srcs.contains("mic");
+        if (micChk != null && micChk.isChecked() != wantMic) {
+            applyingScene = true;
+            try {
+                micChk.setChecked(wantMic);
+            } finally {
+                applyingScene = false;
+            }
+            ps.setMic(col, wantMic);
+        }
+        boolean wantPl = srcs.contains("player");
+        if (wantPl != playerPlaying) toggleSource("player");
+        DiagLog.log("切到场景：" + col + " / " + name + "（" + srcs + "）");
+        refreshSetsPage();
+        refreshSourcesPage();
     }
 
     /** 场景面板底下那几个小按钮（+ − ↑ ↓），样式跟面板其它按钮一致 */
@@ -1844,32 +1953,43 @@ public class MainActivity extends Activity {
         return b;
     }
 
-    /** + ：把当前队列和当前录音设备状态存成一个新场景 */
+    /** + ：在这个集合里新建一个场景（自带播放器源，建完切过去） */
     private void newScene() {
         final PlaylistStore ps = PlaylistStore.get(this);
-        final String cur = ps.currentName();
-        askText(L.t("setNamePrompt"), cur + " " + L.t("copySuffix"), new TextCb() {
+        final String col = ps.currentName();
+        final int n = ps.sceneNames(col).size() + 1;
+        askText(L.t("sceneNew"), L.t("sceneNameFmt") + " " + n, new TextCb() {
             @Override public void onText(String v) {
-                if (!ps.create(v, player.queue(), Mic.isOn())) {
+                if (!ps.createScene(col, v)) {
                     Toast.makeText(MainActivity.this, L.t("nameBad"), Toast.LENGTH_SHORT).show();
                     return;
                 }
-                refreshSets();
-                Toast.makeText(MainActivity.this, L.t("setNew"), Toast.LENGTH_SHORT).show();
+                refreshSetsPage();
+                refreshSourcesPage();
+                Toast.makeText(MainActivity.this, L.t("sceneNewOk"), Toast.LENGTH_SHORT).show();
             }
         });
     }
 
-    /** − ：删掉当前场景（至少留一个） */
+    /** − ：删当前场景（至少留一个） */
     private void delScene() {
+        delScene(PlaylistStore.get(this).curSceneName(PlaylistStore.get(this).currentName()));
+    }
+
+    private void delScene(final String name) {
         final PlaylistStore ps = PlaylistStore.get(this);
-        final String cur = ps.currentName();
+        final String col = ps.currentName();
+        if (ps.sceneNames(col).size() <= 1) {
+            Toast.makeText(this, L.t("sceneKeepOne"), Toast.LENGTH_SHORT).show();
+            return;
+        }
         new ObsDialog(this)
-                .setMessage(String.format(L.t("delKeepOne"), cur))
+                .setMessage(String.format(L.t("delKeepOne"), name))
                 .setPositiveButton(L.t("del"), new android.content.DialogInterface.OnClickListener() {
                     @Override public void onClick(android.content.DialogInterface d, int w) {
-                        ps.remove(cur);
-                        refreshSets();
+                        ps.removeScene(col, name);
+                        refreshSetsPage();
+                        refreshSourcesPage();
                     }
                 })
                 .setNegativeButton(L.t("cancel"), null)
@@ -1879,16 +1999,20 @@ public class MainActivity extends Activity {
     /** ↑ ↓ ：调场景顺序 */
     private void moveScene(int delta) {
         PlaylistStore ps = PlaylistStore.get(this);
-        ps.move(ps.currentName(), delta);
-        refreshSets();
+        String col = ps.currentName();
+        ps.moveScene(col, ps.curSceneName(col), delta);
+        refreshSetsPage();
     }
 
-    /** 长按改名（对应 OBS 双击重命名） */
+    /** 长按改名（对应 OBS 双击重命名，只改集合内部的场景） */
     private void renameScene(final String name) {
+        final PlaylistStore ps = PlaylistStore.get(this);
+        final String col = ps.currentName();
         askText(L.t("setRename"), name, new TextCb() {
             @Override public void onText(String v) {
-                PlaylistStore.get(MainActivity.this).rename(name, v);
-                refreshSets();
+                ps.renameScene(col, name, v);
+                refreshSetsPage();
+                refreshSourcesPage();
             }
         });
     }
