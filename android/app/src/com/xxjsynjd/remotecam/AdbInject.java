@@ -134,21 +134,55 @@ public final class AdbInject {
         }
     }
 
-    /** 注入 Termux 配置：打开 allow-external-apps，然后让 Termux 重新加载 */
-    public static String injectTermuxConfig(Context ctx) throws Exception {
-        String props = "/data/data/com.termux/files/home/.termux/termux.properties";
-        String script = "run-as com.termux sh -c '"
-                + "D=/data/data/com.termux/files/home/.termux; mkdir -p \"$D\"; T=\"$D/termux.properties\"; "
-                + "touch \"$T\"; "
-                + "if grep -q \"^allow-external-apps\" \"$T\" 2>/dev/null; then "
-                + "sed -i \"s/^allow-external-apps.*/allow-external-apps = true/\" \"$T\"; "
-                + "else echo \"allow-external-apps = true\" >> \"$T\"; fi; "
-                + "cat \"$T\"'";
-        String out = shell(ctx, script);
-        DiagLog.log("ADB 注入 Termux 配置：" + out.trim());
-        /* 让 Termux 重新读 properties：进程重启后才会把新配置加载进内存 */
-        try { shell(ctx, "am force-stop com.termux"); } catch (Throwable ignored) {}
-        return out + (out.contains("allow-external-apps = true") ? "\n注入完成 " + props : "\n注入可能失败");
+    /**
+     * 显式注入：不用 run-as 偷偷改文件，而是把 Termux 拉到前台，
+     * 用 adb 的 `input text` 把命令一个字一个字打进终端里，用户在屏幕上看得到。
+     *
+     * 目标是 termux.properties 的第 21 行第 1 列（文件是 Termux 默认模板，195 行，
+     * 第 21 行就是 allow-external-apps，行首无缩进），所以按行号替换而不是按关键字匹配，
+     * 开头那段模板注释一个字都不动。
+     *
+     * input text 的坑：空格要写成 %s；表达式用双引号包住，交给 Termux 里的 bash 解析；
+     * 整串再套一层单引号，避免 adb shell 先吃掉引号、把 * 当通配符展开。
+     */
+    public static String injectTermuxConfig(Context ctx, StringBuilder log) throws Exception {
+        /* 1. 把 Termux 拉到前台 —— input 事件只会发给有焦点的窗口 */
+        shell(ctx, "am start -n com.termux/com.termux.app.TermuxActivity");
+        Thread.sleep(2600);
+
+        /* 2. 打第 21 行的替换命令 */
+        String edit = "sed%s-i%s\"21s/.*/allow-external-apps%s=%strue/\""
+                + "%~/.termux/termux.properties";
+        shell(ctx, "input text '" + edit + "'");
+        shell(ctx, "input keyevent 66");
+        log.append("已注入：第 21 行 → allow-external-apps = true\n");
+        Thread.sleep(2200);
+
+        /* 3. 把第 21 行抄到 /sdcard，APP 侧读回来自证改没改成 */
+        String prove = "sed%s-n%s\"21p\"%~/.termux/termux.properties"
+                + "%s>%s/sdcard/CamStream/termux-line.txt";
+        shell(ctx, "input text '" + prove + "'");
+        shell(ctx, "input keyevent 66");
+        Thread.sleep(1800);
+
+        String line = readSmall("/sdcard/CamStream/termux-line.txt");
+        DiagLog.log("显式注入校验，第 21 行 = " + line.trim());
+        log.append("回读第 21 行：").append(line.trim().isEmpty() ? "(空，可能 Termux 没在前台)" : line.trim());
+        return line;
+    }
+
+    private static String readSmall(String path) {
+        try {
+            java.io.File f = new java.io.File(path);
+            if (!f.exists()) return "";
+            java.io.RandomAccessFile r = new java.io.RandomAccessFile(f, "r");
+            byte[] b = new byte[(int) Math.min(f.length(), 512)];
+            r.readFully(b);
+            r.close();
+            return new String(b, "UTF-8");
+        } catch (Throwable t) {
+            return "";
+        }
     }
 
     public static synchronized void close() {

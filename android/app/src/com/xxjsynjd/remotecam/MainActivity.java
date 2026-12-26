@@ -1591,7 +1591,7 @@ public class MainActivity extends Activity {
                 String out = null;
                 try {
                     if (AdbInject.connect(MainActivity.this, log)) {
-                        out = AdbInject.injectTermuxConfig(MainActivity.this);
+                        out = AdbInject.injectTermuxConfig(MainActivity.this, log);
                     }
                 } catch (Throwable t) {
                     DiagLog.log("ADB 注入异常：" + t);
@@ -1646,7 +1646,7 @@ public class MainActivity extends Activity {
                 try {
                     if (AdbInject.pair(MainActivity.this, code, log)) {
                         ok = AdbInject.connect(MainActivity.this, log);
-                        if (ok) out = AdbInject.injectTermuxConfig(MainActivity.this);
+                        if (ok) out = AdbInject.injectTermuxConfig(MainActivity.this, log);
                     }
                 } catch (Throwable t) {
                     DiagLog.log("ADB 配对/注入异常：" + t);
