@@ -58,14 +58,13 @@ public final class MixerPopup {
         }
     }
 
-    /* Yami 主题 QMenu 的实测值 */
-    private static final int C_BG = Color.parseColor("#1D1F26");            /* --bg_window (grey7) */
-    private static final int C_BORDER = Color.parseColor("#3C404D");        /* --border_color (grey4) */
-    /* 点上去 = QMenu::item:selected：底 --primary(--blue3 #284CB8)、边框 --primary_light(--blue2 #476BD7) */
-    private static final int C_SEL_BG = Color.parseColor("#284CB8");
-    private static final int C_SEL_BORDER = Color.parseColor("#476BD7");
-    private static final int C_TEXT = Color.parseColor("#FFFFFF");          /* --text */
-    private static final int C_TEXT_OFF = Color.parseColor("#969696");      /* --text_disabled (white5) */
+    /* 颜色一律实时取 PanelKit：加载了 OBS 样式表之后菜单也要跟着变 */
+    private static int cBg() { return PanelKit.BG_WINDOW; }
+    private static int cBorder() { return PanelKit.BORDER; }
+    private static int cSelBg() { return PanelKit.PRIMARY; }
+    private static int cSelBorder() { return PanelKit.blend(PanelKit.PRIMARY, 0xffffffff, 0.22f); }
+    private static int cText() { return PanelKit.TEXT; }
+    private static int cTextOff() { return PanelKit.TEXT_MUTED; }
 
     private MixerPopup() { }
 
@@ -88,8 +87,8 @@ public final class MixerPopup {
         int p = Math.max(1, (int) dp);          /* QMenu 的 padding: --spacing_base，1–2px */
         box.setPadding(p, p, p, p);
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(C_BG);
-        bg.setStroke(Math.max(1, (int) dp), C_BORDER);
+        bg.setColor(cBg());
+        bg.setStroke(Math.max(1, (int) dp), cBorder());
         box.setBackground(bg);
 
         final PopupWindow[] holder = new PopupWindow[1];
@@ -106,7 +105,7 @@ public final class MixerPopup {
                 tv.setCompoundDrawablePadding((int) (dp * 8));
             }
             tv.setTextSize(13);
-            tv.setTextColor(it.enabled ? C_TEXT : C_TEXT_OFF);
+            tv.setTextColor(it.enabled ? cText() : cTextOff());
             tv.setPadding((int) (dp * 12), (int) (dp * 7), (int) (dp * 12), (int) (dp * 7));
 
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
@@ -122,9 +121,9 @@ public final class MixerPopup {
             normal.setStroke(hair, Color.TRANSPARENT);
 
             final GradientDrawable sel = new GradientDrawable();
-            sel.setColor(C_SEL_BG);
+            sel.setColor(cSelBg());
             sel.setCornerRadius(corner);
-            sel.setStroke(hair, C_SEL_BORDER);
+            sel.setStroke(hair, cSelBorder());
 
             tv.setBackground(normal);
 

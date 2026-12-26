@@ -62,6 +62,12 @@ public final class L {
         M.put("aclRemove", new String[]{"删除这条","Remove this","Удалить запись","Supprimer cette entrée","この記録を削除","Diesen Eintrag entfernen","Eliminar este registro","Remover este registro"});
         M.put("cancel", new String[]{"取消","Cancel","Отмена","Annuler","キャンセル","Abbrechen","Cancelar","Cancelar"});
         M.put("ok", new String[]{"确定","OK","ОК","OK","OK","OK","OK","OK"});
+        M.put("qssLoad", new String[]{"加载 OBS QSS 样式表","Load OBS QSS theme",null,null,null,null,null,null});
+        M.put("qssClear", new String[]{"恢复默认样式","Reset to default theme",null,null,null,null,null,null});
+        M.put("qssLoadedFmt", new String[]{"已套用样式（%d 处颜色）","Theme applied (%d colors)",null,null,null,null,null,null});
+        M.put("qssNoColor", new String[]{"这个文件里没认出颜色，换 OBS 的主题 .obt 或 .qss 试试","No colors found in this file — try an OBS theme .obt or .qss",null,null,null,null,null,null});
+        M.put("qssFail", new String[]{"加载样式失败：","Failed to load theme: ",null,null,null,null,null,null});
+        M.put("qssReset", new String[]{"已恢复默认样式","Default theme restored",null,null,null,null,null,null});
         M.put("close", new String[]{"关闭","Close","Закрыть","Fermer","閉じる","Schließen","Cerrar","Fechar"});
         M.put("allowPopup", new String[]{"允许后台弹窗（授权用）","Allow background pop-ups (for access prompts)","Разрешить всплывающие окна в фоне","Autoriser les fenêtres en arrière-plan","バックグラウンド表示を許可（権限確認用）","Hintergrund-Popups erlauben (für Zugriffsabfragen)","Permitir ventanas en segundo plano","Permitir janelas em segundo plano"});
         M.put("aclWhen", new String[]{"选择让我什么时候看到这个通知","Choose when I see this notification","Когда показывать это уведомление","Choisir quand afficher cette notification","この通知を表示するタイミング","Wann diese Benachrichtigung erscheinen soll","Elegir cuándo ver esta notificación","Escolher quando ver esta notificação"});

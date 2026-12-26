@@ -24,14 +24,74 @@ import android.widget.TextView;
  */
 public final class PanelKit {
 
-    public static final int BG_WINDOW = Color.parseColor("#1D1F26");
-    public static final int GREY6 = Color.parseColor("#272A33");
-    public static final int GREY4 = Color.parseColor("#3C404D");
-    public static final int GREY3 = Color.parseColor("#464B59");
-    public static final int BORDER = Color.parseColor("#3C404D");
-    public static final int PRIMARY = Color.parseColor("#284CB8");
-    public static final int TEXT = Color.parseColor("#FFFFFF");
-    public static final int TEXT_MUTED = Color.parseColor("#969696");
+    /* 默认值一律留一份，加载自定义 QSS 之后还能原样退回来 */
+    private static final int D_ROOT = Color.parseColor("#111318");
+    private static final int D_WINDOW = Color.parseColor("#1D1F26");
+    private static final int D_GREY6 = Color.parseColor("#272A33");
+    private static final int D_GREY4 = Color.parseColor("#3C404D");
+    private static final int D_GREY3 = Color.parseColor("#464B59");
+    private static final int D_BORDER = Color.parseColor("#3C404D");
+    private static final int D_PRIMARY = Color.parseColor("#284CB8");
+    private static final int D_TEXT = Color.parseColor("#FFFFFF");
+    private static final int D_TEXT_MUTED = Color.parseColor("#969696");
+    private static final int D_SELECT = Color.parseColor("#2A2116");
+
+    /* 这些不能写 final：加载 OBS 样式表时要在运行时改，final 会被编译期内联 */
+    public static int BG_ROOT = D_ROOT;
+    public static int BG_WINDOW = D_WINDOW;
+    public static int GREY6 = D_GREY6;
+    public static int GREY4 = D_GREY4;
+    public static int GREY3 = D_GREY3;
+    public static int BORDER = D_BORDER;
+    public static int PRIMARY = D_PRIMARY;
+    public static int TEXT = D_TEXT;
+    public static int TEXT_MUTED = D_TEXT_MUTED;
+    /** 播放列表当前行的高亮底（Yami 里是偏暖的一层） */
+    public static int SELECT = D_SELECT;
+
+    /** 用 QSS 里取到的颜色整体替换；传 0 的项保持不动 */
+    public static void apply(int root, int window, int grey6, int grey4, int grey3,
+                             int border, int primary, int text, int muted) {
+        if (root != 0) BG_ROOT = root;
+        if (window != 0) BG_WINDOW = window;
+        if (grey6 != 0) GREY6 = grey6;
+        if (grey4 != 0) GREY4 = grey4;
+        if (grey3 != 0) GREY3 = grey3;
+        if (border != 0) BORDER = border;
+        if (primary != 0) { PRIMARY = primary; SELECT = blend(primary, 0xFF000000, 0.78f); }
+        if (text != 0) TEXT = text;
+        if (muted != 0) TEXT_MUTED = muted;
+    }
+
+    public static void reset() {
+        BG_ROOT = D_ROOT;
+        BG_WINDOW = D_WINDOW;
+        GREY6 = D_GREY6;
+        GREY4 = D_GREY4;
+        GREY3 = D_GREY3;
+        BORDER = D_BORDER;
+        PRIMARY = D_PRIMARY;
+        TEXT = D_TEXT;
+        TEXT_MUTED = D_TEXT_MUTED;
+        SELECT = D_SELECT;
+    }
+
+    /** 混色：towards 占 k（0..1） */
+    public static int blend(int a, int b, float k) {
+        if (k <= 0f) return a;
+        if (k >= 1f) return b;
+        int ar = (a >> 16) & 0xff, ag = (a >> 8) & 0xff, ab = a & 0xff;
+        int br = (b >> 16) & 0xff, bg = (b >> 8) & 0xff, bb = b & 0xff;
+        int r = Math.round(ar + (br - ar) * k);
+        int g = Math.round(ag + (bg - ag) * k);
+        int bl = Math.round(ab + (bb - ab) * k);
+        return 0xff000000 | (r << 16) | (g << 8) | bl;
+    }
+
+    /** 列表隔行底色 */
+    public static int rowBg(int i) {
+        return (i % 2 == 0) ? BG_ROOT : blend(BG_ROOT, GREY6, 0.5f);
+    }
 
     private PanelKit() { }
 

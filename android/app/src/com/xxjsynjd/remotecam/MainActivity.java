@@ -71,11 +71,13 @@ public class MainActivity extends Activity {
         /* 首次启动先过隐私政策：同意前不做任何初始化、不碰权限 */
         if (!Privacy.agreed(this)) {
             View blank = new View(this);
-            blank.setBackgroundColor(Color.parseColor("#111318"));
+            blank.setBackgroundColor(PanelKit.BG_ROOT);
             setContentView(blank);
             Privacy.gate(this);
             return;
         }
+
+        ObsQss.applySaved(this);       /* 上次加载过的 OBS 样式表，先套上再建界面 */
 
         cfg = new Config(this);
         DiagLog.init(this);
@@ -86,13 +88,36 @@ public class MainActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(pad, pad, pad, pad);
-        root.setBackgroundColor(Color.parseColor("#111318"));
+        root.setBackgroundColor(PanelKit.BG_ROOT);
+
+        float dp0 = getResources().getDisplayMetrics().density;
+
+        /* 标题行：左边设备名，右边 OBS 那种右上角菜单（三个竖点） */
+        LinearLayout headRow = new LinearLayout(this);
+        headRow.setOrientation(LinearLayout.HORIZONTAL);
+        headRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
 
         TextView title = new TextView(this);
         title.setText(new Config(this).devName());
-        title.setTextColor(Color.WHITE);
+        title.setTextColor(PanelKit.TEXT);
         title.setTextSize(26);
-        root.addView(title);
+        headRow.addView(title, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView menuBtn = new TextView(this);
+        menuBtn.setText("\u22ee");                     /* ⋮ */
+        menuBtn.setTextSize(22);
+        menuBtn.setGravity(android.view.Gravity.CENTER);
+        menuBtn.setTextColor(PanelKit.TEXT);
+        menuBtn.setBackground(PanelKit.buttonBg(dp0));
+        menuBtn.setClickable(true);
+        menuBtn.setLayoutParams(new LinearLayout.LayoutParams(
+                (int) (dp0 * 40), (int) (dp0 * 42)));
+        menuBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { showMainMenu(v); }
+        });
+        headRow.addView(menuBtn);
+        root.addView(headRow);
 
         TextView sub = new TextView(this);
         sub.setText(L.t("sub"));
@@ -1184,6 +1209,60 @@ public class MainActivity extends Activity {
     }
 
     /** 轨道上下文菜单（长按轨道）：隐藏 / 显示本轨、锁定 / 解锁音量；菜单左上角钉在手指按下的点 */
+    /* ---------------- 右上角菜单（照 OBS 主窗口那颗菜单） ---------------- */
+
+    private void showMainMenu(final View anchor) {
+        int[] loc = new int[2];
+        anchor.getLocationOnScreen(loc);
+        float dp = getResources().getDisplayMetrics().density;
+        java.util.List<MixerPopup.Item> items = new java.util.ArrayList<MixerPopup.Item>();
+        items.add(new MixerPopup.Item(1, L.t("qssLoad")));
+        if (ObsQss.active(this)) items.add(new MixerPopup.Item(2, L.t("qssClear")));
+        MixerPopup.show(this, anchor, loc[0] + anchor.getWidth() - 150 * dp,
+                loc[1] + anchor.getHeight(), items, new MixerPopup.OnPick() {
+                    @Override public void onPick(int id) {
+                        if (id == 1) {
+                            pickQss();
+                        } else if (id == 2) {
+                            ObsQss.clear(MainActivity.this);
+                            Toast.makeText(MainActivity.this, L.t("qssReset"),
+                                    Toast.LENGTH_SHORT).show();
+                            recreate();
+                        }
+                    }
+                }, null);
+    }
+
+    /** 选样式表：OBS 的 .qss 和主题 .obt 都是纯文本，类型索性全开 */
+    private void pickQss() {
+        try {
+            android.content.Intent i = new android.content.Intent(
+                    android.content.Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(android.content.Intent.CATEGORY_OPENABLE);
+            i.setType("*/*");
+            startActivityForResult(i, REQ_QSS);
+        } catch (Exception e) {
+            Toast.makeText(this, L.t("pickUiFail") + e, Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void doQssPick(android.net.Uri uri) {
+        if (uri == null) return;
+        try {
+            int n = ObsQss.load(this, uri);
+            if (n <= 0) {
+                Toast.makeText(this, L.t("qssNoColor"), Toast.LENGTH_LONG).show();
+                return;
+            }
+            Toast.makeText(this, String.format(L.t("qssLoadedFmt"), n),
+                    Toast.LENGTH_SHORT).show();
+            recreate();          /* 颜色是全局调色板，重建一遍所有控件才一起换 */
+        } catch (Throwable t) {
+            DiagLog.log("QSS 加载失败：" + t);
+            Toast.makeText(this, L.t("qssFail") + t, Toast.LENGTH_LONG).show();
+        }
+    }
+
     private void showTrackMenu(View anchor, final int src) {
         final AudioBus bus = AudioBus.get();
         java.util.List<MixerPopup.Item> items = new java.util.ArrayList<MixerPopup.Item>();
@@ -1381,6 +1460,7 @@ public class MainActivity extends Activity {
 
     private static final int REQ_EXPORT = 21;
     private static final int REQ_IMPORT = 22;
+    private static final int REQ_QSS = 25;
     private static final int REQ_M3U_IN = 23;
     private static final int REQ_M3U_OUT = 24;
 
@@ -2334,9 +2414,8 @@ public class MainActivity extends Activity {
             }
             tv.setText(rows.get(i));
             boolean on = (i == cur);
-            tv.setTextColor(Color.parseColor(on ? "#F0B429" : "#E5E7EB"));
-            tv.setBackgroundColor(Color.parseColor(
-                    on ? "#2A2116" : (i % 2 == 0 ? "#181B21" : "#1E2228")));
+            tv.setTextColor(on ? Color.parseColor("#F0B429") : PanelKit.TEXT);
+            tv.setBackgroundColor(on ? PanelKit.SELECT : PanelKit.rowBg(i));
             return tv;
         }
     }
@@ -2664,6 +2743,7 @@ public class MainActivity extends Activity {
         if (res != RESULT_OK || data == null || data.getData() == null) return;
         if (req == REQ_EXPORT) doExport(data.getData());
         else if (req == REQ_IMPORT) doImport(data.getData());
+        else if (req == REQ_QSS) doQssPick(data == null ? null : data.getData());
         else if (req == REQ_M3U_IN) doM3uImport(data.getData());
         else if (req == REQ_M3U_OUT) doM3uExport(data.getData());
     }
