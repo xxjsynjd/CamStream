@@ -37,7 +37,7 @@ public class MainActivity extends Activity {
     private boolean showHiddenTracks;
     private final java.util.Map<Integer, TextView> gainLabs =
             new java.util.HashMap<Integer, TextView>();
-    private Button playBtn;
+    private android.widget.ImageView playBtn;
     private final android.os.Handler ticker = new android.os.Handler(android.os.Looper.getMainLooper());
     private boolean tickOn;
     private boolean userSeeking;
@@ -582,17 +582,15 @@ public class MainActivity extends Activity {
         LinearLayout plRow = new LinearLayout(this);
         plRow.setOrientation(LinearLayout.HORIZONTAL);
 
-        Button prevBtn = new Button(this);
-        prevBtn.setText("◀ " + L.t("prev"));
-        prevBtn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { cur().prev(); }
-        });
-        plRow.addView(prevBtn, new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        /* 三个控制键只要图标、不要文字：形状照 OBS 媒体控制条（三角 / 双竖条 / 三角+竖条），
+           和下面播放列表底栏那排一样走 libIconBtn，长按才出文字提示 */
+        android.widget.ImageView prevBtn = libIconBtn(R.drawable.ic_obs_prev, L.t("prev"),
+                new View.OnClickListener() {
+                    @Override public void onClick(View v) { cur().prev(); }
+                }, tdp);
+        plRow.addView(prevBtn, new LinearLayout.LayoutParams(0, (int) (tdp * 44), 1f));
 
-        playBtn = new Button(this);
-        playBtn.setText("▶ " + L.t("play"));
-        playBtn.setOnClickListener(new View.OnClickListener() {
+        playBtn = libIconBtn(R.drawable.ic_obs_play, L.t("play"), new View.OnClickListener() {
             @Override public void onClick(View v) {
                 Player cp = cur();
                 if (playerPlaying) cp.pause();
@@ -600,21 +598,18 @@ public class MainActivity extends Activity {
                 else cp.play(-1);
                 /* 立刻回显，别等 tick 那 250 ms —— 不然就是「点了没反应」 */
                 playerPlaying = !playerPlaying;
-                playBtn.setText(playerPlaying ? ("⏸ " + L.t("pause")) : ("▶ " + L.t("play")));
+                applyPlayIcon();
                 ticker.removeCallbacks(tick);
                 ticker.post(tick);
             }
-        });
-        plRow.addView(playBtn, new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1.2f));
+        }, tdp);
+        plRow.addView(playBtn, new LinearLayout.LayoutParams(0, (int) (tdp * 44), 1.2f));
 
-        Button nextBtn = new Button(this);
-        nextBtn.setText(L.t("next") + " ▶");
-        nextBtn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { cur().next(); }
-        });
-        plRow.addView(nextBtn, new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        android.widget.ImageView nextBtn = libIconBtn(R.drawable.ic_obs_next, L.t("next"),
+                new View.OnClickListener() {
+                    @Override public void onClick(View v) { cur().next(); }
+                }, tdp);
+        plRow.addView(nextBtn, new LinearLayout.LayoutParams(0, (int) (tdp * 44), 1f));
         root.addView(plRow);
 
         /* 顶部那根全局音量滑块已经拿掉了：音量现在归每个音源自己的推子（见 audioColumn），
@@ -949,7 +944,7 @@ public class MainActivity extends Activity {
                             ? String.format(L.t("libEmptyFmt"), cfg.playerDir()) : n);
                 }
                 if (playBtn != null) {
-                    playBtn.setText(playerPlaying ? ("⏸ " + L.t("pause")) : ("▶ " + L.t("play")));
+                    applyPlayIcon();
                 }
                 if (playList != null && playAdapter != null) {
                     Player cpl2 = cur();
@@ -1631,6 +1626,13 @@ public class MainActivity extends Activity {
         return iv;
     }
 
+    /** 播放键图标跟播放状态走：播放中显示双竖条，其余显示三角 */
+    private void applyPlayIcon() {
+        if (playBtn == null) return;
+        playBtn.setImageResource(playerPlaying ? R.drawable.ic_obs_pause : R.drawable.ic_obs_play);
+        playBtn.setContentDescription(playerPlaying ? L.t("pause") : L.t("play"));
+    }
+
     @Override public void onBackPressed() {
         if (renamingId != null) { cancelRename(); return; }
         super.onBackPressed();
@@ -1659,8 +1661,7 @@ public class MainActivity extends Activity {
         }
 
         /* 播放按钮文案 */
-        if (playBtn != null)
-            playBtn.setText(playerPlaying ? ("\u23f8 " + L.t("pause")) : ("\u25b6 " + L.t("play")));
+        applyPlayIcon();
 
         /* 三个页面：第一页列表与标题由 refreshPlayList 一起刷 */
         refreshPlayList();
@@ -2760,7 +2761,7 @@ public class MainActivity extends Activity {
             playerPlaying = pl.isPlayingNow();
             playerHasTrack = pl.count() > 0;
             if (playBtn != null) {
-                playBtn.setText(playerPlaying ? ("\u23f8 " + L.t("pause")) : ("\u25b6 " + L.t("play")));
+                applyPlayIcon();
             }
         }
     }
