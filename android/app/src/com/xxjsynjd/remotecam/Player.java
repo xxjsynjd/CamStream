@@ -166,6 +166,27 @@ public class Player {
         });
     }
 
+    /** 队列尾部追加（加单曲 / 追加文件夹用）：不动正在放的那首 */
+    public void appendQueue(final List<File> list, final boolean allowDup) {
+        if (list == null || list.isEmpty()) return;
+        ui.post(new Runnable() {
+            @Override public void run() {
+                int add = 0;
+                synchronized (Player.this) {
+                    for (File f : list) {
+                        if (f == null) continue;
+                        if (!allowDup && tracks.contains(f)) continue;
+                        tracks.add(f);
+                        add++;
+                    }
+                    if (tracks.size() > 0) queueSet = true;
+                    if (idx < 0 && tracks.size() > 0) idx = 0;
+                }
+                DiagLog.log("队列尾部追加：" + add + " 首（共 " + count() + "）");
+            }
+        });
+    }
+
     public synchronized String trackName(int i) {
         if (i < 0 || i >= tracks.size()) return "";
         return tracks.get(i).getName();

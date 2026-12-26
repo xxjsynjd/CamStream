@@ -327,6 +327,27 @@ public final class PlaylistStore {
         return true;
     }
 
+    /** 往指定场景的播放列表尾部追加：返回真正加进去的条数（已存在的算重复，看 allowDup） */
+    public synchronized int appendTracks(String col, String scene, List<String> paths,
+                                        boolean allowDup) {
+        load();
+        int i = indexOf(col);
+        if (i < 0 || paths == null) return 0;
+        Scene sc = sets.get(i).scene(scene);
+        if (sc == null) return 0;
+        int add = 0;
+        for (String p : paths) {
+            if (p == null || p.length() == 0) continue;
+            if (!allowDup && sc.tracks.contains(p)) continue;
+            sc.tracks.add(p);
+            add++;
+        }
+        if (add > 0) save();
+        DiagLog.log("播放列表追加：" + add + " 首 → " + col + " / " + scene
+                + "（共 " + sc.tracks.size() + "）");
+        return add;
+    }
+
     public synchronized void setCurrent(String name) {
         load();
         if (indexOf(name) < 0) return;

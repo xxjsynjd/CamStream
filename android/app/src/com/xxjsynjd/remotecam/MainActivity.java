@@ -488,6 +488,37 @@ public class MainActivity extends Activity {
         plRow2.addView(plExport, elp);
         listPage.addView(plRow2);
 
+        /* 往当前场景的播放列表里「加单曲」「追加文件夹」——与上面「换个曲库目录」不是一回事 */
+        Button plAddSong = new Button(this);
+        plAddSong.setText(L.t("plAddSong"));
+        plAddSong.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { pickMediaIn(true); }
+        });
+        Button plAddDir = new Button(this);
+        plAddDir.setText(L.t("plAddDir"));
+        plAddDir.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { pickMediaIn(false); }
+        });
+        plAddSong.setTextSize(12);
+        plAddDir.setTextSize(12);
+        plAddSong.setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_obs_plus, 0, 0, 0);
+        plAddSong.setCompoundDrawablePadding(ip);
+        plAddDir.setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_obs_folder, 0, 0, 0);
+        plAddDir.setCompoundDrawablePadding(ip);
+        LinearLayout plRow3 = new LinearLayout(this);
+        plRow3.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams l3 = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        l3.topMargin = (int) (tdp * 6);
+        plRow3.setLayoutParams(l3);
+        plRow3.addView(plAddSong, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout.LayoutParams dlp3 = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        dlp3.leftMargin = (int) (tdp * 6);
+        plRow3.addView(plAddDir, dlp3);
+        listPage.addView(plRow3);
+
         tabBody.addView(listPage);
 
         /* —— 第二页：播放列表场景集合（所有已加入的播放列表 + 录音设备） —— */
@@ -1463,6 +1494,8 @@ public class MainActivity extends Activity {
     private static final int REQ_QSS = 25;
     private static final int REQ_M3U_IN = 23;
     private static final int REQ_M3U_OUT = 24;
+    private static final int REQ_PICK_SONG = 26;
+    private static final int REQ_PICK_DIR = 27;
 
     /** 刷新集合下拉（增删改名后调） */
     /** 队列是 post 出去换的，等它落地再刷一遍界面，避免列表还停在旧队列 */
@@ -2204,6 +2237,118 @@ public class MainActivity extends Activity {
         });
         box.addView(syncBar);
         return box;
+    }
+
+    /** 打开内置媒体选择器：song=true 选单曲，false 选文件夹 */
+    private void pickMediaIn(boolean song) {
+        try {
+            Intent it = new Intent(this, PickMediaActivity.class);
+            it.putExtra(PickMediaActivity.EXT_MODE, song ? "song" : "folder");
+            String start = player != null && player.dirValue().length() > 0
+                    ? player.dirValue() : cfg.playerDir();
+            it.putExtra(PickMediaActivity.EXT_START, start);
+            startActivityForResult(it, song ? REQ_PICK_SONG : REQ_PICK_DIR);
+        } catch (Throwable t) {
+            Toast.makeText(this, L.t("pickUiFail") + t, Toast.LENGTH_LONG).show();
+        }
+    }
+
+    /** 把一批路径加进当前场景的播放列表；有重复的先问一次（用户选的就是「弹框问我一次」） */
+    private void appendToScene(final java.util.List<String> paths) {
+        if (paths == null || paths.isEmpty()) return;
+        PlaylistStore ps = PlaylistStore.get(this);
+        String col = ps.currentName();
+        String scene = ps.curSceneName(col);
+        java.util.List<String> cur = ps.tracksOf(col, scene);
+        int dup = 0;
+        for (String p : paths) if (cur.contains(p)) dup++;
+        if (dup == 0) { commitAppend(paths, false); return; }
+        new ObsDialog(this)
+                .setTitle(String.format(L.t("appendDupTitle"), dup))
+                .setPositiveButton(L.t("appendAddAll2"),
+                        new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int w) {
+                        commitAppend(paths, true);
+                    }
+                })
+                .setNeutralButton(L.t("appendSkipDup"),
+                        new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int w) {
+                        commitAppend(paths, false);
+                    }
+                })
+                .setNegativeButton(L.t("cancel"), null)
+                .show();
+    }
+
+    /** 真正落库 + 播放器队列尾部追加（不打断正在放的那首） */
+    private void commitAppend(java.util.List<String> paths, boolean allowDup) {
+        PlaylistStore ps = PlaylistStore.get(this);
+        String col = ps.currentName();
+        String scene = ps.curSceneName(col);
+        int before = ps.tracksOf(col, scene).size();
+        int add = ps.appendTracks(col, scene, paths, allowDup);
+        java.util.List<String> after = ps.tracksOf(col, scene);
+        if (player != null && add > 0) {
+            java.util.List<java.io.File> newly = new java.util.ArrayList<java.io.File>();
+            for (int i = before; i < after.size(); i++) newly.add(new java.io.File(after.get(i)));
+            player.appendQueue(newly, true);
+        }
+        int skipped = paths.size() - add;
+        Toast.makeText(this, String.format(L.t("appendDone"), add, skipped),
+                Toast.LENGTH_SHORT).show();
+        refreshPlayList();
+        syncViews();
+    }
+
+    /** 扫文件夹里的音视频；递归时连子目录一起 */
+    private void appendFolder(final String folder, final boolean recurse) {
+        final java.util.List<String> out = new java.util.ArrayList<String>();
+        new Thread(new Runnable() {
+            @Override public void run() {
+                scanFolder(new java.io.File(folder), recurse, out, 0);
+                final java.util.List<String> got = out;
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        if (got.isEmpty()) {
+                            Toast.makeText(MainActivity.this, L.t("appendEmpty"),
+                                    Toast.LENGTH_LONG).show();
+                            return;
+                        }
+                        appendToScene(got);
+                    }
+                });
+            }
+        }, "append-scan").start();
+    }
+
+    private static final String[] MEDIA_EXT = {
+        ".mp3", ".m4a", ".aac", ".wav", ".ogg", ".oga", ".flac", ".opus",
+        ".mp4", ".m4v", ".mkv", ".webm", ".3gp", ".ts"
+    };
+
+    private static void scanFolder(java.io.File d, boolean recurse, java.util.List<String> out, int depth) {
+        if (d == null || depth > 8 || out.size() > 5000) return;
+        java.io.File[] fs = d.listFiles();
+        if (fs == null) return;
+        java.util.Arrays.sort(fs, new java.util.Comparator<java.io.File>() {
+            @Override public int compare(java.io.File a, java.io.File b) {
+                return a.getName().compareToIgnoreCase(b.getName());
+            }
+        });
+        for (java.io.File f : fs) {
+            if (f.isDirectory()) {
+                if (recurse) scanFolder(f, true, out, depth + 1);
+                continue;
+            }
+            String n = f.getName().toLowerCase();
+            for (String e : MEDIA_EXT) {
+                if (n.endsWith(e)) {
+                    if (f.length() > 0) out.add(f.getAbsolutePath());
+                    break;
+                }
+            }
+        }
     }
 
     /** 把当前场景的媒体源属性灌给 Player（切场景、改属性之后调） */
@@ -3063,5 +3208,31 @@ public class MainActivity extends Activity {
         else if (req == REQ_QSS) doQssPick(data == null ? null : data.getData());
         else if (req == REQ_M3U_IN) doM3uImport(data.getData());
         else if (req == REQ_M3U_OUT) doM3uExport(data.getData());
+        else if (req == REQ_PICK_SONG) {
+            if (res != RESULT_OK || data == null) return;
+            java.util.ArrayList<String> ps2 = data.getStringArrayListExtra(PickMediaActivity.EXT_PATHS);
+            appendToScene(ps2);
+        }
+        else if (req == REQ_PICK_DIR) {
+            if (res != RESULT_OK || data == null) return;
+            final String folder = data.getStringExtra(PickMediaActivity.EXT_FOLDER);
+            if (folder == null || folder.length() == 0) return;
+            new ObsDialog(this)
+                    .setTitle(L.t("appendDepth"))
+                    .setMessage(folder)
+                    .setPositiveButton(L.t("appendRecur"),
+                            new android.content.DialogInterface.OnClickListener() {
+                        @Override public void onClick(android.content.DialogInterface d, int w) {
+                            appendFolder(folder, true);
+                        }
+                    })
+                    .setNegativeButton(L.t("appendFlat"),
+                            new android.content.DialogInterface.OnClickListener() {
+                        @Override public void onClick(android.content.DialogInterface d, int w) {
+                            appendFolder(folder, false);
+                        }
+                    })
+                    .show();
+        }
     }
 }
