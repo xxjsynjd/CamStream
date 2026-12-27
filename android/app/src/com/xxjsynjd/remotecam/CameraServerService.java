@@ -119,6 +119,20 @@ public class CameraServerService extends Service implements HttpServer.Host {
         }
         // 无头拉起（camctl startservice / am start-foreground-service）走这里：
         // 没有相机权限就先占位通知再退出，避免在无人看着的时候反复报错
+        /* 没设配置口令就不许对外服务。START_STICKY 会让系统在进程被杀后重建这个
+           服务（intent 为 null，走下面 startEverything），只靠 MainActivity 拦不住，
+           所以自恢复这条路上也要挡；camctl startservice 同样过不去 */
+        try {
+            if (!new Config(this).hasPass()) {
+                DiagLog.log("无配置口令，拒绝启动服务");
+                stopSelf();
+                return START_NOT_STICKY;
+            }
+        } catch (Throwable t) {
+            DiagLog.log("口令检查异常，拒绝启动：" + t);
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         if (!hasCameraPermission(this)) {
             DiagLog.log("无相机权限，无头启动中止；请在 APP 里授权");
             createChannel();
