@@ -56,7 +56,21 @@ public class DiagLog {
             if (Build.VERSION.SDK_INT >= 30) {
                 return Environment.isExternalStorageManager();
             }
-            return true;   // API 29 以下带 WRITE_EXTERNAL_STORAGE 即可
+            /* API 29 及以下：没授予 WRITE_EXTERNAL_STORAGE 时路径照样返回，
+               但真写会失败。以前这里直接 return true，于是 Android 10 上
+               日志目录建不出来、文件也不生成，看日志的人以为 APP 没跑 */
+            File d = new File(Environment.getExternalStorageDirectory(), "CamStream");
+            if (!d.exists() && !d.mkdirs()) return false;
+            File probe = new File(d, ".probe");
+            FileWriter w = new FileWriter(probe);
+            try {
+                w.write("1");
+                w.flush();
+            } finally {
+                try { w.close(); } catch (Throwable ignored) {}
+            }
+            probe.delete();
+            return true;
         } catch (Throwable t) {
             return false;
         }
