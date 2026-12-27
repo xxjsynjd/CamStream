@@ -307,8 +307,9 @@ export class HttpServer {
     }
     if (route === '/api/tls') {
       const fp: string = await Tls.fingerprint();
+      const spki: string = await Tls.spkiBase64();
       await this.sendJson(c, '{"ok":' + (fp.length > 0 ? 'true' : 'false') + ',"port":' + Tls.PORT
-        + ',"sha256":"' + fp + '"}');
+        + ',"sha256":"' + fp + '"' + (spki.length > 0 ? ',"spki":"' + spki + '"' : '') + '}');
       return;
     }
     if (route === '/api/manifest') {

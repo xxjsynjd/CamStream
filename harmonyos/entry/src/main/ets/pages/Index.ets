@@ -75,7 +75,7 @@ struct Index {
       Rules.init(ctx);
       await Acl.init(ctx);
       Frames.init(ctx);
-      Tls.init(ctx);
+      await Tls.init(ctx);
       this.ready = true;
       this.log('安全链已就绪（manifest/配对/规则/授权）');
     } catch (e) {
