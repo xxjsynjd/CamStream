@@ -574,11 +574,14 @@ public final class Updater {
     /* ——— 先试 Shizuku 静默装（免 root），不行再弹系统安装器 ——— */
 
     private static final int REQ_SHZ = 4601;
+    private static final String SHZ_PKG = "moe.shizuku.privileged.api";
     private static java.lang.ref.WeakReference<Activity> ACT_REF;
     private static boolean SHZ_LISTENER;
+    private static boolean SHZ_WAITING;
 
     private static void install(final Activity act, File apk) {
         if (tryShizuku(act, apk)) return;
+        if (awaitShizuku(act, apk)) return;
         openInstaller(act, apk);
     }
 
@@ -589,16 +592,20 @@ public final class Updater {
         try {
             return tryShizukuInner(act, apk);
         } catch (Throwable t) {
+            DiagLog.log("Shizuku：入口异常 " + t);
             return false;
         }
     }
 
     private static boolean tryShizukuInner(final Activity act, File apk) {
         try {
-            if (!rikka.shizuku.Shizuku.pingBinder()) return false;
+            boolean ping = rikka.shizuku.Shizuku.pingBinder();
+            DiagLog.log("Shizuku：pingBinder=" + ping + "，SDK=" + android.os.Build.VERSION.SDK_INT);
+            if (!ping) return false;
             ACT_REF = new java.lang.ref.WeakReference<Activity>(act);
-            if (rikka.shizuku.Shizuku.checkSelfPermission()
-                    != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            int perm = rikka.shizuku.Shizuku.checkSelfPermission();
+            DiagLog.log("Shizuku：checkSelfPermission=" + perm);
+            if (perm != android.content.pm.PackageManager.PERMISSION_GRANTED) {
                 PENDING = apk;
                 addShzListener();
                 rikka.shizuku.Shizuku.requestPermission(REQ_SHZ);
@@ -607,8 +614,66 @@ public final class Updater {
             }
             return shzInstall(act, apk);
         } catch (Throwable t) {
+            DiagLog.log("Shizuku：检查异常 " + t);
             return false;
         }
+    }
+
+    /**
+     * Shizuku 装着但还没连上（服务没起、或 binder 还没送到）时，等一小会儿再试，
+     * 别一上来就判死刑直接甩给系统安装器。
+     */
+    private static boolean awaitShizuku(final Activity act, final File apk) {
+        try {
+            act.getPackageManager().getPackageInfo(SHZ_PKG, 0);
+        } catch (Throwable t) {
+            DiagLog.log("Shizuku：设备上没有装 Shizuku，直接走系统安装器");
+            return false;
+        }
+        if (SHZ_WAITING) return true;
+        SHZ_WAITING = true;
+        PENDING = apk;
+        ACT_REF = new java.lang.ref.WeakReference<Activity>(act);
+        final Activity a = act;
+        final Handler ui = new Handler(Looper.getMainLooper());
+        final Runnable timeout = new Runnable() {
+            public void run() {
+                if (!SHZ_WAITING) return;
+                SHZ_WAITING = false;
+                File f = PENDING;
+                PENDING = null;
+                DiagLog.log("Shizuku：等 binder 超时（装着呢，但服务没连上）");
+                if (f != null && f.exists()) {
+                    Toast.makeText(a, L.t("shzNoBinder"), Toast.LENGTH_LONG).show();
+                    openInstaller(a, f);
+                }
+            }
+        };
+        try {
+            rikka.shizuku.Shizuku.addBinderReceivedListenerSticky(
+                    new rikka.shizuku.Shizuku.OnBinderReceivedListener() {
+                        public void onBinderReceived() {
+                            ui.post(new Runnable() {
+                                public void run() {
+                                    if (!SHZ_WAITING) return;
+                                    SHZ_WAITING = false;
+                                    ui.removeCallbacks(timeout);
+                                    File f = PENDING;
+                                    PENDING = null;
+                                    DiagLog.log("Shizuku：binder 到了，接着静默安装");
+                                    if (f != null && f.exists()) install(a, f);
+                                }
+                            });
+                        }
+                    });
+        } catch (Throwable t) {
+            DiagLog.log("Shizuku：注册 binder 监听失败 " + t);
+            SHZ_WAITING = false;
+            return false;
+        }
+        ui.postDelayed(timeout, 6000);
+        Toast.makeText(act, L.t("shzConnecting"), Toast.LENGTH_SHORT).show();
+        return true;
     }
 
     private static void addShzListener() {
@@ -622,6 +687,7 @@ public final class Updater {
                             File f = PENDING;
                             if (a == null || f == null || !f.exists()) return;
                             PENDING = null;
+                            DiagLog.log("Shizuku：授权结果 " + grantResult);
                             if (grantResult == android.content.pm.PackageManager.PERMISSION_GRANTED) {
                                 install(a, f);
                             } else {
@@ -631,39 +697,68 @@ public final class Updater {
                         }
                     });
             SHZ_LISTENER = true;
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            DiagLog.log("Shizuku：注册授权回调失败 " + t);
         }
     }
 
-    /** 复制到公共 Download（shell 读得到）后执行 pm install */
+    /**
+     * 静默安装：把 APK 从 stdin 直接喂给 shell 里的 cat，落 /data/local/tmp 后再 pm install。
+     * 这样完全不碰 /sdcard，不需要任何存储权限（用公共 Download 是会写不进去的）。
+     */
     private static boolean shzInstall(final Activity act, final File apk) {
-        final File pub = new File(Environment.getExternalStoragePublicDirectory(
-                Environment.DIRECTORY_DOWNLOADS), apk.getName());
-        if (!pub.exists() || pub.length() != apk.length()) {
-            if (!copyFile(apk, pub)) return false;
-        }
         Toast.makeText(act, L.t("shzInstalling"), Toast.LENGTH_SHORT).show();
         final Handler ui = new Handler(Looper.getMainLooper());
         final Activity a = act;
         new Thread(new Runnable() {
             public void run() {
                 int code = -1;
+                String out = "";
                 try {
                     android.os.IBinder b = rikka.shizuku.Shizuku.getBinder();
-                    if (b != null) {
+                    if (b == null) {
+                        DiagLog.log("Shizuku：getBinder() 是空的，改走系统安装器");
+                    } else {
                         moe.shizuku.server.IShizukuService svc =
                                 moe.shizuku.server.IShizukuService.Stub.asInterface(b);
+                        String remote = "/data/local/tmp/camstream_update.apk";
+                        String script = "cat > " + remote + " && pm install -r " + remote
+                                + " && echo CAMSTREAM_INSTALL_OK";
                         moe.shizuku.server.IRemoteProcess rp = svc.newProcess(
-                                new String[]{"pm", "install", "-r", pub.getAbsolutePath()},
-                                null, null);
-                        if (rp != null) code = rp.waitFor();
+                                new String[]{"sh", "-c", script}, null, null);
+                        if (rp == null) {
+                            DiagLog.log("Shizuku：newProcess 返回空");
+                        } else {
+                            android.os.ParcelFileDescriptor pfd = rp.getOutputStream();
+                            java.io.FileInputStream fi = new java.io.FileInputStream(apk);
+                            java.io.FileOutputStream fo =
+                                    new java.io.FileOutputStream(pfd.getFileDescriptor());
+                            byte[] buf = new byte[64 * 1024];
+                            int n;
+                            long total = 0;
+                            while ((n = fi.read(buf)) > 0) {
+                                fo.write(buf, 0, n);
+                                total += n;
+                            }
+                            fi.close();
+                            fo.flush();
+                            fo.close();
+                            try { pfd.close(); } catch (Throwable ignored) { }
+                            DiagLog.log("Shizuku：已喂入 " + total + " 字节，等 pm install");
+                            out = drain(rp);
+                            code = rp.waitFor();
+                            DiagLog.log("Shizuku：pm install 退出码 " + code + "，输出「" + out + "」");
+                        }
                     }
-                } catch (Throwable ignored) {
+                } catch (Throwable t) {
+                    DiagLog.log("Shizuku：安装异常 " + t);
                 }
                 final int fc = code;
+                final boolean ok = fc == 0 && (out.length() == 0 || out.contains("Success")
+                        || out.contains("CAMSTREAM_INSTALL_OK"));
                 ui.post(new Runnable() {
                     public void run() {
-                        if (fc == 0) {
+                        if (ok) {
                             Toast.makeText(a, L.t("shzDone"), Toast.LENGTH_LONG).show();
                         } else {
                             Toast.makeText(a, L.t("shzFail"), Toast.LENGTH_LONG).show();
@@ -676,21 +771,23 @@ public final class Updater {
         return true;
     }
 
-    private static boolean copyFile(File src, File dst) {
+    /** 读远端子进程 stdout，最多留 4000 字符用于日志 */
+    private static String drain(moe.shizuku.server.IRemoteProcess rp) {
+        StringBuilder sb = new StringBuilder();
         try {
-            File dir = dst.getParentFile();
-            if (dir != null && !dir.exists()) dir.mkdirs();
-            java.io.FileInputStream fi = new java.io.FileInputStream(src);
-            java.io.FileOutputStream fo = new java.io.FileOutputStream(dst);
-            byte[] b = new byte[64 * 1024];
+            android.os.ParcelFileDescriptor p = rp.getInputStream();
+            java.io.FileInputStream in = new java.io.FileInputStream(p.getFileDescriptor());
+            byte[] buf = new byte[4096];
             int n;
-            while ((n = fi.read(b)) > 0) fo.write(b, 0, n);
-            fi.close();
-            fo.close();
-            return dst.length() == src.length();
-        } catch (Exception e) {
-            return false;
+            while ((n = in.read(buf)) > 0) {
+                sb.append(new String(buf, 0, n, "UTF-8"));
+                if (sb.length() > 4000) break;
+            }
+            in.close();
+            try { p.close(); } catch (Throwable ignored) { }
+        } catch (Throwable ignored) {
         }
+        return sb.toString().trim();
     }
 
     /** 拉起系统安装器；没给「安装未知应用」就先跳设置页 */
