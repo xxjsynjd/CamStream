@@ -183,14 +183,6 @@ public class HttpServer {
      * 站点规则 ALLOW 直接放、DENY 直接拒，其余交给 AuthPrompt 问用户（弹授权框）。
      * 关键点：清单（X-Cam-Manifest）是客户端自己写的一段 XML，谁都能造，绝不能单独当凭据。
      */
-    private boolean deviceAllowed(Socket s, String ip, String ua, String appId) {
-        if (isLoopback(ip)) return true;
-        int rule = Rules.evaluate(Rules.IN, ip, s.getLocalPort(), ua);
-        if (rule == Rules.DENY) return false;
-        if (rule == Rules.ALLOW) return true;
-        return AuthPrompt.decide(host.context(), ip, ua, appId) == Acl.ALLOW;
-    }
-
     private boolean isLoopback(String ip) {
         return "127.0.0.1".equals(ip) || "::1".equals(ip) || "0:0:0:0:0:0:0:1".equals(ip)
                 || (ip != null && ip.startsWith("127."));
@@ -490,10 +482,13 @@ public class HttpServer {
                             "{\"error\":\"manifest required\"}".getBytes("UTF-8"), true);
                     return;
                 }
-                /* 清单可以伪造，所以音频必须再过一遍设备授权：和 /video 同一条线 */
-                if (!deviceAllowed(s, ip, ua, appId)) {
-                    DiagLog.log("音频流被拒（设备未授权）：" + ip + " " + ua);
-                    denyJson(s, "device not authorized");
+                /* 清单本身可伪造，所以还要一条真凭据：口令 / 网页令牌 / 已配对签名。
+                   这里故意不走权限表（Acl）——音频是只读流，不该在权限界面里占客户端条目，
+                   也不该为听个声音弹一次授权框 */
+                if (!operatorAuthorized(ip, webTok, camPass, appId,
+                        "/api/audio", sigHeader)) {
+                    DiagLog.log("音频流被拒（无口令/令牌/签名）：" + ip + " " + ua);
+                    denyJson(s, "pass or signature required");
                     return;
                 }
                 OutputStream aout = s.getOutputStream();
@@ -523,9 +518,10 @@ public class HttpServer {
                     denyJson(s, "manifest required");
                     return;
                 }
-                if (!deviceAllowed(s, ip, ua, appId)) {
-                    DiagLog.log("麦克风流被拒（设备未授权）：" + ip + " " + ua);
-                    denyJson(s, "device not authorized");
+                if (!operatorAuthorized(ip, webTok, camPass, appId,
+                        "/api/mic", sigHeader)) {
+                    DiagLog.log("麦克风流被拒（无口令/令牌/签名）：" + ip + " " + ua);
+                    denyJson(s, "pass or signature required");
                     return;
                 }
                 OutputStream mout = s.getOutputStream();
