@@ -20,6 +20,7 @@ public class HeadlessActivity extends Activity {
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        Secure.apply(this);
 
         int uid = getLaunchedFromUid();
         boolean ok;

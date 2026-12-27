@@ -24,6 +24,7 @@ public class PickFolderActivity extends Activity {
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
+        Secure.apply(this);
         String t = getIntent() == null ? null : getIntent().getStringExtra("target");
         if ("player".equals(t)) target = "player";
         DiagLog.log("打开文件夹选择器（" + target + "）");

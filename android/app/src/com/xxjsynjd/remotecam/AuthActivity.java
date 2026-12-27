@@ -42,6 +42,7 @@ public class AuthActivity extends Activity {
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        Secure.apply(this);
 
         key = getIntent() == null ? null : getIntent().getStringExtra(EXTRA_KEY);
         String ip = getIntent() == null ? "?" : getIntent().getStringExtra(EXTRA_IP);

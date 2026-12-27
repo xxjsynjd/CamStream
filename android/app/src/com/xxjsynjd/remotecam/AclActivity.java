@@ -22,6 +22,7 @@ public class AclActivity extends Activity {
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        Secure.apply(this);
         Acl.init(this);
 
         int pad = (int) (getResources().getDisplayMetrics().density * 16);

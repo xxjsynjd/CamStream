@@ -50,6 +50,7 @@ public class PickMediaActivity extends Activity {
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
+        Secure.apply(this);
         mode = getIntent() == null ? "song" : getIntent().getStringExtra(EXT_MODE);
         if (!"folder".equals(mode)) mode = "song";
         String st = getIntent() == null ? null : getIntent().getStringExtra(EXT_START);

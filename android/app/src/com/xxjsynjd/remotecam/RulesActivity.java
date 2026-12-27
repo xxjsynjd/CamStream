@@ -37,6 +37,7 @@ public class RulesActivity extends Activity {
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        Secure.apply(this);
         Rules.init(this);
         setTitle(L.t("rulesTitle"));
 
