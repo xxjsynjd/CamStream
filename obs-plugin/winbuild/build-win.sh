@@ -13,17 +13,18 @@ cd "$(dirname "$0")"
 OBS_SRC=${OBS_SRC:-$HOME/obs-studio}
 OBS_CFG=${OBS_CFG:-$HOME/obs-build/config}
 JPEG=${JPEG:-$HOME/jpegt/mingw64}
+MBEDTLS=${MBEDTLS:-$HOME/mbedtls-win}   # Windows 版 mbedTLS：include/ + libmbedtls_all.a
 CC=x86_64-w64-mingw32-gcc
 DLLTOOL=x86_64-w64-mingw32-dlltool
 STRIP=x86_64-w64-mingw32-strip
 
 $CC -c -O2 ../remote-camera.c -o rc.o \
-    -I"$OBS_SRC/libobs" -I"$OBS_CFG" -I"$JPEG/include"
+    -I"$OBS_SRC/libobs" -I"$OBS_CFG" -I"$JPEG/include" -I"$MBEDTLS/include"
 
 $DLLTOOL -m i386:x86-64 -d obs.def -l libobs.a -D obs.dll
 
-$CC -shared -o remote-camera.dll rc.o libobs.a "$JPEG/lib/libjpeg.a" \
-    -static -lpthread -lws2_32 \
+$CC -shared -o remote-camera.dll rc.o libobs.a "$JPEG/lib/libjpeg.a" "$MBEDTLS/libmbedtls_all.a" \
+    -static -lpthread -lws2_32 -lbcrypt \
     -Wl,--exclude-all-symbols module.def
 
 $STRIP --strip-unneeded remote-camera.dll
