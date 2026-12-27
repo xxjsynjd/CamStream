@@ -328,6 +328,9 @@ public final class L {
         M.put("termuxInstallPrompt", new String[]{"请在系统安装界面点「安装」，装完会自动继续初始化","Tap Install in the system installer — initialization continues automatically",null,null,null,null,null,null});
         M.put("termuxAllowInstall", new String[]{"需要先允许本应用安装应用，请打开开关后回来再点一次","Allow this app to install packages first, then come back and tap again",null,null,null,null,null,null});
         M.put("termuxWorking", new String[]{"正在和 Termux 通信…","Talking to Termux…",null,null,null,null,null,null});
+        M.put("about", new String[]{"关于","About",null,null,null,null,null,null});
+        M.put("aboutVer", new String[]{"版本 %1$s（versionCode %2$d）","Version %1$s (versionCode %2$d)",null,null,null,null,null,null});
+        M.put("aboutPkg", new String[]{"包名 %1$s","Package %1$s",null,null,null,null,null,null});
         M.put("settings", new String[]{"设置","Settings",null,null,null,null,null,null});
         M.put("storage", new String[]{"存储","Storage",null,null,null,null,null,null});
         M.put("back", new String[]{"\u2039 返回","\u2039 Back",null,null,null,null,null,null});

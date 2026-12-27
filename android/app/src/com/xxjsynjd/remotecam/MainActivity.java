@@ -1522,22 +1522,24 @@ public class MainActivity extends Activity {
                 }, null);
     }
 
-    /**
-     * 设置页：右上角 ⋮ → 设置。现在是「存储」一组，放清理装过的安装包。
-     * 全屏替换掉主界面，左上角返回用 recreate() 把主界面重搭回来。
-     */
-    private void showSettings() {
-        float dp = getResources().getDisplayMetrics().density;
-        int pad = (int) (dp * 16);
+    /* ⋮ → 设置：左边类别列表、右边具体项目（OBS 那套左右分栏） */
+    private LinearLayout settingsContent;
+    private TextView[] settingsTabs;
+    private int settingsCat;
 
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(pad, pad, pad, pad);
-        root.setBackgroundColor(PanelKit.BG_ROOT);
+    /** 设置页：右上角 ⋮ → 设置。左栏选类别，右栏出对应内容；返回用 recreate() 把主界面重搭回来 */
+    private void showSettings() {
+        final float dp = getResources().getDisplayMetrics().density;
+        final int pad = (int) (dp * 16);
+
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setBackgroundColor(PanelKit.BG_ROOT);
 
         LinearLayout head = new LinearLayout(this);
         head.setOrientation(LinearLayout.HORIZONTAL);
         head.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        head.setPadding(pad, pad, pad, (int) (dp * 8));
 
         Button back = new Button(this);
         back.setText(L.t("back"));
@@ -1553,36 +1555,130 @@ public class MainActivity extends Activity {
         title.setPadding(pad, 0, 0, 0);
         head.addView(title, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        root.addView(head);
+        page.addView(head);
 
-        TextView sec = new TextView(this);
-        sec.setText(L.t("storage"));
-        sec.setTextColor(Color.parseColor("#9AA3B2"));
-        sec.setTextSize(13);
-        sec.setPadding(0, pad, 0, pad / 2);
-        root.addView(sec);
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.HORIZONTAL);
+
+        LinearLayout rail = new LinearLayout(this);
+        rail.setOrientation(LinearLayout.VERTICAL);
+        rail.setBackgroundColor(PanelKit.GREY6);
+        rail.setPadding(0, (int) (dp * 6), 0, (int) (dp * 6));
+        body.addView(rail, new LinearLayout.LayoutParams((int) (dp * 128),
+                LinearLayout.LayoutParams.MATCH_PARENT));
+
+        final String[] cats = { L.t("storage"), L.t("about") };
+        settingsTabs = new TextView[cats.length];
+        for (int i = 0; i < cats.length; i++) {
+            TextView tv = new TextView(this);
+            tv.setText(cats[i]);
+            tv.setTextSize(13);
+            tv.setTextColor(PanelKit.TEXT_MUTED);
+            tv.setPadding((int) (dp * 14), (int) (dp * 11), (int) (dp * 10), (int) (dp * 11));
+            tv.setClickable(true);
+            final int idx = i;
+            tv.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) { fillSettingsCat(idx); }
+            });
+            rail.addView(tv, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT));
+            settingsTabs[i] = tv;
+        }
+
+        android.widget.ScrollView right = new android.widget.ScrollView(this);
+        right.setBackgroundColor(PanelKit.BG_ROOT);
+        right.setFillViewport(true);
+        settingsContent = new LinearLayout(this);
+        settingsContent.setOrientation(LinearLayout.VERTICAL);
+        settingsContent.setPadding((int) (dp * 20), (int) (dp * 6), pad, pad);
+        right.addView(settingsContent);
+        body.addView(right, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.MATCH_PARENT, 1f));
+
+        page.addView(body, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        PanelKit.themeAll(page, dp);
+        setContentView(page);
+        fillSettingsCat(settingsCat);
+    }
+
+    /** 切换右栏内容：选中项按 OBS 的 QListWidget::item 出蓝底 + 浅蓝描边 */
+    private void fillSettingsCat(int idx) {
+        if (settingsContent == null || settingsTabs == null) return;
+        settingsCat = idx;
+        final float dp = getResources().getDisplayMetrics().density;
+        settingsContent.removeAllViews();
+        for (int i = 0; i < settingsTabs.length; i++) {
+            boolean on = (i == idx);
+            settingsTabs[i].setBackground(PanelKit.itemBg(on, dp, PanelKit.GREY6));
+            settingsTabs[i].setTextColor(on ? PanelKit.TEXT : PanelKit.TEXT_MUTED);
+        }
+        if (idx == 0) fillStoragePane(settingsContent);
+        else fillAboutPane(settingsContent);
+    }
+
+    /** 存储：清理装过的安装包 */
+    private void fillStoragePane(LinearLayout box) {
+        final float dp = getResources().getDisplayMetrics().density;
+        int pad = (int) (dp * 16);
+        box.addView(PanelKit.sectionLabel(this, L.t("storage")));
 
         TextView desc = new TextView(this);
         desc.setText(L.t("cleanupApkDesc"));
         desc.setTextColor(Color.parseColor("#6B7280"));
         desc.setTextSize(12);
         desc.setLineSpacing(4, 1);
-        desc.setPadding(0, 0, 0, pad);
-        root.addView(desc);
+        desc.setPadding(0, (int) (dp * 8), 0, pad);
+        box.addView(desc);
 
         Button cleanApkBtn = new Button(this);
         cleanApkBtn.setText(L.t("cleanupApk"));
+        PanelKit.obsButton(cleanApkBtn, dp);
         cleanApkBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { doCleanupApks(); }
         });
-        root.addView(cleanApkBtn);
+        box.addView(cleanApkBtn);
+    }
 
-        android.widget.ScrollView sv = new android.widget.ScrollView(this);
-        sv.setBackgroundColor(Color.parseColor("#111318"));
-        sv.setFillViewport(true);
-        sv.addView(root);
-        PanelKit.themeAll(root, dp);
-        setContentView(sv);
+    /** 关于：版本、包名、隐私政策 */
+    private void fillAboutPane(LinearLayout box) {
+        final float dp = getResources().getDisplayMetrics().density;
+        int pad = (int) (dp * 16);
+        box.addView(PanelKit.sectionLabel(this, L.t("about")));
+
+        String verName = "-";
+        int verCode = 0;
+        try {
+            android.content.pm.PackageInfo pi =
+                    getPackageManager().getPackageInfo(getPackageName(), 0);
+            verName = pi.versionName == null ? "-" : pi.versionName;
+            verCode = Build.VERSION.SDK_INT >= 28
+                    ? (int) pi.getLongVersionCode() : pi.versionCode;
+        } catch (Throwable ignored) { }
+
+        TextView v = new TextView(this);
+        v.setText(String.format(L.t("aboutVer"), verName, verCode));
+        v.setTextColor(PanelKit.TEXT);
+        v.setTextSize(14);
+        v.setPadding(0, (int) (dp * 8), 0, (int) (dp * 4));
+        box.addView(v);
+
+        TextView pkg = new TextView(this);
+        pkg.setText(String.format(L.t("aboutPkg"), getPackageName()));
+        pkg.setTextColor(Color.parseColor("#6B7280"));
+        pkg.setTextSize(12);
+        pkg.setPadding(0, 0, 0, pad);
+        box.addView(pkg);
+
+        Button priv = new Button(this);
+        priv.setText(L.t("privacyPolicy"));
+        PanelKit.obsButton(priv, dp);
+        priv.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { Privacy.openUrl(MainActivity.this); }
+        });
+        box.addView(priv);
     }
 
     /** 选样式表：OBS 的 .qss 和主题 .obt 都是纯文本，类型索性全开 */
