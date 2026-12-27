@@ -6,6 +6,9 @@ import android.os.ParcelFileDescriptor;
 
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.Socket;
 import java.net.InetAddress;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
@@ -13,15 +16,12 @@ import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
 
-import javax.net.ssl.SSLEngine;
-import javax.net.ssl.SSLEngineResult;
-import javax.net.ssl.SSLException;
 
 /**
  * 最小 VPN + 用户态 TCP + TLS 中间人。
  *
  * 为什么非要有 TCP 栈：VpnService 只给一个 tun 设备，里面流的是 IP 包。
- * 想在上面拦 TLS，就得自己把 IP/TCP 拆开、握手、维护序号，再把载荷喂给 SSLEngine。
+ * TLS 本身交给本地 SSLServerSocket，这里只做 IP/TCP 的拆解和字节搬运。
  * 这一版只实现够用的一条：目标 IP + 目标端口，不处理分片、不做拥塞控制，
  * 但会正确处理 SYN 重传、乱序丢弃、FIN 收尾——局域网里测 TLS 够了。
  */
@@ -54,6 +54,8 @@ public class MitmVpnService extends VpnService implements Runnable {
     private long lastStat;
 
     private final Map<Integer, Conn> conns = new HashMap<Integer, Conn>();
+    private LocalTls localTls;
+    private int localTlsPort = -1;
 
     // 双闸门：并发会话数 + 每秒新建数。任何回环/风暴都会在第一秒被掐住
     private static final int MAX_CONN = 24;
@@ -123,6 +125,16 @@ public class MitmVpnService extends VpnService implements Runnable {
                 return;
             }
             Logx.ok("tun 已建立 fd=" + tun.getFd());
+            // TLS 交给标准 SSLServerSocket，手写 TCP 只搬字节
+            localTls = new LocalTls(this, mode, int2ip(netIp), targetPort);
+            try {
+                localTlsPort = localTls.start();
+            } catch (Throwable t) {
+                Logx.e("本地 TLS 端点启动失败：" + t);
+                stopSelf();
+                return;
+            }
+
             in = new FileInputStream(tun.getFileDescriptor()).getChannel();
             out = new FileOutputStream(tun.getFileDescriptor()).getChannel();
             running = true;
@@ -170,8 +182,10 @@ public class MitmVpnService extends VpnService implements Runnable {
 
     private void stopMitm() {
         running = false;
+        if (localTls != null) { localTls.stop(); localTls = null; }
         try { if (tun != null) tun.close(); } catch (Throwable ignored) {}
         tun = null;
+        for (Conn c : new java.util.ArrayList<Conn>(conns.values())) c.close();
         conns.clear();
         Logx.i("MITM 已停止");
     }
@@ -268,8 +282,8 @@ public class MitmVpnService extends VpnService implements Runnable {
             c.key = (int) key;
             c.rcvNxt = (seq + 1) & 0xffffffffL;
             c.sndNxt = (int) (System.nanoTime() & 0x7fffffff);
-            if (c.tls == null) {
-                Logx.e("证书没装配好，直接 RST，别让客户端等握手超时");
+            if (localTlsPort <= 0) {
+                Logx.e("本地 TLS 端点没起来，直接 RST");
                 sendTcp(c, RST | ACK, null);
                 stat();
                 return;
@@ -279,7 +293,7 @@ public class MitmVpnService extends VpnService implements Runnable {
             Logx.i("SYN 命中 → " + int2ip(dstIp) + ":" + dport
                     + "（来自 " + int2ip(srcIp) + ":" + sport + "）");
             sendTcp(c, SYN | ACK, null);
-            if (mode == MODE_RELAY) c.startRelay(this);
+            c.connectLocal(this);
             stat();
             return;
         }
@@ -310,12 +324,13 @@ public class MitmVpnService extends VpnService implements Runnable {
             }
             c.rcvNxt = (c.rcvNxt + payloadLen) & 0xffffffffL;
             cData++;
-            c.onTlsData(payload, this);
+            c.pushUp(payload);
         }
 
         if ((flags & FIN) != 0) {
             c.rcvNxt = (c.rcvNxt + 1) & 0xffffffffL;
             sendTcp(c, FIN | ACK, null);
+            c.close();
             conns.remove((int) key);
             Logx.i("会话结束（FIN）" + int2ip(dstIp) + ":" + dport);
         }
@@ -335,9 +350,8 @@ public class MitmVpnService extends VpnService implements Runnable {
     /**
      * 发一个 TCP 段。超过 MSS 自动拆包。
      *
-     * 这一步不能省：SSLEngine 一次 wrap 会把 ServerHello + Certificate +
-     * CertificateVerify + Finished 全吐出来，通常 1.5KB 以上。塞进单个 IP 包就超过
-     * MTU，内核会直接丢掉——表现就是客户端一直等 ServerHello，直到 Read timed out。
+     * 超过 MSS 必须拆：写进 tun 的包一旦超过 MTU 就会被内核丢弃，客户端只会看到
+     * 数据缺一截，表现为握手或响应卡死。
      */
     void sendTcp(Conn c, int flags, byte[] payload) {
         int len = payload == null ? 0 : payload.length;
@@ -396,293 +410,88 @@ public class MitmVpnService extends VpnService implements Runnable {
 
     /* ------------------------------------------------------------------ 会话 */
 
+    /**
+     * 一条被劫持的 TCP 连接。
+     *
+     * 它只做一件事：把客户端发出的字节原样送进本地 TLS 端点，再把端点吐出的字节
+     * 封装成 TCP 段送回去。TLS 握手、分段、重传全部由标准实现和内核负责。
+     */
     class Conn {
         int clientIp;
         int clientPort;
         int dstIp;
         int dstPort;
         int key;
-        long rcvNxt;          // 期望收到的下一个序号
-        int sndNxt;           // 下一个要发的序号
+        long rcvNxt;
+        int sndNxt;
 
-        SSLEngine tls;
-        javax.net.ssl.SSLSocket up;
-        java.io.OutputStream upOut;
-        java.io.InputStream upIn;
-        volatile boolean upReady, upDead, upstreamFailed;
-        boolean hsCounted;
-        int dbg;
-        ByteBuffer netIn;     // 待解密的密文
-        ByteBuffer netOut;    // 待发出的密文
-        ByteBuffer appIn;     // 已解密的应用数据
-        final StringBuilder reqBuf = new StringBuilder();
-        boolean replied;
+        private Socket up;
+        private OutputStream upOut;
+        private volatile boolean upReady, upDead;
 
-        Conn() {
-            try {
-                javax.net.ssl.SSLContext sc = Ssl.factory();
-                if (sc == null) { tls = null; Logx.e("证书未装配好，握手无法进行"); return; }
-                tls = sc.createSSLEngine();
-                tls.setUseClientMode(false);
-                netIn = ByteBuffer.allocate(tls.getSession().getPacketBufferSize() * 2);
-                netOut = ByteBuffer.allocate(tls.getSession().getPacketBufferSize() * 2);
-                appIn = ByteBuffer.allocate(tls.getSession().getApplicationBufferSize() * 2);
-                if (tls == null) Logx.e("建 TLS 引擎失败：SSLContext 为 null，检查 assets/server.p12");
-            } catch (Throwable t) {
-                tls = null;
-                Logx.e("建 TLS 引擎失败：" + t);
-            }
-        }
+        private final java.util.ArrayList<byte[]> upQ = new java.util.ArrayList<byte[]>();
 
-        void onTlsData(byte[] data, MitmVpnService svc) {
-            if (tls == null) return;
-            synchronized (this) {
-            try {
-                netIn.put(data);
-                netIn.flip();
-                for (int guard = 0; guard < 8; guard++) {
-                    SSLEngineResult r = tls.unwrap(netIn, appIn);
-                    if (dbg < 8) {
-                        dbg++;
-                        Logx.i("unwrap st=" + r.getStatus() + " hs=" + r.getHandshakeStatus()
-                                + " 读=" + r.bytesConsumed() + " 出=" + r.bytesProduced()
-                                + " 余=" + netIn.remaining());
-                    }
-                    if (r.getHandshakeStatus()
-                            == javax.net.ssl.SSLEngineResult.HandshakeStatus.FINISHED
-                            && !hsCounted) {
-                        hsCounted = true;
-                        TLS_OK++;
-                        Logx.ok("TLS 握手完成 " + int2ip(dstIp) + ":" + dstPort
-                                + "  客户端接受了这张证书");
-                    }
-                    if (r.getHandshakeStatus()
-                            == javax.net.ssl.SSLEngineResult.HandshakeStatus.NEED_TASK) {
-                        Runnable task;
-                        while ((task = tls.getDelegatedTask()) != null) task.run();
-                    }
-                    pumpHandshake(svc);
-                    if (r.getStatus() == SSLEngineResult.Status.BUFFER_UNDERFLOW) break;
-                    if (r.getStatus() == SSLEngineResult.Status.CLOSED) break;
-                    if (r.bytesConsumed() == 0 && r.bytesProduced() == 0) break;
-                }
-                netIn.compact();
-                drainApp(svc);
-            } catch (SSLException e) {
-                Logx.w("TLS 握手/解密失败（可能客户端拒绝了我们的证书）：" + e.getMessage());
-                tls = null;
-            } catch (Throwable t) {
-                Logx.e("onTlsData：" + t);
-            }
-            }
-        }
-
-        /** 握手产生的密文靠 wrap 空包抽出来（Java 8 的 unwrap 不返回待发数据） */
-        void pumpHandshake(MitmVpnService svc) {
-            try {
-                if (!tls.getHandshakeStatus().equals(
-                        javax.net.ssl.SSLEngineResult.HandshakeStatus.NEED_WRAP)) return;
-                ByteBuffer empty = ByteBuffer.allocate(0);
-                for (int i = 0; i < 16; i++) {
-                    SSLEngineResult r = tls.wrap(empty, netOut);
-                    empty.clear();
-                    if (dbg < 16) {
-                        dbg++;
-                        Logx.i("wrap 出=" + r.bytesProduced() + " st=" + r.getStatus()
-                                + " hs=" + r.getHandshakeStatus());
-                    }
-                    flush(svc);
-                    if (!tls.getHandshakeStatus().equals(
-                            javax.net.ssl.SSLEngineResult.HandshakeStatus.NEED_WRAP)) break;
-                    if (r.bytesProduced() == 0) break;
-                }
-            } catch (Throwable t) {
-                Logx.e("握手发包失败：" + t);
-            }
-        }
-
-        /** 客户端明文入队，绝不阻塞 tun 线程 */
-        final java.util.ArrayList<byte[]> upQ = new java.util.ArrayList<byte[]>();
-
-        void pushUp(byte[] d) {
-            synchronized (upQ) {
-                if (upReady && upOut != null) {
-                    try {
-                        upOut.write(d);
-                        upOut.flush();
-                    } catch (Throwable t) {
-                        Logx.e("写上游失败：" + t);
-                        upDead = true;
-                    }
-                    return;
-                }
-                if (upQ.size() >= 64) upQ.remove(0);
-                upQ.add(d);
-            }
-        }
-
-        /** 真正的中转：protect 绕过 tun 直连真服务器，再把响应加密塞回客户端 */
-        void startRelay(final MitmVpnService svc) {
+        /** 连本机那个 TLS 端点（loopback 不进 tun，无需 protect） */
+        void connectLocal(final MitmVpnService svc) {
             Thread t = new Thread(new Runnable() {
                 @Override public void run() {
-                    String dst = int2ip(dstIp) + ":" + dstPort;
                     try {
-                        javax.net.ssl.SSLContext sc = Ssl.client();
-                        if (sc == null) { upDead = true; return; }
-
-                        // 关键：必须用 SocketChannel。
-                        // new Socket() 在 connect 之前 fd 是 -1，protect() 拿到 -1 必然返回
-                        // false——上一版就是栽在这。SocketChannel.open() 立刻分配真实 fd。
-                        java.nio.channels.SocketChannel ch = java.nio.channels.SocketChannel.open();
-                        java.net.Socket raw = ch.socket();
-                        if (!bypassTun(svc, raw)) {
-                            Logx.e("绕不开 tun（protect/bindSocket 都失败），这条上游会回环，放弃");
-                            try { ch.close(); } catch (Throwable ignored) {}
-                            upDead = true;
-                            return;
-                        }
-                        java.net.InetSocketAddress addr =
-                                new java.net.InetSocketAddress(int2ip(dstIp), dstPort);
-                        ch.configureBlocking(false);
-                        ch.connect(addr);
-                        long deadline = System.currentTimeMillis() + 4000;
-                        while (!ch.finishConnect()) {
-                            if (System.currentTimeMillis() > deadline) {
-                                throw new java.net.SocketTimeoutException("连上游超时 " + dst);
-                            }
-                            Thread.sleep(40);
-                        }
-                        ch.configureBlocking(true);
-                        javax.net.ssl.SSLSocket s = (javax.net.ssl.SSLSocket)
-                                sc.getSocketFactory().createSocket(
-                                        raw, int2ip(dstIp), dstPort, true);
-                        s.setSoTimeout(0);
-                        s.startHandshake();
-                        up = s;
-                        upOut = s.getOutputStream();
-                        upIn = s.getInputStream();
+                        Socket so = new Socket();
+                        so.connect(new java.net.InetSocketAddress(
+                                java.net.InetAddress.getByName("127.0.0.1"),
+                                svc.localTlsPort), 3000);
+                        so.setTcpNoDelay(true);
+                        up = so;
+                        upOut = so.getOutputStream();
                         synchronized (upQ) {
-                            for (int i = 0; i < upQ.size(); i++) {
-                                upOut.write(upQ.get(i));
-                            }
+                            for (int i = 0; i < upQ.size(); i++) upOut.write(upQ.get(i));
                             upQ.clear();
                             upReady = true;
                         }
                         upOut.flush();
-                        Logx.ok("上游已接通 " + dst + "（" + s.getSession().getProtocol() + "）");
+
+                        InputStream in = so.getInputStream();
                         byte[] b = new byte[8192];
                         int n;
-                        while ((n = upIn.read(b)) > 0) {
+                        while ((n = in.read(b)) > 0) {
                             byte[] chunk = new byte[n];
                             System.arraycopy(b, 0, chunk, 0, n);
-                            sendPlain(svc, chunk);
+                            svc.sendTcp(Conn.this, ACK | PSH, chunk);
                         }
-                        Logx.i("上游关闭 " + dst);
-                    } catch (Throwable ex) {
-                        Logx.e("连上游 " + dst + " 失败：" + ex);
-                        upstreamFailed = true;
-                        // 真服务器不可达时降级为假响应：至少能证明 TLS 已被接管
-                        if (!replied && reqBuf.toString().contains("\r\n\r\n")) {
-                            replied = true;
-                            Logx.w("上游不可达，降级为假响应（结论只证明 TLS 被接管，不代表与真服务兼容）");
-                            respond(svc);
-                        }
+                    } catch (Throwable t) {
+                        if (!upDead) Logx.e("本地端点转发失败：" + t);
                     } finally {
                         upDead = true;
                         try { if (up != null) up.close(); } catch (Throwable ignored) {}
-                        try { Thread.sleep(1500); } catch (Throwable ignored) {}
-                        MitmVpnService.this.conns.remove(key);
+                        try { Thread.sleep(1200); } catch (Throwable ignored) {}
+                        svc.conns.remove(key);
                     }
                 }
-            }, "relay-" + dstPort);
+            }, "fwd-" + dstPort);
             t.setDaemon(true);
             t.start();
         }
 
-        /** 上游的明文用我们的证书加密后发回客户端 */
-        void sendPlain(MitmVpnService svc, byte[] plain) {
-            if (tls == null) return;
-            synchronized (this) {
-                try {
-                    ByteBuffer src = ByteBuffer.wrap(plain);
-                    for (int i = 0; i < 16 && src.hasRemaining(); i++) {
-                        tls.wrap(src, netOut);
-                        netOut.flip();
-                        if (netOut.hasRemaining()) {
-                            byte[] o = new byte[netOut.remaining()];
-                            netOut.get(o);
-                            netOut.compact();
-                            svc.sendTcp(this, ACK | PSH, o);
-                        } else {
-                            netOut.compact();
-                        }
+        /** 客户端字节入队，绝不阻塞 tun 线程 */
+        void pushUp(byte[] d) {
+            synchronized (upQ) {
+                if (upReady && upOut != null && !upDead) {
+                    try {
+                        upOut.write(d);
+                        upOut.flush();
+                    } catch (Throwable t) {
+                        upDead = true;
                     }
-                } catch (Throwable t) {
-                    Logx.e("回写客户端失败：" + t);
+                    return;
                 }
+                if (upQ.size() >= 128) upQ.remove(0);
+                upQ.add(d);
             }
         }
 
-        void flush(MitmVpnService svc) {
-            netOut.flip();
-            if (netOut.hasRemaining()) {
-                byte[] b = new byte[netOut.remaining()];
-                netOut.get(b);
-                svc.sendTcp(this, ACK | PSH, b);
-            }
-            netOut.compact();
-        }
-
-        void drainApp(MitmVpnService svc) {
-            appIn.flip();
-            if (!appIn.hasRemaining()) {
-                appIn.compact();
-                return;
-            }
-            byte[] b = new byte[appIn.remaining()];
-            appIn.get(b);
-            appIn.compact();
-            String s = new String(b, java.nio.charset.Charset.forName("UTF-8"));
-            reqBuf.append(s);
-
-            if (mode == MODE_RELAY && !upstreamFailed) {
-                pushUp(b);
-                return;
-            }
-
-            String sofar = reqBuf.toString();
-            if (!replied && sofar.contains("\r\n\r\n")) {
-                replied = true;
-                String firstLine = sofar.split("\r\n")[0];
-                String ua = "";
-                for (String line : sofar.split("\r\n")) {
-                    if (line.toLowerCase(Locale.ROOT).startsWith("user-agent:")) ua = line.trim();
-                }
-                Logx.ok("截获明文请求 → " + firstLine + (ua.isEmpty() ? "" : "  | " + ua));
-                Logx.ok("判定：这张伪造证书被接受了，链路上没有校验");
-                respond(svc);
-            }
-        }
-
-        void respond(MitmVpnService svc) {
-            try {
-                String json = "{\"ok\":true,\"name\":\"CertProbe-MITM\",\"ip\":\"10.9.9.9\","
-                        + "\"port\":" + dstPort + ",\"version\":\"forged\",\"mitm\":true}";
-                byte[] body = json.getBytes("UTF-8");
-                String head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
-                        + "Content-Length: " + body.length + "\r\nConnection: close\r\n\r\n";
-                ByteBuffer src = ByteBuffer.allocate(head.length() + body.length);
-                src.put(head.getBytes("UTF-8"));
-                src.put(body);
-                src.flip();
-                for (int i = 0; i < 8 && src.hasRemaining(); i++) {
-                    tls.wrap(src, netOut);
-                    flush(svc);
-                }
-                Logx.i("已回伪造响应（" + body.length + " 字节）");
-            } catch (Throwable t) {
-                Logx.e("回响应失败：" + t);
-            }
+        void close() {
+            upDead = true;
+            try { if (up != null) up.close(); } catch (Throwable ignored) {}
         }
     }
 
