@@ -55,11 +55,11 @@ CamStream 把你自己设备的摄像头、麦克风画面变成局域网内的�
 
 ## 五、唯一的外发网络连接：更新检查
 
-应用启动时可检查新版本，会向 `https://api.github.com/repos/xxjsynjd/CamStream/releases/latest` 发起一次 HTTPS GET 请求。
+应用启动时可检查新版本，会依次向四个发行版平台各发一次 HTTPS GET：`https://api.github.com/repos/xxjsynjd/CamStream/releases/latest`、`https://gitee.com/api/v5/repos/xxjsynjd01/camstream/releases/latest`、`https://jihulab.com/api/v4/projects/xxjsynjd%2Fcamstream/releases`、`https://gitcode.com/api/v5/repos/xxjsynjd01/camstream/releases/latest`。
 
 - 请求只带固定 `User-Agent: CameraStreamingService`，**不带**设备标识、账号、位置、日志或任何音视频数据。
-- GitHub 作为接收方可能按其自身隐私政策记录请求 IP 等常规访问日志，这部分由 GitHub 处理，我们无法读取也无法关联到你个人。
-- 你可以在「出站规则」里把 `api.github.com:443` 设为**拒绝**，更新检查随即失效，应用其余功能不受影响。
+- 上述平台作为接收方可能按其自身隐私政策记录请求 IP 等常规访问日志，这部分由各平台处理，我们无法读取也无法关联到你个人。
+- 你可以在「出站规则」里把 `api.github.com:443`、`gitee.com:443`、`jihulab.com:443`、`gitcode.com:443` 任一条设为**拒绝**，对应源的检查随即失效，应用其余功能不受影响。
 
 除此之外，应用**没有任何**向互联网发送数据的代码路径。
 

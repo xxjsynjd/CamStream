@@ -54,15 +54,18 @@ None of this is uploaded, synced, or sent to any cloud backup service (unless yo
 
 ## 5. The only outbound connection: update check
 
-On launch the app may check for a newer release by sending one HTTPS GET to
-`https://api.github.com/repos/xxjsynjd/CamStream/releases/latest`.
+On launch the app may check for a newer release by sending one HTTPS GET to each of four hosting platforms:
+`https://api.github.com/repos/xxjsynjd/CamStream/releases/latest`,
+`https://gitee.com/api/v5/repos/xxjsynjd01/camstream/releases/latest`,
+`https://jihulab.com/api/v4/projects/xxjsynjd%2Fcamstream/releases`,
+`https://gitcode.com/api/v5/repos/xxjsynjd01/camstream/releases/latest`.
 
 - The request carries only a fixed `User-Agent: CameraStreamingService`. It contains **no** device identifier,
   account, location, log, or any audio/video data.
-- GitHub, as the recipient, may log the request IP under its own privacy policy. We cannot read those logs and
-  cannot link them to you.
-- You can set `api.github.com:443` to **DENY** in the app's outbound rules; the update check then stops and all
-  other features keep working.
+- Those platforms, as recipients, may log the request IP under their own privacy policies. We cannot read those
+  logs and cannot link them to you.
+- You can set `api.github.com:443`, `gitee.com:443`, `jihulab.com:443` or `gitcode.com:443` to **DENY** in the app's
+  outbound rules; that source's check then stops and all other features keep working.
 
 Beyond this, the app contains **no** code path that sends data to the Internet.
 
