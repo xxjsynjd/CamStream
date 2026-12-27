@@ -1783,14 +1783,13 @@ static void *rc_cam_fetch_thr(void *arg)
 	    is_http) {
 		n = rc_cam_try(host, port, tls, names, ids, RC_CAM_MAX);
 		if (n == 0 && tls) {
-			/* HTTPS 会话在这个服务端上偶尔读不到任何字节（握手成功、
-			   请求也写了，但 12569 那边不吐数据）。设备列表只是元数据，
-			   同一台机器的明文兼容口 12568 能立刻返回，就拿来兜底。 */
+			/* 从前这里会自动退回明文口 12568 拿设备列表。那正是降级攻击
+			   想要的结果：攻击者只要让 HTTPS 读不到数据，就能把客户端挤
+			   到明文链路上去。设备列表只是元数据，不值得为它破一次
+			   pinning。确实想用明文，把地址显式写成 http:// 即可。 */
 			blog(LOG_WARNING,
-			     "[remote-camera] HTTPS 读不到设备列表，改用明文口 %d 兜底",
-			     port == 12569 ? 12568 : port - 1);
-			n = rc_cam_try(host, port == 12569 ? 12568 : port - 1,
-				       false, names, ids, RC_CAM_MAX);
+			     "[remote-camera] HTTPS 读不到设备列表；已启用证书 pinning，"
+			     "拒绝自动退回明文口（确需明文请显式使用 http:// 地址）");
 		}
 	}
 

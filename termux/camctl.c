@@ -36,14 +36,28 @@
 
 #include "page_html.h"   /* unsigned char page_html[]; unsigned int page_html_len; */
 
-#define VERSION "1.6.93"
+#define VERSION "1.6.94"
 
 static int g_app_port = 12569;
 /* 本机 camctl 要连的那台设备：默认本机回环，可用 config --local 指到另一台手机/平板 */
 static char g_host[128] = "127.0.0.1";
 /* 0 = HTTPS（默认，服务端现在主端口就是 TLS）；1 = 明文 http（兼容老服务端/12568） */
 static int g_plain = 0;
-static int g_plain_port = 12568;   /* 明文口：HTTPS 走不通时兜底用 */
+static int g_plain_port = 12568;   /* 明文口：只给显式选择用，不再自动兜底 */
+/* 证书固定（pinning）
+ * 服务端证书是打包在 APP 里的固定自签证书，中间人没有它的私钥，
+ * 所以「认指纹」比「认 CA 链」可靠——自签证书本来也过不了链校验。
+ * 这里存的是 SPKI 的 SHA-256（base64），直接喂给 curl --pinnedpubkey。
+ * 换证书时用环境变量 CAMSTREAM_PIN 覆盖，不必重编。 */
+static const char *g_pin =
+	"sha256///9eY6UKuj2OGdJDzIJWar6Xj5WauTRJQtMYbbSnTdzE=";
+/* HTTPS 连不上时要不要退到明文口。默认 0。
+ * 一旦允许自动降级，攻击者只要把 12569 打掉（丢包/RST），
+ * 客户端就会自己把口令和令牌换成明文发出去。这条路必须由人显式打开。 */
+static int g_allow_plain = 0;
+/* 这一轮里已经因为指纹不符拒过连接：pin_alarm 讲清原因了，
+ * 上层就别再叠一段「①②③ 服务没启动」误导人。 */
+static int g_pin_failed = 0;
 static const int DEF_WEB_PORT = 12570;
 
 /* ------------------------------------------------------------------ 输出 */
@@ -328,8 +342,22 @@ static void dechunk(const char *in, size_t n, char **out, size_t *olen)
 }
 
 
-/* 走 curl 做 HTTPS：服务端主端口是自签 TLS，-k 跳过证书校验，
- * 指纹用 camctl fingerpoint 单独核对（这里只取数据）。 */
+/* 走 curl 做 HTTPS：服务端主端口是自签 TLS，链校验必然过不了，
+ * 所以 -k 关链校验、--pinnedpubkey 认公钥指纹——校验落在同一条连接上，
+ * 不存在「先查一次指纹、再另开一条无校验连接」的空窗。 */
+
+/* 指纹不符是一次「攻击或换证」事件，必须让人看见，且只喊一次免得刷屏。
+ * 走 stderr：有些命令的 stdout 会被脚本直接拿去解析，不能掺话。 */
+static void pin_alarm(void)
+{
+	static int once = 0;
+	if (once) return;
+	once = 1;
+	fprintf(stderr, "证书指纹不符，已拒绝连接（这不是网络问题）\n");
+	fprintf(stderr, "  服务端出示的公钥和内置指纹对不上：要么有人在中间劫持，要么服务端换了证书。\n");
+	fprintf(stderr, "  确认是正常换证，用 CAMSTREAM_PIN='sha256//<新指纹>' 覆盖后再试。\n");
+	fprintf(stderr, "  绝不建议改走明文口——那等于把口令直接交出去。\n");
+}
 
 static int http_req(const char *method, const char *path, const char *body,
 		    char **out, size_t *olen, int timeout_ms);
@@ -1694,9 +1722,13 @@ static int http_req_https(const char *method, const char *path, const char *body
 	char cmd[5000];
 	char hdr[3000];
 	camctl_curl_hdr(path, hdr, sizeof hdr);
+	/* -k 只关掉「证书链」校验（自签证书必然过不了），
+	 * --pinnedpubkey 才是真正的守门人：公钥对不上，curl 直接 exit 90。
+	 * 两者同时用是有效的，已在 curl 7.81/OpenSSL 3 上实测。 */
 	snprintf(cmd, sizeof cmd,
-		 "curl -sk -m %d -X %s%s -o '%s' -w '%%{http_code}'%s "
+		 "curl -s -k --pinnedpubkey '%s' -m %d -X %s%s -o '%s' -w '%%{http_code}'%s "
 		 "'https://%s:%d%s' 2>/dev/null",
+		 g_pin,
 		 timeout_ms / 1000 > 0 ? timeout_ms / 1000 : 2,
 		 method ? method : "GET", bodypart, tf, hdr, g_host, g_app_port, path);
 
@@ -1730,7 +1762,9 @@ static int http_req_https(const char *method, const char *path, const char *body
 	}
 	unlink(tf);
 
-	if (code == 0) return rc == 0 ? -3 : -2;
+	if (rc == 127 || rc == 126) return -3;   /* curl 没装 / 不可执行 */
+	if (rc == 90) return -4;                 /* 指纹不符：中间人或换证书了 */
+	if (code == 0) return -2;                /* 连不上 / 超时 / 拒绝连接 */
 	return code;
 }
 
@@ -1740,8 +1774,11 @@ static int http_req(const char *method, const char *path, const char *body,
 	*out = NULL; *olen = 0;
 	if (!g_plain) {
 		int r = http_req_https(method, path, body, out, olen, timeout_ms);
-		/* -2=- 连不上 / -3=curl 没装或握手失败：换成明文口再试一次 */
+		/* -4=证书指纹不符：这是攻击特征，绝不能再换明文去送死 */
+		if (r == -4) { g_pin_failed = 1; pin_alarm(); return r; }
 		if (r != -2 && r != -3) return r;
+		/* 其余失败默认到此为止。要退明文必须由人显式开 CAMSTREAM_ALLOW_PLAIN */
+		if (!g_allow_plain) return r;
 		int sp = g_app_port;
 		g_plain = 1;
 		/* 先试同端口的明文：APP 的 HTTPS 起不来时会回落成明文，端口不变 */
@@ -1862,10 +1899,12 @@ static int http_alive(void)
 static int need_alive(void)
 {
 	if (http_alive()) return 1;
-	of("%s https://%s:%d 与 http://%s:%d\n", ERC("服务端没响应："), g_host, g_app_port, g_host, g_plain_port);
+	if (g_pin_failed) return 0;   /* 原因已经说过，不再重复 */
+	of("%s https://%s:%d\n", ERC("服务端没响应："), g_host, g_app_port);
 	of("%s\n", DMC("  ① 服务没启动：APP 里点「启动服务」或 camctl startservice"));
-	of("%s\n", DMC("  ② HTTPS 靠 curl：没装就 pkg install curl（装不了就走上面的明文口）"));
+	of("%s\n", DMC("  ② HTTPS 靠 curl：没装就 pkg install curl"));
 	of("%s\n", DMC("  ③ 端口被改过：camctl -P <端口>，或 config --local port <端口>"));
+	of("%s\n", DMC("  ④ 确实只有明文口可用：显式开 CAMSTREAM_ALLOW_PLAIN=1（口令会裸奔，慎用）"));
 	return 0;
 }
 
@@ -4357,6 +4396,31 @@ static int run_cmd(int argc, char **argv)
 int main(int argc, char **argv)
 {
 	int start = 1;
+
+	/* 换证书时不必重编：CAMSTREAM_PIN 直接给新指纹（裸 base64 也认） */
+	{
+		const char *penv = getenv("CAMSTREAM_PIN");
+		if (penv && *penv) {
+			static char pin_env[300];
+			if (!strncmp(penv, "sha256//", 8))
+				snprintf(pin_env, sizeof pin_env, "%s", penv);
+			else
+				snprintf(pin_env, sizeof pin_env, "sha256//%s", penv);
+			g_pin = pin_env;
+		}
+	}
+	{
+		const char *aenv = getenv("CAMSTREAM_ALLOW_PLAIN");
+		if (aenv && *aenv && strcmp(aenv, "0")) g_allow_plain = 1;
+	}
+	/* --allow-plain：显式允许退明文口。从 argv 里摘掉，免得被当成子命令 */
+	for (int i = 1; i < argc; i++) {
+		if (argv[i] && !strcmp(argv[i], "--allow-plain")) {
+			g_allow_plain = 1;
+			for (int j = i; j < argc - 1; j++) argv[j] = argv[j + 1];
+			argc--; i--;
+		}
+	}
 	int port_explicit = 0;
 	/* 先读 config --local 存的远端目标，命令行的 -P 再盖上去 */
 	int tgt = target_load();
