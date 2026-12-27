@@ -1055,8 +1055,14 @@ public class MainActivity extends Activity {
         if (cfg.keepAwake()) {
             getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         }
+        if (cfg.hideFromCapture()) {
+            /* OBS 的 Hide windows from screen capture：安卓这边等价物是 FLAG_SECURE，
+               别的应用抓不到这块画面；副作用是自己也截不了图，所以默认关 */
+            getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+        }
         autoCheckOnStart();
         autoStartIfNeeded();
+        statsOnStartIfNeeded();
     }
 
     private void stopCamService() {
@@ -1082,12 +1088,40 @@ public class MainActivity extends Activity {
                 }, 4000);
     }
 
+    /** 启动时弹一次状态（OBS 的 Open stats dialog on startup） */
+    private void statsOnStartIfNeeded() {
+        if (!cfg.statsOnStart()) return;
+        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
+                new Runnable() {
+                    @Override public void run() {
+                        try {
+                            String s = (CameraServerService.running ? L.t("running") : L.t("notRunning"))
+                                    + "\n" + L.t("consoleUrl") + (HttpServer.tlsOn ? "https" : "http")
+                                    + "://127.0.0.1:" + cfg.port() + "/"
+                                    + "\nTCP " + cfg.port();
+                            new ObsDialog(MainActivity.this)
+                                    .setTitle(L.t("statsTitle"))
+                                    .setMessage(s)
+                                    .setPositiveButton(L.t("ok"), null)
+                                    .show();
+                        } catch (Throwable ignored) { }
+                    }
+                }, 1200);
+    }
+
     /** 打开 APP 就自动开始推流（相机权限没给就不硬来，等用户自己点） */
     private void autoStartIfNeeded() {
         if (!cfg.autoStart() || CameraServerService.running) return;
         if (!CameraServerService.hasCameraPermission(this)) return;
         DiagLog.log("按设置自动开始推流");
         startCamService();
+        /* OBS 的 Minimize to system tray when started：起来之后直接把界面退到后台 */
+        if (cfg.bgOnStart()) {
+            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
+                    new Runnable() {
+                        @Override public void run() { moveTaskToBack(true); }
+                    }, 900);
+        }
     }
 
     private void startCamService() {
@@ -1818,6 +1852,31 @@ public class MainActivity extends Activity {
                     }
                 }, "打开就自动推流");
         box.addView(autoStart);
+
+        box.addView(confirmSwitch(L.t("optStatsOnStart"), gcfg.statsOnStart(), new ConfirmSet() {
+            @Override public void set(boolean on) {
+                new Config(MainActivity.this).setStatsOnStart(on);
+            }
+        }, "启动时显示状态"));
+
+        box.addView(confirmSwitch(L.t("optHideCapture"), gcfg.hideFromCapture(), new ConfirmSet() {
+            @Override public void set(boolean on) {
+                new Config(MainActivity.this).setHideFromCapture(on);
+                try {
+                    if (on) {
+                        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+                    } else {
+                        getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+                    }
+                } catch (Throwable ignored) { }
+            }
+        }, "截屏时隐藏界面"));
+
+        box.addView(confirmSwitch(L.t("optBgOnStart"), gcfg.bgOnStart(), new ConfirmSet() {
+            @Override public void set(boolean on) {
+                new Config(MainActivity.this).setBgOnStart(on);
+            }
+        }, "启动后进后台"));
 
         /* ---- 确认提示：OBS 那几条 warn before … ---- */
         box.addView(PanelKit.sectionLabel(this, L.t("notices")));

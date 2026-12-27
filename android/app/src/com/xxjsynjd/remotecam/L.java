@@ -329,6 +329,10 @@ public final class L {
         M.put("termuxAllowInstall", new String[]{"需要先允许本应用安装应用，请打开开关后回来再点一次","Allow this app to install packages first, then come back and tap again",null,null,null,null,null,null});
         M.put("termuxWorking", new String[]{"正在和 Termux 通信…","Talking to Termux…",null,null,null,null,null,null});
         M.put("quit", new String[]{"退出应用","Quit",null,null,null,null,null,null});
+        M.put("optStatsOnStart", new String[]{"启动时显示一次状态","Open the stats dialog on startup",null,null,null,null,null,null});
+        M.put("optHideCapture", new String[]{"截屏/录屏时隐藏本界面（自己也截不了图）","Hide this window from screen capture (screenshots will be blank)",null,null,null,null,null,null});
+        M.put("optBgOnStart", new String[]{"启动后直接进后台","Minimize to background when started",null,null,null,null,null,null});
+        M.put("statsTitle", new String[]{"状态","Stats",null,null,null,null,null,null});
         M.put("optDevName", new String[]{"设备名称","Device name",null,null,null,null,null,null});
         M.put("devNameHint", new String[]{"显示在标题栏，留空就用默认名","Shown in the title bar; leave empty for the default",null,null,null,null,null,null});
         M.put("optAutoStart", new String[]{"打开应用就自动开始推流","Start streaming when the app opens",null,null,null,null,null,null});

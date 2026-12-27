@@ -86,6 +86,18 @@ public class Config {
     public boolean confirmStop() { return sp.getBoolean("cfm_stop", false); }
     public void setConfirmStop(boolean on) { sp.edit().putBoolean("cfm_stop", on).apply(); }
 
+    /** 启动后直接进后台（对应 OBS 的 Minimize to system tray when started） */
+    public boolean bgOnStart() { return sp.getBoolean("bg_on_start", false); }
+    public void setBgOnStart(boolean on) { sp.edit().putBoolean("bg_on_start", on).apply(); }
+
+    /** 截屏/录屏时隐藏本界面（对应 OBS 的 Hide OBS windows from screen capture） */
+    public boolean hideFromCapture() { return sp.getBoolean("hide_capture", false); }
+    public void setHideFromCapture(boolean on) { sp.edit().putBoolean("hide_capture", on).apply(); }
+
+    /** 启动时弹一次状态（对应 OBS 的 Open stats dialog on startup） */
+    public boolean statsOnStart() { return sp.getBoolean("stats_on_start", false); }
+    public void setStatsOnStart(boolean on) { sp.edit().putBoolean("stats_on_start", on).apply(); }
+
     /** 打开 APP 就自动开始推流 */
     public boolean autoStart() { return sp.getBoolean("autostart", false); }
     public void setAutoStart(boolean on) { sp.edit().putBoolean("autostart", on).apply(); }
