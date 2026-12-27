@@ -411,6 +411,7 @@ public class MitmVpnService extends VpnService implements Runnable {
         java.io.InputStream upIn;
         volatile boolean upReady, upDead, upstreamFailed;
         boolean hsCounted;
+        int dbg;
         ByteBuffer netIn;     // 待解密的密文
         ByteBuffer netOut;    // 待发出的密文
         ByteBuffer appIn;     // 已解密的应用数据
@@ -441,6 +442,12 @@ public class MitmVpnService extends VpnService implements Runnable {
                 netIn.flip();
                 for (int guard = 0; guard < 8; guard++) {
                     SSLEngineResult r = tls.unwrap(netIn, appIn);
+                    if (dbg < 8) {
+                        dbg++;
+                        Logx.i("unwrap st=" + r.getStatus() + " hs=" + r.getHandshakeStatus()
+                                + " 读=" + r.bytesConsumed() + " 出=" + r.bytesProduced()
+                                + " 余=" + netIn.remaining());
+                    }
                     if (r.getHandshakeStatus()
                             == javax.net.ssl.SSLEngineResult.HandshakeStatus.FINISHED
                             && !hsCounted) {
@@ -479,6 +486,11 @@ public class MitmVpnService extends VpnService implements Runnable {
                 for (int i = 0; i < 16; i++) {
                     SSLEngineResult r = tls.wrap(empty, netOut);
                     empty.clear();
+                    if (dbg < 16) {
+                        dbg++;
+                        Logx.i("wrap 出=" + r.bytesProduced() + " st=" + r.getStatus()
+                                + " hs=" + r.getHandshakeStatus());
+                    }
                     flush(svc);
                     if (!tls.getHandshakeStatus().equals(
                             javax.net.ssl.SSLEngineResult.HandshakeStatus.NEED_WRAP)) break;
