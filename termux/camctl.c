@@ -36,7 +36,7 @@
 
 #include "page_html.h"   /* unsigned char page_html[]; unsigned int page_html_len; */
 
-#define VERSION "1.6.94"
+#define VERSION "1.6.95"
 
 static int g_app_port = 12569;
 /* 本机 camctl 要连的那台设备：默认本机回环，可用 config --local 指到另一台手机/平板 */
@@ -398,6 +398,72 @@ static void camctl_cfgdir(char *out, size_t sz)
 {
 	const char *home = getenv("HOME");
 	snprintf(out, sz, "%s/.config/camstream", home ? home : ".");
+}
+
+/* camctl trust 写下的指纹，一台设备一条（证书每机唯一）。
+ * 格式：<host> <sha256//...>，host 不含端口 —— 换端口不影响证书。
+ * 优先于编译期内置的那张（内置常量只是老固定证书的遗留，迟早对不上）。 */
+static int pin_load(void)
+{
+	char dir[512], pth[600], line[400];
+	camctl_cfgdir(dir, sizeof dir);
+	snprintf(pth, sizeof pth, "%s/pin", dir);
+	FILE *f = fopen(pth, "r");
+	if (!f) return 0;
+
+	int got = 0;
+	while (fgets(line, sizeof line, f)) {
+		char h[160], pv[220];
+		if (sscanf(line, "%159s %219s", h, pv) != 2) continue;
+		if (strcmp(h, g_host)) continue;
+		static char buf[240];
+		if (!strncmp(pv, "sha256//", 8))
+			snprintf(buf, sizeof buf, "%s", pv);
+		else
+			snprintf(buf, sizeof buf, "sha256//%s", pv);
+		g_pin = buf;
+		got = 1;
+		break;
+	}
+	fclose(f);
+	return got;
+}
+
+/* 写入（替换同一 host 的旧行，保留其它设备） */
+static int pin_save(const char *host, const char *pinv)
+{
+	char dir[512], pth[600];
+	camctl_cfgdir(dir, sizeof dir);
+	snprintf(pth, sizeof pth, "%s/pin", dir);
+	char cmd[900];
+	snprintf(cmd, sizeof cmd, "mkdir -p '%s' && chmod 700 '%s'", dir, dir);
+	sh_system(cmd);
+
+	static char keep[32][400];
+	int n = 0;
+	FILE *f = fopen(pth, "r");
+	if (f) {
+		while (n < 32 && fgets(keep[n], sizeof keep[n], f)) {
+			char h[160];
+			if (sscanf(keep[n], "%159s", h) == 1 && !strcmp(h, host))
+				continue;          /* 这台设备的旧指纹作废 */
+			n++;
+		}
+		fclose(f);
+	}
+
+	f = fopen(pth, "w");
+	if (!f) return 0;
+	for (int i = 0; i < n; i++) fputs(keep[i], f);
+	if (n) {
+		size_t l = strlen(keep[n - 1]);
+		if (l && keep[n - 1][l - 1] != '\n') fputc('\n', f);
+	}
+	fprintf(f, "%s %s\n", host, pinv);
+	fclose(f);
+	snprintf(cmd, sizeof cmd, "chmod 600 '%s'", pth);
+	sh_system(cmd);
+	return 1;
 }
 
 static void camctl_ensure_files(void)
@@ -3605,6 +3671,7 @@ static const char *CMD_HELP =
 "  config export <文件>         导出当前配置\n"
 "  config import <文件>         从文件导入并下发\n"
 "  pair <配对码>               与 APP 配对，之后读状态 / 改配置都带签名\n"
+"  trust [--yes] [<公钥指纹>]   信任服务端证书（证书每台设备唯一；换机、重签后要重跑）\n"
 "  passwd                      设配置口令（改设置前要输它；--clear 清除）\n"
 "  reset password              重置配置口令（先过系统原生锁屏验证）\n"
 "  network [子命令]              网络设置（入站/出站规则）：不带参进子菜单，带参直接设\n"
@@ -3688,7 +3755,7 @@ static int run_cmd(int argc, char **argv);
 
 /* 白名单子命令 */
 static const char *ALLOW[] = {
-	"status", "config", "pair", "passwd", "password", "reset", "network", "net", "remote", "log", "snap", "url", "update-app", "plugin", "obs", "fingerpoint", "webpass", "loginpass", "wpass", "ident", "device", "devname",
+	"status", "config", "pair", "passwd", "password", "reset", "network", "net", "remote", "log", "snap", "url", "update-app", "plugin", "obs", "fingerpoint", "trust", "webpass", "loginpass", "wpass", "ident", "device", "devname",
 	"startservice", "stopservice", "restartservice",
 	"doctor", "help", "?", "-h", "--help", NULL
 };
@@ -4036,6 +4103,125 @@ static int cmd_fingerpoint(int argc, char **argv)
 	return 0;
 }
 
+/* camctl trust [--yes] [<SPKI base64>]
+ * 证书改成每台设备唯一之后，内置常量必然对不上。这里把「信任哪张证书」
+ * 变成一次显式动作：
+ *   - 不给参数：现场问服务端要证书，算好两种指纹，打印出来让人和 APP 里
+ *     显示的「TLS 证书指纹」逐字核对，确认后才写入。
+ *   - 给 SPKI：直接录入（适合从 APP 设置页复制）。
+ * 指纹存 ~/.config/camstream/pin，之后所有 HTTPS 请求都用它做 --pinnedpubkey。 */
+static int cmd_trust(int argc, char **argv)
+{
+	char dir[512], pth[600];
+	camctl_cfgdir(dir, sizeof dir);
+	snprintf(pth, sizeof pth, "%s/pin", dir);
+
+	int yes = 0, argi = 1;
+	for (; argi < argc; argi++) {
+		if (!strcmp(argv[argi], "-y") || !strcmp(argv[argi], "--yes")) yes = 1;
+		else break;
+	}
+
+	char spki[200] = {0};
+	char certhex[80] = {0};
+
+	if (argi < argc && argv[argi] && *argv[argi]) {
+		/* 手工录入：SPKI 的 base64 是 43~44 个字符。
+		 * 不做这个检查的话，「camctl trust 192.168.0.1」会被当成指纹存进去，
+		 * 之后全线连不上，还查不出原因。 */
+		size_t L = strlen(argv[argi]);
+		if (L < 40 || L > 64) {
+			of("%s\n", ERC("这不是公钥指纹（应为 43~44 个 base64 字符）"));
+			of("%s\n", DMC("  用法：camctl trust          # 现场取证书，核对后写入"));
+			of("%s\n", DMC("        camctl trust <SPKI>   # 从 APP 设置页复制的公钥指纹"));
+			return 1;
+		}
+		snprintf(spki, sizeof spki, "%s", argv[argi]);
+	} else {
+		const char *td = getenv("TMPDIR");
+		if (!td || !*td) td = "/tmp";
+		char tmp[320];
+		snprintf(tmp, sizeof tmp, "%s/camctl-trust.XXXXXX", td);
+		int fd = mkstemp(tmp);
+		if (fd < 0) {
+			of("%s\n", ERC("建不了临时文件"));
+			return 1;
+		}
+		close(fd);
+
+		char cmd[1200];
+		/* 先抓证书。s_client 的 stdout 混着 "depth=/verify" 等噪声，
+		 * 只截 PEM 块，否则后面 openssl x509 会解析成空 */
+		snprintf(cmd, sizeof cmd,
+			 "timeout 10 openssl s_client -connect %s:%d </dev/null 2>/dev/null"
+			 " | awk '/BEGIN CERTIFICATE/,/END CERTIFICATE/' > '%s'",
+			 g_host, g_app_port, tmp);
+		sh_system(cmd);
+
+		/* 1) 整证书 SHA-256：和 APP 里显示的「证书指纹」是同一样东西 */
+		snprintf(cmd, sizeof cmd,
+			 "openssl x509 -in '%s' -outform DER 2>/dev/null"
+			 " | sha256sum | cut -d' ' -f1", tmp);
+		sh_capture(cmd, certhex, sizeof certhex);
+		if (strlen(certhex) >= 64) {
+			certhex[64] = 0;
+			for (int i = 0; i < 64; i++)
+				if (certhex[i] >= 'A' && certhex[i] <= 'F') certhex[i] += 32;
+		} else {
+			certhex[0] = 0;
+		}
+
+		/* 2) 公钥 SPKI 的 SHA-256 base64：curl --pinnedpubkey 认这个 */
+		snprintf(cmd, sizeof cmd,
+			 "openssl x509 -in '%s' -pubkey -noout 2>/dev/null"
+			 " | openssl pkey -pubin -outform DER 2>/dev/null"
+			 " | openssl dgst -sha256 -binary | base64 | tr -d '\\n'", tmp);
+		sh_capture(cmd, spki, sizeof spki);
+		unlink(tmp);
+
+		if (strlen(spki) < 20 || !certhex[0]) {
+			of("%s\n", ERC("拿不到服务端证书：确认 HTTPS 已启动（camctl status 看端口）"));
+			return 1;
+		}
+
+		of("服务端 %s:%d 出示的证书\n", g_host, g_app_port);
+		of("  整证书 SHA-256  %s\n", certhex);
+		of("  公钥 SPKI       %s\n", spki);
+		of("%s\n", DMC("  请和 APP 日志/界面里「TLS 证书指纹」那串逐字比对，必须一致。"));
+
+		if (!yes) {
+			of("确认信任这张证书？[y/N] ");
+			fflush(stdout);
+			char ans[16] = {0};
+			if (!fgets(ans, sizeof ans, stdin) || (ans[0] != 'y' && ans[0] != 'Y')) {
+				of("%s\n", DMC("已取消，没有改动任何东西。"));
+				return 1;
+			}
+		}
+	}
+
+	/* 落盘：按 host 分条，同机重跑覆盖本机那条，不动别的设备 */
+	{
+		char pv[240];
+		if (!strncmp(spki, "sha256//", 8))
+			snprintf(pv, sizeof pv, "%s", spki);
+		else
+			snprintf(pv, sizeof pv, "sha256//%s", spki);
+		if (!pin_save(g_host, pv)) {
+			of("%s\n", ERC("写不了指纹文件："));
+			of("  %s\n", pth);
+			return 1;
+		}
+	}
+
+	of("%s\n", OKC("已信任并保存"));
+	of("  pin=%s\n", pth);
+	of("  设备=%s\n", g_host);
+	of("%s\n", DMC("  之后所有 HTTPS 请求都会校验证张证书；指纹不符会直接拒绝，不会退回明文。"));
+	if (certhex[0]) of("%s\n", DMC("  （整证书指纹见上，日后换证书需要再跑一次 camctl trust）"));
+	return 0;
+}
+
 /* ---- 手机媒体播放器：CLI 两个入口（media = 曲库/选曲，player = 播放控制台） ---- */
 
 /* 读接口：带清单头就够（camctl_sig_headers 自动带） */
@@ -4354,6 +4540,7 @@ static int run_cmd(int argc, char **argv)
 	if (!strcmp(c, "snap")) return cmd_snap(argc, argv);
 	if (!strcmp(c, "url")) return cmd_url(argc, argv);
 	if (!strcmp(c, "fingerpoint")) return cmd_fingerpoint(argc, argv);
+	if (!strcmp(c, "trust")) return cmd_trust(argc, argv);
 	if (!strcmp(c, "update-app")) return cmd_update_app(argc, argv);
 	if (!strcmp(c, "plugin")) return cmd_plugin(argc, argv);
 	if (!strcmp(c, "obs")) return cmd_obs(argc, argv);
@@ -4397,7 +4584,6 @@ int main(int argc, char **argv)
 {
 	int start = 1;
 
-	/* 换证书时不必重编：CAMSTREAM_PIN 直接给新指纹（裸 base64 也认） */
 	{
 		const char *penv = getenv("CAMSTREAM_PIN");
 		if (penv && *penv) {
@@ -4424,6 +4610,9 @@ int main(int argc, char **argv)
 	int port_explicit = 0;
 	/* 先读 config --local 存的远端目标，命令行的 -P 再盖上去 */
 	int tgt = target_load();
+	/* 优先级：CAMSTREAM_PIN 环境变量 > ~/.config/camstream/pin > 内置常量。
+	 * 必须等 target_load 定了 g_host 再读，否则按错误的 host 找指纹。 */
+	pin_load();
 	if (argc > 1 && (!strcmp(argv[1], "-P") || !strcmp(argv[1], "--port"))) {
 		if (argc > 2) { g_app_port = atoi(argv[2]); start = 3; port_explicit = 1; }
 	}
