@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A-B 循环（未设点）：一条时间线，两端各一道浅竖杠 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="16dp" android:height="16dp"
+    android:viewportWidth="16" android:viewportHeight="16">
+    <path android:fillColor="#00000000" android:strokeColor="#FEFEFE"
+        android:strokeWidth="1.4" android:strokeLineCap="round"
+        android:pathData="M2.4,8 L13.6,8" />
+    <path android:fillColor="#00000000" android:strokeColor="#8A8F99"
+        android:strokeWidth="1.4" android:strokeLineCap="round"
+        android:pathData="M4.0,5.4 L4.0,10.6" />
+    <path android:fillColor="#00000000" android:strokeColor="#8A8F99"
+        android:strokeWidth="1.4" android:strokeLineCap="round"
+        android:pathData="M12.0,5.4 L12.0,10.6" />
+</vector>

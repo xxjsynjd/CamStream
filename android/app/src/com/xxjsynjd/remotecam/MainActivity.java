@@ -44,6 +44,8 @@ public class MainActivity extends Activity {
             new java.util.HashMap<Integer, TextView>();
     private android.widget.ImageView playBtn;
     private android.widget.ImageView loopBtn;   /* 循环模式：点一下换一档，图标跟当前档位走 */
+    private android.widget.ImageView abBtn;     /* A-B 区间循环：点三下定 A / 定 B / 取消 */
+    private int abIconState = -1;               /* 已画过的 A-B 状态，避免 tick 里重复设图 */
     private final android.os.Handler ticker = new android.os.Handler(android.os.Looper.getMainLooper());
     private boolean tickOn;
     private boolean userSeeking;
@@ -667,6 +669,49 @@ public class MainActivity extends Activity {
                     }
                 }, tdp);
         plRow.addView(loopBtn, new LinearLayout.LayoutParams(0, (int) (tdp * 44), 1f));
+
+        /* A-B 区间循环：听一段练一段用。点一下记 A，再点记 B 并立刻从 A 重放，
+           第三次点取消。两端各有一道竖杠，定了哪一对一眼能看出来 */
+        abBtn = libIconBtn(R.drawable.ic_obs_loop_ab, L.t("loopAB"),
+                new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        Player p = cur();
+                        long a = p.abA();
+                        long b = p.abB();
+                        if (a < 0) {
+                            if (p.durMs() <= 0) {
+                                Toast.makeText(MainActivity.this, L.t("abNoTrack"),
+                                        Toast.LENGTH_SHORT).show();
+                                return;
+                            }
+                            long pos = p.posMs();
+                            p.setAB(pos, -1);
+                            Toast.makeText(MainActivity.this,
+                                    String.format(L.t("abSetA"), mmss(pos)),
+                                    Toast.LENGTH_SHORT).show();
+                        } else if (b <= a) {
+                            long pos = p.posMs();
+                            /* 至少隔半秒，否则 A、B 几乎重合，循环起来就是一声闷响 */
+                            if (pos <= a + 500) {
+                                Toast.makeText(MainActivity.this, L.t("abBTooEarly"),
+                                        Toast.LENGTH_SHORT).show();
+                                return;
+                            }
+                            p.setAB(a, pos);
+                            Toast.makeText(MainActivity.this,
+                                    String.format(L.t("abSetAB"), mmss(a), mmss(pos)),
+                                    Toast.LENGTH_SHORT).show();
+                            /* 定完 B 立刻回到 A，马上开始循环这一段 */
+                            p.seek(a);
+                        } else {
+                            p.clearAB();
+                            Toast.makeText(MainActivity.this, L.t("abCleared"),
+                                    Toast.LENGTH_SHORT).show();
+                        }
+                        applyAbIcon();
+                    }
+                }, tdp);
+        plRow.addView(abBtn, new LinearLayout.LayoutParams(0, (int) (tdp * 44), 1f));
         root.addView(plRow);
 
         /* 顶部那根全局音量滑块已经拿掉了：音量现在归每个音源自己的推子（见 audioColumn），
@@ -1070,6 +1115,8 @@ public class MainActivity extends Activity {
                 if (playBtn != null) {
                     applyPlayIcon();
                 }
+                /* 切歌会把 A-B 清掉，图标得跟着退回去（状态没变时这行是空转） */
+                applyAbIcon();
                 if (playList != null && playAdapter != null) {
                     Player cpl2 = cur();
                     if (cpl2 != null && playAdapter.getCount() != cpl2.count()) refreshPlayList();
@@ -2262,6 +2309,24 @@ public class MainActivity extends Activity {
         loopBtn.setContentDescription(L.t(Player.modeKey(m)));
     }
 
+    /** A-B 键图标跟设点状态走：没设 / 只定了 A / A 和 B 都有；状态没变就不重设（tick 会来叫） */
+    private void applyAbIcon() {
+        if (abBtn == null) return;
+        Player p = cur();
+        int st;
+        int res;
+        if (p == null || p.abA() < 0) {
+            st = 0; res = R.drawable.ic_obs_loop_ab;
+        } else if (p.abB() <= p.abA()) {
+            st = 1; res = R.drawable.ic_obs_loop_ab_a;
+        } else {
+            st = 2; res = R.drawable.ic_obs_loop_ab_on;
+        }
+        if (st == abIconState) return;
+        abIconState = st;
+        abBtn.setImageResource(res);
+    }
+
     /** 播放键图标跟播放状态走：播放中显示双竖条，其余显示三角 */
     private void applyPlayIcon() {
         if (playBtn == null) return;
@@ -2300,6 +2365,7 @@ public class MainActivity extends Activity {
         applyPlayIcon();
         /* 循环档位：切场景/切实例之后可能不是同一个 Player 的档位，跟着刷一次 */
         applyLoopIcon();
+        applyAbIcon();
 
         /* 三个页面：第一页列表与标题由 refreshPlayList 一起刷 */
         refreshPlayList();

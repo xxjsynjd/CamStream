@@ -62,6 +62,26 @@ public class Player {
     private volatile boolean loopList = true;
     /** 四档循环模式；mode 是权威，loopList 只是给旧接口和场景属性兼容用的投影 */
     private volatile int mode = MODE_LIST;
+
+    /* A-B 区间循环：听一段、练一段用。-1 表示这一端点还没设 */
+    private volatile long abA = -1;
+    private volatile long abB = -1;
+    /** 上一次跳回 A 的时刻。seek 是异步重建解码器的，位置要过一会儿才落回 A，
+        这段空窗里继续轮询就会反复触发 seek —— 会变成一直重头啃同一小段 */
+    private volatile long abSeekAt;
+
+    private final Runnable abWatch = new Runnable() {
+        @Override public void run() {
+            Pcm p = pcm;
+            if (p == null || abA < 0 || abB <= abA) return;
+            long now = System.currentTimeMillis();
+            if (now - abSeekAt > 600 && p.posMs() >= abB) {
+                abSeekAt = now;
+                p.seek(abA);
+            }
+            ui.postDelayed(this, 40);
+        }
+    };
     private volatile boolean preferHw = true;
     private volatile int audioTrack;
     /** OBS 媒体源的「自定义 FFmpeg 选项」：勾了「使用下列 FFmpeg 选项」就交给内置 ffmpeg 真执行 */
@@ -150,6 +170,36 @@ public class Player {
             case MODE_SHUFF: return "loopShuff";
             default: return "loopList";
         }
+    }
+
+    /* ---------------- A-B 区间循环 ---------------- */
+
+    public long abA() { return abA; }
+
+    public long abB() { return abB; }
+
+    /** 传 b<0 表示只定了 A、等用户再点一下定 B */
+    public void setAB(long a, long b) {
+        abA = Math.max(0, a);
+        abB = b;
+        abSeekAt = System.currentTimeMillis();
+        ui.removeCallbacks(abWatch);
+        if (abB > abA) ui.post(abWatch);
+        DiagLog.log("A-B：" + (b < 0 ? "A=" + ms2(a) + "（等 B）"
+                : ms2(a) + " → " + ms2(b)));
+    }
+
+    public void clearAB() {
+        abA = -1;
+        abB = -1;
+        ui.removeCallbacks(abWatch);
+    }
+
+    public boolean abOn() { return abA >= 0 && abB > abA; }
+
+    private static String ms2(long ms) {
+        long s = Math.max(0, ms) / 1000;
+        return String.format("%02d:%02d", s / 60, s % 60);
     }
 
     public void setFfmpegOptions(String s) { ffmpegOpts = s == null ? "" : s; }
@@ -267,6 +317,8 @@ public class Player {
                 if (tracks.isEmpty()) { DiagLog.log("播放失败：曲库为空（" + dir + "）"); return; }
                 int i = index < 0 ? (idx < 0 ? 0 : idx) : index;
                 if (i < 0 || i >= tracks.size()) i = 0;
+                /* A-B 是对着某一首定的，换歌就作废；单曲循环重播同一首不算换歌 */
+                if (i != idx) clearAB();
                 release();
                 idx = i;
                 final Pcm[] ref = new Pcm[1];
@@ -507,6 +559,8 @@ public class Player {
           .append(",\"loop\":").append(loopList)
           .append(",\"mode\":").append(mode)
           .append(",\"modeKey\":\"").append(modeKey(mode)).append('"')
+          .append(",\"abA\":").append(abA)
+          .append(",\"abB\":").append(abB)
           .append(",\"hw\":").append(preferHw)
           .append(",\"track\":").append(audioTrack)
           .append(",\"ffmpeg\":\"").append(json(ffmpegOpts)).append('"')
