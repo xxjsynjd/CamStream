@@ -78,6 +78,8 @@ public final class Updater {
         String apk;
         String apkName;
         String body;
+        /** 该源本次没查通的原因（成功时为 null） */
+        String err;
     }
 
     public static String currentVersion(Context c) {
@@ -101,13 +103,41 @@ public final class Updater {
         new Thread(new Runnable() {
             public void run() {
                 String err = null;
-                List<Rel> ok = new ArrayList<Rel>();
+                List<Rel> ok = new ArrayList<Rel>();   /* 查得通的源 */
+                List<Rel> all = new ArrayList<Rel>();  /* 四源全列，没查通的带原因 */
                 for (int i = 0; i < SRC.length; i++) {
+                    Rel r;
                     try {
-                        Rel r = query(i);
-                        if (r != null && r.tag != null && r.tag.length() > 0) ok.add(r);
+                        r = query(i);
+                        if (r == null) {
+                            r = new Rel();
+                            r.src = SRC[i][0];
+                            r.err = "接口无数据";
+                        }
+                    } catch (Exception e) {
+                        /* 单个源失败不影响其它源，但要把原因留在列表里 */
+                        r = new Rel();
+                        r.src = SRC[i][0];
+                        r.err = msg(e);
+                    }
+                    if (r.tag != null && r.tag.length() > 0) {
+                        r.err = null;
+                        ok.add(r);
+                    }
+                    all.add(r);
+                }
+                /* GitHub 未认证接口 60 次/小时，超了整条就没了；用网页 302 把它补回来 */
+                Rel gh = all.get(0);
+                if (gh.err != null) {
+                    try {
+                        Object[] w = viaWeb();
+                        gh.tag = (String) w[0];
+                        gh.apk = (String) w[1];
+                        gh.apkName = "CameraStreamingService.apk";
+                        gh.html = REPO_URL + "/releases/tag/" + gh.tag;
+                        gh.err = null;
+                        ok.add(0, gh);
                     } catch (Exception ignored) {
-                        /* 单个源失败不影响其它源 */
                     }
                 }
                 Rel best = null;
@@ -121,6 +151,12 @@ public final class Updater {
                         best.apk = (String) w[1];
                         best.apkName = "CameraStreamingService.apk";
                         best.html = REPO_URL + "/releases/tag/" + best.tag;
+                        Rel g0 = all.get(0);
+                        g0.tag = best.tag;
+                        g0.apk = best.apk;
+                        g0.apkName = best.apkName;
+                        g0.html = best.html;
+                        g0.err = null;
                     } catch (Exception e2) {
                         err = L.t("checkFailPrefix") + msg(e2);
                     }
@@ -154,8 +190,8 @@ public final class Updater {
 
                 final Rel fb = best;
                 final String fe = err;
-                final String fsum = summary(ok);
-                final List<Rel> fok = ok;
+                final String fsum = summary(all);
+                final List<Rel> fok = all;
                 ui.post(new Runnable() {
                     public void run() {
                         if (fe != null || fb == null) {
@@ -181,13 +217,15 @@ public final class Updater {
         }).start();
     }
 
-    /** 四源各自查到的版本，一行一个，塞进更新对话框让人看清哪个源落后了 */
-    private static String summary(List<Rel> ok) {
-        if (ok == null || ok.isEmpty()) return "";
+    /** 四源各自的状态，一行一个；没查通的写明原因，别让它悄悄消失 */
+    private static String summary(List<Rel> all) {
+        if (all == null || all.isEmpty()) return "";
         StringBuilder sb = new StringBuilder();
-        for (Rel r : ok) {
+        for (Rel r : all) {
             if (sb.length() > 0) sb.append("  ");
-            sb.append(r.src).append(' ').append(r.tag);
+            sb.append(r.src);
+            if (r.tag != null && r.tag.length() > 0) sb.append(' ').append(r.tag);
+            else sb.append(" — ").append(r.err == null ? L.t("srcUnreachable") : r.err);
         }
         return sb.toString();
     }
@@ -203,7 +241,10 @@ public final class Updater {
         c.setRequestProperty("Accept", "application/vnd.github+json");
         c.setRequestProperty("User-Agent", "CameraStreamingService");
         int code = c.getResponseCode();
-        if (code != 200) return null;
+        if (code != 200) {
+            c.disconnect();
+            throw new Exception("HTTP " + code);
+        }
         BufferedReader r = new BufferedReader(new InputStreamReader(c.getInputStream(), "UTF-8"));
         StringBuilder sb = new StringBuilder();
         String ln;
@@ -337,7 +378,7 @@ public final class Updater {
 
     private static void showNew(final Activity act, String cur, final String tag,
                                 final String html, final String apk, final String apkName,
-                                String notes, final String src, String sum, final List<Rel> ok) {
+                                String notes, final String src, String sum, final List<Rel> all) {
         StringBuilder m = new StringBuilder();
         m.append(L.t("currentPrefix") + cur).append("\n");
         m.append(L.t("latestPrefix")).append(tag).append("\n");
@@ -389,23 +430,30 @@ public final class Updater {
 
         final RadioGroup rg = new RadioGroup(act);
         rg.setOrientation(RadioGroup.VERTICAL);
-        final RadioButton[] rbs = new RadioButton[ok.size()];
+        /* 四个源一律列出来；没查通的置灰并写明原因，不让它整条消失 */
+        final RadioButton[] rbs = new RadioButton[all.size()];
+        final boolean[] failed = new boolean[all.size()];
         int checkedIdx = 0;
-        for (int k = 0; k < ok.size(); k++) {
+        for (int k = 0; k < all.size(); k++) {
             final int idx = k;
+            final Rel rr = all.get(k);
+            boolean bad = rr.tag == null || rr.tag.length() == 0;
+            failed[k] = bad;
             RadioButton rb = new RadioButton(act);
-            rb.setText(ok.get(k).src);
+            rb.setText(bad ? rr.src + "（" + (rr.err == null ? L.t("srcUnreachable") : rr.err) + "）"
+                           : rr.src + "  " + rr.tag);
             rb.setTextSize(13f);
             rb.setId(7000 + k);
             rb.setPadding(pad, 0, pad, 0);
+            rb.setEnabled(!bad);
             rb.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
-                    if (!auto[0]) sp.edit().putString(P_SRC, ok.get(idx).src).apply();
+                    if (!auto[0]) sp.edit().putString(P_SRC, rr.src).apply();
                 }
             });
             rg.addView(rb);
             rbs[k] = rb;
-            if (ok.get(k).src.equals(savedSrc)) checkedIdx = k;
+            if (rr.src.equals(savedSrc)) checkedIdx = k;
         }
         if (rbs.length > 0) rbs[checkedIdx].setChecked(true);
         box.addView(rg);
@@ -420,11 +468,11 @@ public final class Updater {
         final Runnable applyAuto = new Runnable() {
             public void run() {
                 boolean on = auto[0];
-                for (RadioButton rb : rbs) rb.setEnabled(!on);
+                for (int k = 0; k < rbs.length; k++) rbs[k].setEnabled(!on && !failed[k]);
                 /* 智能模式下把实际选中的源亮出来，让人知道这次走的是哪个镜像 */
                 if (on) {
-                    for (int k = 0; k < ok.size(); k++)
-                        if (ok.get(k).src.equals(src)) rbs[k].setChecked(true);
+                    for (int k = 0; k < all.size(); k++)
+                        if (all.get(k).src.equals(src) && !failed[k]) rbs[k].setChecked(true);
                 }
             }
         };
@@ -443,8 +491,8 @@ public final class Updater {
                     new DialogInterface.OnClickListener() {
                         public void onClick(DialogInterface d, int w) {
                             int idx = rg.getCheckedRadioButtonId() - 7000;
-                            String pick = (idx >= 0 && idx < ok.size()) ? ok.get(idx).src : src;
-                            String[] u = resolve(ok, tag, pick);
+                            String pick = (idx >= 0 && idx < all.size()) ? all.get(idx).src : src;
+                            String[] u = resolve(all, tag, pick);
                             /* 手选的镜像没有这版安装包时，实际是从 Gitee 拿的 */
                             if (!pick.equals(src) && !pick.equals("Gitee")
                                     && u[0].indexOf("gitee.com") >= 0)
