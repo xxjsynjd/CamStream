@@ -584,8 +584,17 @@ public final class Updater {
 
     /** 返回 true 表示这次交给 Shizuku 处理（含等授权），不再弹安装器 */
     private static boolean tryShizuku(final Activity act, File apk) {
+        // Shizuku 只面向 Android 6.0+；低版本直接走系统安装器
+        if (android.os.Build.VERSION.SDK_INT < 23) return false;
         try {
-            if (android.os.Build.VERSION.SDK_INT < 24) return false;
+            return tryShizukuInner(act, apk);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private static boolean tryShizukuInner(final Activity act, File apk) {
+        try {
             if (!rikka.shizuku.Shizuku.pingBinder()) return false;
             ACT_REF = new java.lang.ref.WeakReference<Activity>(act);
             if (rikka.shizuku.Shizuku.checkSelfPermission()
@@ -640,10 +649,15 @@ public final class Updater {
             public void run() {
                 int code = -1;
                 try {
-                    Process p = rikka.shizuku.Shizuku.newProcess(
-                            new String[]{"pm", "install", "-r", pub.getAbsolutePath()},
-                            null, null);
-                    code = p.waitFor();
+                    android.os.IBinder b = rikka.shizuku.Shizuku.getBinder();
+                    if (b != null) {
+                        moe.shizuku.server.IShizukuService svc =
+                                moe.shizuku.server.IShizukuService.Stub.asInterface(b);
+                        moe.shizuku.server.IRemoteProcess rp = svc.newProcess(
+                                new String[]{"pm", "install", "-r", pub.getAbsolutePath()},
+                                null, null);
+                        if (rp != null) code = rp.waitFor();
+                    }
                 } catch (Throwable ignored) {
                 }
                 final int fc = code;
