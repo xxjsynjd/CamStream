@@ -91,6 +91,7 @@ final class LocalTls {
         @Override public void run() {
             try {
                 s.setSoTimeout(10000);
+                Logx.i("TLS 端点已接受连接，开始握手");
                 s.startHandshake();
                 String info = s.getSession().getProtocol();
                 MitmVpnService.TLS_OK++;
@@ -99,6 +100,7 @@ final class LocalTls {
                 InputStream in = s.getInputStream();
                 byte[] buf = new byte[16384];
                 int n = in.read(buf);
+                Logx.i("TLS 端点收到 " + n + " 字节");
                 if (n <= 0) return;
                 String head = new String(buf, 0, n, "UTF-8");
                 String first = head.split("\r\n")[0];

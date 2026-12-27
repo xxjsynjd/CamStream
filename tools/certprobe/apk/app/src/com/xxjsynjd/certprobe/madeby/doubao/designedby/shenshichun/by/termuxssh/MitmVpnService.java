@@ -394,15 +394,25 @@ public class MitmVpnService extends VpnService implements Runnable {
             p[o + 13] = (byte) flags;
             p[o + 14] = (byte) 0xff;
             p[o + 15] = (byte) 0xff;
-            checksumTcp(p, o, total - 20, c.clientIp);
-
+            // 必须先把载荷拷进包体，再算校验和——顺序颠倒过，代价是整整八轮排查
             if (len > 0) {
                 System.arraycopy(payload, off, p, 40, len);
                 c.sndNxt = (c.sndNxt + len) & 0x7fffffff;
             }
+            checksumTcp(p, o, total - 20, c.clientIp);
+
             if ((flags & (SYN | FIN)) != 0) c.sndNxt = (c.sndNxt + 1) & 0x7fffffff;
 
-            synchronized (out) { out.write(ByteBuffer.wrap(p)); }
+            synchronized (out) {
+                ByteBuffer bb = ByteBuffer.wrap(p);
+                while (bb.hasRemaining()) {
+                    int w = out.write(bb);
+                    if (w <= 0) {
+                        Logx.e("tun 写入中断，剩余 " + bb.remaining() + " 字节");
+                        break;
+                    }
+                }
+            }
         } catch (Throwable t) {
             Logx.e("发包失败：" + t);
         }
@@ -443,6 +453,7 @@ public class MitmVpnService extends VpnService implements Runnable {
                         so.setTcpNoDelay(true);
                         up = so;
                         upOut = so.getOutputStream();
+                        Logx.i("本地端点已连上 " + dstPort + " → 127.0.0.1:" + svc.localTlsPort);
                         synchronized (upQ) {
                             for (int i = 0; i < upQ.size(); i++) upOut.write(upQ.get(i));
                             upQ.clear();
@@ -453,11 +464,14 @@ public class MitmVpnService extends VpnService implements Runnable {
                         InputStream in = so.getInputStream();
                         byte[] b = new byte[8192];
                         int n;
+                        long total = 0;
                         while ((n = in.read(b)) > 0) {
+                            total += n;
                             byte[] chunk = new byte[n];
                             System.arraycopy(b, 0, chunk, 0, n);
                             svc.sendTcp(Conn.this, ACK | PSH, chunk);
                         }
+                        Logx.i("本地端点读回共 " + total + " 字节");
                     } catch (Throwable t) {
                         if (!upDead) Logx.e("本地端点转发失败：" + t);
                     } finally {
@@ -486,6 +500,7 @@ public class MitmVpnService extends VpnService implements Runnable {
                 }
                 if (upQ.size() >= 128) upQ.remove(0);
                 upQ.add(d);
+                Logx.i("端点未就绪，暂存 " + d.length + " 字节（队列 " + upQ.size() + "）");
             }
         }
 
