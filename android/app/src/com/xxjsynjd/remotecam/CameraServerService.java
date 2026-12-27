@@ -17,6 +17,17 @@ import android.util.Log;
 /** 常驻服务：摄像头采集 + HTTP 服务端，关掉界面也继续跑 */
 public class CameraServerService extends Service implements HttpServer.Host {
 
+    /* ---- 内存相关：自动恢复要留，但不能变成重启风暴 ---- */
+    private static final String SP_RES = "camstream.resilience";
+    private static final String K_LAST = "lastStartAt";
+    private static final String K_BURST = "burst";
+    private static final long RECENT_MS = 60000L;    /* 60s 内又起 = 同一次连续重建 */
+    private static final long STABLE_MS = 300000L;   /* 稳住 5 分钟就清零 */
+    private static final int BURST_LIMIT = 3;        /* 连续第 3 次起就不直接拉业务 */
+    private android.os.Handler memH;
+    private boolean standby;
+    private boolean standbyFgFailed;
+
     private static final String TAG = "CamStream";
     private static final String CHANNEL = "camstream";
     private static final int NOTI_ID = 1001;
@@ -147,9 +158,109 @@ public class CameraServerService extends Service implements HttpServer.Host {
             stopSelf();
             return START_NOT_STICKY;
         }
+        /* 系统重建（intent 为 null）才计入熔断；用户手动启停、camctl startservice 都带 intent，不受限 */
+        boolean sysRestart = (intent == null);
+        if ("resume".equals(act)) {
+            markStable(true);
+            DiagLog.log("[mem] 用户点了恢复，清零重建计数");
+            sysRestart = false;
+        }
+        if (sysRestart && guardBurst()) {
+            /* 待机也占不住前台通知就别再来回起了，否则只是把 ANR 循环换了个样子 */
+            return standbyFgFailed ? START_NOT_STICKY : START_STICKY;
+        }
         if (!running) startEverything();
         return START_STICKY;
     }
+
+    /**
+     * 连续重建太密就先不拉业务。
+     *
+     * 这一条并不取消「被杀就自动回来」——一两次重建照样立刻全功能恢复；
+     * 只有 60s 内力重建到第 3 次，说明不是偶发回收而是内存真不够，
+     * 这时候继续拉相机会把整机拖进 OOM 循环，所以转成待机：
+     * 占住前台通知，等内存回落或用户点一下再自己起来。
+     */
+    private boolean guardBurst() {
+        try {
+            android.content.SharedPreferences sp = getSharedPreferences(SP_RES, 0);
+            long now = System.currentTimeMillis();
+            long last = sp.getLong(K_LAST, 0L);
+            int burst = sp.getInt(K_BURST, 0);
+            burst = (now - last < RECENT_MS) ? burst + 1 : 1;
+            sp.edit().putLong(K_LAST, now).putInt(K_BURST, burst).apply();
+            DiagLog.log("[mem] 系统重建 burst=" + burst);
+            if (burst < BURST_LIMIT) return false;
+            enterStandby(burst);
+            return true;
+        } catch (Throwable t) {
+            DiagLog.log("[mem] 熔断判断异常，按正常启动走：" + t);
+            return false;
+        }
+    }
+
+    /** 待机：不碰相机、不解码，只留一条可点恢复的前台通知，低频等内存回落 */
+    private void enterStandby(int burst) {
+        if (standby) return;
+        standby = true;
+        DiagLog.log("[mem] 连续重建 " + burst + " 次，转入待机（不启用相机）");
+        createChannel();
+        Intent ri = new Intent(this, CameraServerService.class);
+        ri.setAction("resume");
+        PendingIntent pi = PendingIntent.getService(this, 9101, ri,
+                Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+                        : PendingIntent.FLAG_UPDATE_CURRENT);
+        Notification n = buildNotification("内存不足，服务已暂停；内存回落会自动恢复，点一下可立即重试");
+        if (n != null) {
+            try { n.contentIntent = pi; } catch (Throwable ignored) {}
+        }
+        if (!startForegroundSafe(NOTI_ID, n)) {
+            DiagLog.log("[mem] 待机前台通知占不住，本次不再重建");
+            standbyFgFailed = true;
+            standby = false;
+            stopSelf();
+            return;
+        }
+
+        if (memH == null) memH = new android.os.Handler();
+        memH.postDelayed(new Runnable() {
+            @Override public void run() {
+                if (!standby) return;
+                boolean low = isLowMemory();
+                if (!low) {
+                    DiagLog.log("[mem] 内存已回落，自动恢复服务");
+                    standby = false;
+                    markStable(true);
+                    if (!running) startEverything();
+                } else {
+                    memH.postDelayed(this, 60000L);
+                }
+            }
+        }, 60000L);
+    }
+
+    private boolean isLowMemory() {
+        try {
+            android.app.ActivityManager am =
+                    (android.app.ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
+            if (am == null) return true;
+            android.app.ActivityManager.MemoryInfo mi = new android.app.ActivityManager.MemoryInfo();
+            am.getMemoryInfo(mi);
+            return mi.lowMemory;
+        } catch (Throwable t) {
+            return true;
+        }
+    }
+
+    /** 稳住一段时间就把重建计数清掉（clear=false 只清计数不动时间戳） */
+    private void markStable(boolean clear) {
+        try {
+            android.content.SharedPreferences sp = getSharedPreferences(SP_RES, 0);
+            if (clear) sp.edit().putInt(K_BURST, 0).apply();
+        } catch (Throwable ignored) {}
+    }
+
+
 
     /** 把实际端口写到公共目录，camctl 就不用每台设备手打 -P */
 
@@ -252,6 +363,12 @@ public class CameraServerService extends Service implements HttpServer.Host {
         startCamera();
 
         running = true;
+        standby = false;
+        /* 稳住 5 分钟就把「连续重建」计数清掉：能跑这么久说明不是内存不够 */
+        if (memH == null) memH = new android.os.Handler();
+        memH.postDelayed(new Runnable() {
+            @Override public void run() { markStable(true); }
+        }, STABLE_MS);
         startWatchdog();
         boolean fgUp = startForegroundSafe(NOTI_ID, buildNotification(
                 "已启动 · https://" + HttpServer.localIp() + ":" + cfg.port()));
@@ -567,6 +684,7 @@ public class CameraServerService extends Service implements HttpServer.Host {
 
     @Override
     public void onDestroy() {
+        if (memH != null) memH.removeCallbacksAndMessages(null);
         if (overlay != null) overlay.stop();
         stopEverything();
         try { camera.shutdown(); } catch (Exception ignored) {}
