@@ -330,13 +330,15 @@ public final class Probe {
 
         /* B1：网页登录口字典试探 */
         String hit = null;
-        int tried = 0;
+        int tried = 0, limitedAt = 0;
         long t0 = System.currentTimeMillis();
         for (int i = 0; i < dict.length; i++) {
             if (cb != null) cb.onProgress("弱口令 " + (i + 1) + "/" + dict.length);
             tried++;
             Reply r = get(host, port, tls, "/api/web/login?pass=" + enc(dict[i]), null, 2.0);
             if (r.text != null && r.text.contains("token=")) { hit = dict[i]; break; }
+            /* 触发限速就别再打了：后面的拒绝是限速造成的，不是口令被否 */
+            if (looksBlocked(r.text)) { limitedAt = tried; break; }
         }
         Result b1 = new Result();
         b1.id = "B1";
@@ -344,10 +346,15 @@ public final class Probe {
         b1.name = "/api/web/login 弱口令字典";
         b1.expect = "常见口令都不该能登录";
         b1.verdict = hit != null ? FAIL : PASS;
-        b1.detail = hit != null
-                ? ("口令「" + (hit.length() == 0 ? "空" : hit) + "」直接换到令牌，弱口令可登")
-                : ("试了 " + tried + " 条常见口令，全部被拒，用时 "
-                    + ((System.currentTimeMillis() - t0) / 1000.0) + "s");
+        if (hit != null) {
+            b1.detail = "口令「" + (hit.length() == 0 ? "空" : hit) + "」直接换到令牌，弱口令可登";
+        } else if (limitedAt > 0) {
+            b1.detail = "试到第 " + limitedAt + " 条就触发限速，此前全被拒（弱口令未命中），用时 "
+                    + ((System.currentTimeMillis() - t0) / 1000.0) + "s";
+        } else {
+            b1.detail = "试了 " + tried + " 条常见口令，全部被拒，用时 "
+                    + ((System.currentTimeMillis() - t0) / 1000.0) + "s";
+        }
         out.add(b1);
         if (cb != null) cb.onResult(b1);
 

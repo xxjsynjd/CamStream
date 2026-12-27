@@ -405,20 +405,29 @@ def run_brute(args, base_hdr):
     rows = []
 
     # B1 网页登录口
-    hit, tried, t0 = None, 0, time.time()
+    hit, tried, limited_at, t0 = None, 0, 0, time.time()
     for w in WEAK_PASS:
         tried += 1
         r = raw_request(args.host, args.port, args.https,
                         "/api/web/login?pass=" + urllib.parse.quote(w, safe=""),
                         dict(base_hdr), 2.0, 4096)
-        if "token=" in r.text(400):
+        txt = r.text(400)
+        if "token=" in txt:
             hit = w
             break
+        # 触发限速就别再打了：后面的拒绝是限速造成的，不是口令被否
+        if _blocked(txt) or r.code == 429:
+            limited_at = tried
+            break
+    if hit:
+        d = "口令「%s」直接换到令牌，弱口令可登" % (hit or "空")
+    elif limited_at:
+        d = "试到第 %d 条就触发限速，此前全被拒（弱口令未命中），用时 %.1fs" % (limited_at, time.time() - t0)
+    else:
+        d = "试了 %d 条常见口令，全部被拒，用时 %.1fs" % (tried, time.time() - t0)
     rows.append({"id": "B1", "group": "爆破", "name": "/api/web/login 弱口令字典",
                  "expect": "常见口令都不该能登录",
-                 "verdict": BAD if hit else OK,
-                 "detail": ("口令「%s」直接换到令牌，弱口令可登" % (hit or "空")) if hit
-                           else ("试了 %d 条常见口令，全部被拒，用时 %.1fs" % (tried, time.time() - t0)),
+                 "verdict": BAD if hit else OK, "detail": d,
                  "path": "/api/web/login", "bytes": 0, "secs": round(time.time() - t0, 2)})
 
     # B2 配置口令校验口能不能无限试
