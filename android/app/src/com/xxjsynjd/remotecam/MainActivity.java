@@ -1042,22 +1042,11 @@ public class MainActivity extends Activity {
                 DiagLog.log("Termux 权限授予回调：" + TermuxSetup.permState(this));
                 doTermuxInit();
             } else {
-                /* 被拒之后原来只弹个 Toast，用户不知道去哪开；直接给个「去设置」 */
-                DiagLog.log("Termux 权限被拒：" + TermuxSetup.permState(this));
-                new android.app.AlertDialog.Builder(this)
-                        .setTitle(L.t("termuxNoPermTitle"))
-                        .setMessage(L.t("termuxNoPermBody"))
-                        .setPositiveButton(L.t("goSettings"), new android.content.DialogInterface.OnClickListener() {
-                            public void onClick(android.content.DialogInterface d, int w) {
-                                try {
-                                    startActivity(new android.content.Intent(
-                                            android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                            android.net.Uri.parse("package:" + getPackageName())));
-                                } catch (Throwable ignored) {}
-                            }
-                        })
-                        .setNegativeButton(L.t("ok"), null)
-                        .show();
+                /* 没授予：可能是用户点了拒绝，也可能是系统压根没弹框
+                   （Termux 这个权限没声明权限组，Android 13 之类归不了类就静默拒绝）。
+                   两种都先试无线调试自己授权，成功直接接着部署 */
+                DiagLog.log("Termux 权限未授予，转无线调试授权：" + TermuxSetup.permState(this));
+                grantTermuxViaAdb();
             }
         } else if (code == REQ_TERMUX) {
             if (res.length > 0 && res[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) {
@@ -2057,6 +2046,75 @@ public class MainActivity extends Activity {
                 });
             }
         }, "termux-setup").start();
+    }
+
+    /**
+     * 不靠系统弹框拿权限：走已经配对的无线调试，用 adb shell 自己给自己 pm grant。
+     *
+     * 为什么要这条：Termux 的 RUN_COMMAND 是它自定义的 dangerous 权限，没有声明
+     * permissionGroup。Android 16 会把它当成「其他权限」弹出来，Android 13 这类
+     * 归不了类就直接静默拒绝——弹框根本不会出现，用户点「更新控制台程序」只会看到
+     * 一个「没权限」，无从下手。改走 adb 后各版本行为一致。
+     */
+    private void grantTermuxViaAdb() {
+        Notify.progress(this, L.t("termuxAdbTrying"), -1);
+        new Thread(new Runnable() {
+            @Override public void run() {
+                StringBuilder log = new StringBuilder();
+                boolean ok = false;
+                String out = "";
+                try {
+                    if (AdbInject.connect(MainActivity.this, log)) {
+                        out = AdbInject.shell(MainActivity.this,
+                                "pm grant " + getPackageName() + " " + TermuxSetup.PERM_RUN);
+                        ok = checkSelfPermission(TermuxSetup.PERM_RUN)
+                                == android.content.pm.PackageManager.PERMISSION_GRANTED;
+                    }
+                } catch (Throwable t) {
+                    log.append("ADB 授权异常：").append(t).append('\n');
+                }
+                final boolean okf = ok;
+                final String logf = log.toString() + (out == null ? "" : out.trim());
+                DiagLog.log("ADB 授权结果：" + (okf ? "成功" : "失败")
+                        + " " + TermuxSetup.permState(MainActivity.this));
+                if (!okf) DiagLog.log("ADB 授权明细：" + logf);
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        Notify.progressEnd(MainActivity.this);
+                        if (okf) {
+                            Toast.makeText(MainActivity.this,
+                                    L.t("termuxAdbGranted"), Toast.LENGTH_LONG).show();
+                            doTermuxInit();
+                        } else {
+                            termuxNoPermDialog();
+                        }
+                    }
+                });
+            }
+        }, "adb-grant").start();
+    }
+
+    /** 自动授权也失败时的兜底说明：三条路，按可行性排 */
+    private void termuxNoPermDialog() {
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(L.t("termuxNoPermTitle"))
+                .setMessage(L.t("termuxNoPermBody"))
+                .setPositiveButton(L.t("termuxRetryAdb"), new android.content.DialogInterface.OnClickListener() {
+                    public void onClick(android.content.DialogInterface d, int w) {
+                        grantTermuxViaAdb();
+                    }
+                })
+                .setNeutralButton(L.t("goSettings"), new android.content.DialogInterface.OnClickListener() {
+                    public void onClick(android.content.DialogInterface d, int w) {
+                        try {
+                            startActivity(new android.content.Intent(
+                                    android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                    android.net.Uri.parse("package:" + getPackageName())));
+                        } catch (Throwable ignored) {}
+                    }
+                })
+                .setNegativeButton(L.t("ok"), null)
+                .show();
     }
 
     /** 打开 Termux 控制台：先确认 Termux 装了、有命令执行授权，再发 RUN_COMMAND；全失败就退回复制命令 */
