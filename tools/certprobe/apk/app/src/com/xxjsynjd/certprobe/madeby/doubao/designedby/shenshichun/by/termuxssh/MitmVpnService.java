@@ -329,10 +329,35 @@ public class MitmVpnService extends VpnService implements Runnable {
 
     /* ------------------------------------------------------------------ 发包 */
 
+    /** MSS 留余量：MTU 1500 - IP 20 - TCP 20，再给选项一点空间 */
+    private static final int MSS = 1400;
+
+    /**
+     * 发一个 TCP 段。超过 MSS 自动拆包。
+     *
+     * 这一步不能省：SSLEngine 一次 wrap 会把 ServerHello + Certificate +
+     * CertificateVerify + Finished 全吐出来，通常 1.5KB 以上。塞进单个 IP 包就超过
+     * MTU，内核会直接丢掉——表现就是客户端一直等 ServerHello，直到 Read timed out。
+     */
     void sendTcp(Conn c, int flags, byte[] payload) {
+        int len = payload == null ? 0 : payload.length;
+        if (len <= MSS) {
+            sendOne(c, flags, payload, 0, len);
+            return;
+        }
+        int off = 0;
+        while (off < len) {
+            int n = Math.min(MSS, len - off);
+            boolean last = (off + n) >= len;
+            int f = last ? flags : ((flags & ~PSH) | ACK);
+            sendOne(c, f, payload, off, n);
+            off += n;
+        }
+    }
+
+    private void sendOne(Conn c, int flags, byte[] payload, int off, int len) {
         try {
-            int payloadLen = payload == null ? 0 : payload.length;
-            int total = 20 + 20 + payloadLen;
+            int total = 20 + 20 + len;
             byte[] p = new byte[total];
 
             p[0] = 0x45;
@@ -357,9 +382,9 @@ public class MitmVpnService extends VpnService implements Runnable {
             p[o + 15] = (byte) 0xff;
             checksumTcp(p, o, total - 20, c.clientIp);
 
-            if (payloadLen > 0) {
-                System.arraycopy(payload, 0, p, 40, payloadLen);
-                c.sndNxt = (c.sndNxt + payloadLen) & 0x7fffffff;
+            if (len > 0) {
+                System.arraycopy(payload, off, p, 40, len);
+                c.sndNxt = (c.sndNxt + len) & 0x7fffffff;
             }
             if ((flags & (SYN | FIN)) != 0) c.sndNxt = (c.sndNxt + 1) & 0x7fffffff;
 
