@@ -90,7 +90,7 @@ public final class TermuxFs {
         IntentFilter filter = new IntentFilter(ACTION_RESULT);
         try {
             if (Build.VERSION.SDK_INT >= 33) {
-                ctx.registerReceiver(rx, filter, Context.RECEIVER_NOT_EXPORTED);
+                ctx.registerReceiver(rx, filter, Context.RECEIVER_EXPORTED);
             } else {
                 ctx.registerReceiver(rx, filter);
             }
@@ -109,7 +109,7 @@ public final class TermuxFs {
             it.putExtra("com.termux.RUN_COMMAND_ARGUMENTS", new String[]{"-1p", path});
             it.putExtra("com.termux.RUN_COMMAND_WORKDIR", "/data/data/com.termux/files/usr");
             it.putExtra("com.termux.RUN_COMMAND_BACKGROUND", true);
-            it.putExtra("com.termux.RUN_COMMAND_SESSION_ACTION", "0");
+            it.putExtra("com.termux.RUN_COMMAND_SESSION_ACTION", "1");
             it.putExtra("com.termux.RUN_COMMAND_PENDING_INTENT", pi);
 
             try {

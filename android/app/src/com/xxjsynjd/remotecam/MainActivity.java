@@ -20,12 +20,16 @@ public class MainActivity extends Activity {
     private static final int REQ_TERMUX = 0x7E01;
     /* 依赖初始化这条路以前不请求 RUN_COMMAND，Termux 一律拒，用户却只看到「去开 allow-external-apps」 */
     private static final int REQ_TERMUX_RUN = 0x7E02;
+    /* 四个 Termux 按钮共用的前置链：没 RUN_COMMAND 权限就当场要，拿到接着干 */
+    private static final int REQ_TERMUX_CHAIN = 0x7E03;
     static final String EXTRA_TERMUX_READY = "termux_ready";
 
     private TextView status;
     private TextView sdStatusView;
     private Button toggle;
     private Config cfg;
+    /* withTermux() 等授权回来之后要继续执行的动作（切到别的事情就清空） */
+    private Runnable termuxPending;
     private static final int REQ_PERM = 100;
 
     /* 媒体播放器卡片 */
@@ -1048,6 +1052,17 @@ public class MainActivity extends Activity {
                 DiagLog.log("Termux 权限未授予，转无线调试授权：" + TermuxSetup.permState(this));
                 grantTermuxViaAdb();
             }
+        } else if (code == REQ_TERMUX_CHAIN) {
+            final Runnable then = termuxPending;
+            termuxPending = null;
+            if (res.length > 0 && res[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                DiagLog.log("Termux 按钮权限授予：" + TermuxSetup.permState(this));
+                if (then != null) then.run();
+            } else {
+                /* 被拒或者系统压根没弹框：这不是「要装 Termux」，就是权限没给 */
+                DiagLog.log("Termux 按钮权限未授予：" + TermuxSetup.permState(this));
+                Toast.makeText(this, L.t("termuxNoPerm"), Toast.LENGTH_LONG).show();
+            }
         } else if (code == REQ_TERMUX) {
             if (res.length > 0 && res[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) {
                 String err = TermuxFs.openConsole(this);
@@ -1806,6 +1821,33 @@ public class MainActivity extends Activity {
         }
     }
 
+    /**
+     * 四个 Termux 按钮统一的前置：装了没 → 有没有 RUN_COMMAND 权限 → 没有就当场申请。
+     *
+     * 以前只有「打开控制台」走这条，另外三个（更新 camctl / ADB 注入 / 初始化环境）只判断了
+     * 「Termux 装没装」，于是权限没给的时候一发包就被 Termux 拒，界面却按「通道坏了」去引导
+     * 用户敲 adb、开 allow-external-apps —— 这既是引导出错，也是那几个按钮全都不好用的原因。
+     */
+    private void withTermux(final Runnable then) {
+        if (!termuxInstalled()) { termuxNeedInstall(); return; }
+        final String perm = "com.termux.permission.RUN_COMMAND";
+        if (Build.VERSION.SDK_INT >= 23
+                && checkSelfPermission(perm)
+                        != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            termuxPending = then;
+            DiagLog.log("Termux 按钮：没有 RUN_COMMAND 权限，先申请（" + TermuxSetup.permState(this) + "）");
+            try {
+                requestPermissions(new String[]{perm}, REQ_TERMUX_CHAIN);
+            } catch (Throwable t) {
+                termuxPending = null;
+                DiagLog.log("Termux 权限申请失败：" + t);
+                Toast.makeText(this, L.t("termuxNoPerm"), Toast.LENGTH_LONG).show();
+            }
+            return;
+        }
+        then.run();
+    }
+
     private void copyText(String s) {
         try {
             android.content.ClipboardManager cm = (android.content.ClipboardManager)
@@ -1886,7 +1928,12 @@ public class MainActivity extends Activity {
 
     /** 更新 Termux 里的 camctl（随包版本覆盖） */
     private void doTermuxUpdate() {
-        if (!termuxInstalled()) { termuxNeedInstall(); return; }
+        withTermux(new Runnable() {
+            @Override public void run() { doTermuxUpdateNow(); }
+        });
+    }
+
+    private void doTermuxUpdateNow() {
         Toast.makeText(this, L.t("termuxWorking"), Toast.LENGTH_SHORT).show();
         final String busy = L.t("termuxWorking");
         new Thread(new Runnable() {
@@ -2126,30 +2173,12 @@ public class MainActivity extends Activity {
 
     /** 打开 Termux 控制台：先确认 Termux 装了、有命令执行授权，再发 RUN_COMMAND；全失败就退回复制命令 */
     private void openTermuxConsole() {
-        final String perm = "com.termux.permission.RUN_COMMAND";
-        boolean installed;
-        try {
-            getPackageManager().getPackageInfo("com.termux", 0);
-            installed = true;
-        } catch (Throwable t) {
-            installed = false;
-        }
-        if (!installed) {
-            termuxFallback(L.t("termuxMissing"), true);
-            return;
-        }
-        if (Build.VERSION.SDK_INT >= 23) {
-            if (checkSelfPermission(perm) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                try {
-                    requestPermissions(new String[]{perm}, REQ_TERMUX);
-                } catch (Throwable t) {
-                    termuxFallback(L.t("termuxNoPerm"), true);
-                }
-                return;
+        withTermux(new Runnable() {
+            @Override public void run() {
+                String err = TermuxFs.openConsole(MainActivity.this);
+                if (err != null) termuxFallback(L.t("termuxConsoleCopy"), true);
             }
-        }
-        String err = TermuxFs.openConsole(this);
-        if (err != null) termuxFallback(L.t("termuxConsoleCopy"), true);
+        });
     }
 
     /** 兜底：把 camctl config 放剪贴板、提示一句，并把 Termux 本体拉到前台，让人至少能粘上去跑 */

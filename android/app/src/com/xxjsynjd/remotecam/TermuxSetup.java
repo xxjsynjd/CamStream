@@ -65,7 +65,9 @@ public final class TermuxSetup {
         IntentFilter filter = new IntentFilter(ACTION_RESULT);
         try {
             if (Build.VERSION.SDK_INT >= 33) {
-                ctx.registerReceiver(rx, filter, Context.RECEIVER_NOT_EXPORTED);
+                /* Termux 是另一个 UID，NOT_EXPORTED 会把它发回来的回执直接丢掉
+                   （命令照跑，APP 永远等不到结果）——这里必须是 EXPORTED */
+                ctx.registerReceiver(rx, filter, Context.RECEIVER_EXPORTED);
             } else {
                 ctx.registerReceiver(rx, filter);
             }
@@ -85,47 +87,25 @@ public final class TermuxSetup {
             }
         } catch (Throwable ignored) {}
         try {
-            Intent res = new Intent(ACTION_RESULT).setPackage(ctx.getPackageName());
             PendingIntent pi = PendingIntent.getBroadcast(ctx,
-                    2000 + (int) (System.currentTimeMillis() % 1000), res,
+                    2000 + (int) (System.currentTimeMillis() % 1000),
+                    new Intent(ACTION_RESULT).setPackage(ctx.getPackageName()),
                     PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE);
 
-            Intent it = new Intent(RUN_ACTION);
-            it.setClassName(TERMUX_PKG, TERMUX_SVC);
-            it.putExtra("com.termux.RUN_COMMAND_PATH", BIN + "/bash");
-            it.putExtra("com.termux.RUN_COMMAND_ARGUMENTS", new String[]{"-lc", script});
-            it.putExtra("com.termux.RUN_COMMAND_WORKDIR", "/data/data/com.termux/files/home");
-            it.putExtra("com.termux.RUN_COMMAND_BACKGROUND", true);
-            it.putExtra("com.termux.RUN_COMMAND_SESSION_ACTION", "0");
-            if (stdinB64 != null && !stdinB64.isEmpty()) {
-                it.putExtra("com.termux.RUN_COMMAND_STDIN", stdinB64);
+            /* 两段式：先按后台任务发（不切会话 = 1）。
+               万一这台机器的 Termux 对后台任务不回执，退回「前台新会话」重发一次 ——
+               后者正是「打开控制台」一直在用、所有设备都验证过能跑的那条路 */
+            Bundle b = send(ctx, script, stdinB64, true, "1", pi, timeoutMs, queue, r);
+            if (b == null && r.note.isEmpty()) {
+                DiagLog.log("TermuxSetup 后台模式无回执，退回前台新会话重试");
+                b = send(ctx, script, stdinB64, false, "2", pi, 15000L, queue, r);
             }
-            it.putExtra("com.termux.RUN_COMMAND_PENDING_INTENT", pi);
-
-            try {
-                ctx.startService(it);
-            } catch (Throwable t1) {
-                DiagLog.log("TermuxSetup startService 失败：" + t1);
-                try {
-                    ctx.startForegroundService(it);
-                } catch (Throwable t2) {
-                    DiagLog.log("TermuxSetup startForegroundService 失败：" + t2);
-                    /* 系统拒绝 ≠ 服务没跑：权限没真正生效时也是这个异常，
-                       分开记，否则又会被归成「allow-external-apps 没开」 */
-                    if (t2 instanceof SecurityException
-                            || String.valueOf(t2).contains("permission")) {
-                        r.note = "缺权限 Termux RUN_COMMAND：" + t2;
-                    } else {
-                        r.note = "起不来 Termux 服务：" + t2;
-                    }
-                    return r;
-                }
-            }
-
-            Bundle b = queue.poll(timeoutMs, TimeUnit.MILLISECONDS);
             if (b == null) {
-                r.note = "Termux 没在 " + (timeoutMs / 1000) + " 秒内回结果（可能被系统冻结，先手动打开一次 Termux）";
-                DiagLog.log("TermuxSetup 超时：" + script.substring(0, Math.min(60, script.length())));
+                if (r.note.isEmpty()) {
+                    r.note = "Termux 没把结果送回来：命令可能已经执行了，去 Termux 里看一眼；"
+                           + "要是没执行，先手动打开一次 Termux 再点。";
+                    DiagLog.log("TermuxSetup 超时：" + script.substring(0, Math.min(60, script.length())));
+                }
                 return r;
             }
             r.reached = true;
@@ -151,6 +131,51 @@ public final class TermuxSetup {
             return r;
         } finally {
             try { ctx.unregisterReceiver(rx); } catch (Throwable ignored) {}
+        }
+    }
+
+
+    /** 发一次 RUN_COMMAND；返回回执 Bundle，超时或服务拒绝返回 null（错误写进 r.note） */
+    private static Bundle send(Context ctx, String script, String stdinB64,
+                               boolean bg, String sessionAction, PendingIntent pi,
+                               long timeoutMs, BlockingQueue<Bundle> queue, R r) {
+        Intent it = new Intent(RUN_ACTION);
+        it.setClassName(TERMUX_PKG, TERMUX_SVC);
+        it.putExtra("com.termux.RUN_COMMAND_PATH", BIN + "/bash");
+        it.putExtra("com.termux.RUN_COMMAND_ARGUMENTS", new String[]{"-lc", script});
+        it.putExtra("com.termux.RUN_COMMAND_WORKDIR", "/data/data/com.termux/files/home");
+        it.putExtra("com.termux.RUN_COMMAND_BACKGROUND", bg);
+        /* 后台任务必须用 1（不切换会话）。用 0（切到会话 0）时 Termux 没有可挂的会话，
+           命令既不执行也不回执 —— 以前三个按钮（更新 camctl / 初始化环境 / 读目录）
+           全卡在这一个值上，而「打开控制台」用的是 2 + 前台，所以只有它是好的 */
+        it.putExtra("com.termux.RUN_COMMAND_SESSION_ACTION", sessionAction);
+        if (stdinB64 != null && !stdinB64.isEmpty()) {
+            it.putExtra("com.termux.RUN_COMMAND_STDIN", stdinB64);
+        }
+        it.putExtra("com.termux.RUN_COMMAND_PENDING_INTENT", pi);
+        try {
+            ctx.startService(it);
+        } catch (Throwable t1) {
+            DiagLog.log("TermuxSetup startService 失败：" + t1);
+            try {
+                ctx.startForegroundService(it);
+            } catch (Throwable t2) {
+                DiagLog.log("TermuxSetup startForegroundService 失败：" + t2);
+                if (t2 instanceof SecurityException
+                        || String.valueOf(t2).contains("permission")) {
+                    r.note = "缺权限 Termux RUN_COMMAND：" + t2;
+                } else {
+                    r.note = "起不来 Termux 服务：" + t2;
+                }
+                return null;
+            }
+        }
+        DiagLog.log("TermuxSetup 已发：bg=" + bg + " session=" + sessionAction);
+        try {
+            return queue.poll(timeoutMs, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+            return null;
         }
     }
 
@@ -230,6 +255,11 @@ public final class TermuxSetup {
                 "set -e\n"
               + "mkdir -p \"$PREFIX/bin\"\n"
               + "base64 -d > \"$PREFIX/bin/.camctl.new\"\n"
+              + "sz=$(wc -c < \"$PREFIX/bin/.camctl.new\")\n"
+              + "if [ \"$sz\" -lt 51200 ]; then rm -f \"$PREFIX/bin/.camctl.new\";"
+              + " echo CAMCTL_BAD_SIZE:$sz; exit 2; fi\n"
+              + "if ! head -c 4 \"$PREFIX/bin/.camctl.new\" | grep -q ELF; then"
+              + " rm -f \"$PREFIX/bin/.camctl.new\"; echo CAMCTL_NOT_ELF; exit 3; fi\n"
               + "chmod 755 \"$PREFIX/bin/.camctl.new\"\n"
               + "mv -f \"$PREFIX/bin/.camctl.new\" \"$PREFIX/bin/camctl\"\n"
               + "echo CAMCTL_INSTALLED\n"

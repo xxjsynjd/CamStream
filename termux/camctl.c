@@ -3161,11 +3161,24 @@ static int cmd_update_app(int argc, char **argv)
 		return 1;
 	}
 	of("%s %s（%.0f KB）\n", OKC("已下载"), dst, sz / 1024.0);
-	ver_write(tag);
 
+	/* 装了 Shizuku 并配了 rish 的话，这里也能静默装，和 APP 里点「检查更新」是同一条通道，
+	   不会再多弹一次系统安装器。没 rish 就只能走系统安装器。 */
+	if (shz_available() && shz_install(dst)) {
+		ver_write(tag);
+		of("%s\n", OKC("已通过 Shizuku 静默安装完成，不用在弹窗里点。"));
+		return 0;
+	}
+	if (shz_available())
+		of("%s\n", WNC("Shizuku 在，但 pm install 没通过（没授权或降级安装被拒），改用系统安装器"));
+	else
+		of("%s\n", DMC("没找到 rish（Shizuku 的 shell），这条通道只能用系统安装器；要静默装请回 APP 点「检查更新」"));
+
+	/* 走系统安装器时不写「已装好」：用户可能在弹窗里点取消。
+	   以前这里先写版本，下次 --check 就会谎报「已是最新」。 */
 	snprintf(cmd, sizeof cmd, "termux-open '%s' >/dev/null 2>&1", dst);
 	if (sh_system(cmd) == 0)
-		of("%s\n", DMC("已拉起安装器，请在弹窗里点安装。"));
+		of("%s\n", DMC("已拉起安装器，请在弹窗里点安装；装没装上以 APP 里显示的版本为准。"));
 	else
 		of("%s\n", WNC("termux-open 不可用，手动安装上面的路径"));
 	return 0;
