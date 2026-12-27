@@ -326,6 +326,7 @@ public final class TermuxSetup {
               + " echo \"CAMCTL_FAIL size=$sz（既读不到 /sdcard 也没收到管道数据）\";"
               + " else chmod 755 \"$NEW\"; mv -f \"$NEW\" \"$PREFIX/bin/camctl\";"
               + " echo \"CAMCTL_OK size=$sz\"; \"$PREFIX/bin/camctl\" help 2>&1 | head -2; fi\n"
+              + "rm -f '" + sock + "'\n"
               + "echo\necho '[CamStream] 上面就是结果：看到 CAMCTL_OK 即成功，可关闭这个会话'\n"
               + "exec \"$PREFIX/bin/bash\"\n";
         return runVisible(ctx, script, b64);

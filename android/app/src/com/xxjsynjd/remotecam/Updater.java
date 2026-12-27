@@ -760,6 +760,9 @@ public final class Updater {
                     public void run() {
                         if (ok) {
                             Toast.makeText(a, L.t("shzDone"), Toast.LENGTH_LONG).show();
+                            /* 装完就把下载的包删掉，别每次更新都在存储里留一份 */
+                            try { if (apk.delete()) DiagLog.log("更新包已删除：" + apk.getName()); }
+                            catch (Throwable ignored) { }
                         } else {
                             Toast.makeText(a, L.t("shzFail"), Toast.LENGTH_LONG).show();
                             openInstaller(a, apk);

@@ -328,7 +328,14 @@ public final class L {
         M.put("termuxInstallPrompt", new String[]{"请在系统安装界面点「安装」，装完会自动继续初始化","Tap Install in the system installer — initialization continues automatically",null,null,null,null,null,null});
         M.put("termuxAllowInstall", new String[]{"需要先允许本应用安装应用，请打开开关后回来再点一次","Allow this app to install packages first, then come back and tap again",null,null,null,null,null,null});
         M.put("termuxWorking", new String[]{"正在和 Termux 通信…","Talking to Termux…",null,null,null,null,null,null});
+        M.put("cleanupApk", new String[]{"清理已安装的安装包","Clean up installed APKs",null,null,null,null,null,null});
+        M.put("cleanupApkNone", new String[]{"没有可清理的安装包","Nothing to clean",null,null,null,null,null,null});
+        M.put("cleanupApkAsk", new String[]{"找到 %1$d 个已经装过的安装包，共 %2$s：\n\n%3$s\n\n删掉这些文件？","Found %1$d APKs that are already installed, total %2$s:\n\n%3$s\n\nDelete them?",null,null,null,null,null,null});
+        M.put("cleanupApkDone", new String[]{"已清理 %1$d 个，释放 %2$s","Cleaned %1$d file(s), freed %2$s",null,null,null,null,null,null});
+        M.put("cleanupApkSome", new String[]{"已清理 %1$d 个（释放 %2$s），还有 %3$d 个删不掉","Cleaned %1$d (%2$s freed), %3$d could not be deleted",null,null,null,null,null,null});
         M.put("termuxUpdateDone", new String[]{"已在 Termux 新会话里执行更新 —— 看到 CAMCTL_OK 就是成功","Update started in a new Termux session — CAMCTL_OK means it worked",null,null,null,null,null,null});
+        M.put("cleanPkgs", new String[]{"清理装过留下的安装包","Clean up leftover installers",null,null,null,null,null,null});
+        M.put("cleanDone", new String[]{"已清理安装包","Installers cleaned",null,null,null,null,null,null});
         M.put("termuxSetupDone", new String[]{"已在 Termux 新会话里初始化 —— 看到 ENV_DONE 就是成功","Init started in a new Termux session — ENV_DONE means it worked",null,null,null,null,null,null});
         M.put("termuxFailed", new String[]{"操作没成功","Operation failed",null,null,null,null,null,null});
         M.put("termuxNeedTermux", new String[]{"没检测到 Termux：adb 安装命令已复制到剪贴板，同时打开官方下载页","Termux not found: the adb install command is on the clipboard and the official download page is opening",null,null,null,null,null,null});

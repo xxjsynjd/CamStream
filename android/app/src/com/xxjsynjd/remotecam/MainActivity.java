@@ -775,6 +775,19 @@ public class MainActivity extends Activity {
         });
         root.addView(termuxSetupBtn);
 
+        /* 清理安装包：更新包、Termux 安装包、camctl 中转文件，装完就收掉 */
+        Button cleanBtn = new Button(this);
+        cleanBtn.setText(L.t("cleanPkgs"));
+        cleanBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                final long[] r = PkgClean.sweep(MainActivity.this);
+                String mb = String.format(java.util.Locale.US, "%.1f", r[1] / 1048576.0);
+                Toast.makeText(MainActivity.this,
+                        L.t("cleanDone") + " " + r[0] + " 个 / " + mb + " MB", Toast.LENGTH_LONG).show();
+            }
+        });
+        root.addView(cleanBtn);
+
         /* 隐私政策入口：渠道要求「除了首次启动的弹窗，进入应用后还必须随时能打开隐私政策」，
            点一下用浏览器打开发布在公网的隐私政策页（等同「设置/我的」板块里的那一项） */
         Button privBtn = new Button(this);
@@ -882,6 +895,15 @@ public class MainActivity extends Activity {
             }
         });
         root.addView(sdBtn);
+
+        /* 存储 → 清理已安装的安装包：手机上堆的那些 CameraStreamingService-x.y.z.apk、
+           随包下发的 Termux 安装包，装完就没用了，但一直占着空间 */
+        Button cleanApkBtn = new Button(this);
+        cleanApkBtn.setText(L.t("cleanupApk"));
+        cleanApkBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { doCleanupApks(); }
+        });
+        root.addView(cleanApkBtn);
 
 
 
@@ -1848,6 +1870,55 @@ public class MainActivity extends Activity {
         then.run();
     }
 
+    /** 清理已安装过的 APK 残留：先扫、列清单确认、再删 */
+    private void doCleanupApks() {
+        final java.util.List<ApkCleanup.Item> items = ApkCleanup.scan(this);
+        if (items.isEmpty()) {
+            Toast.makeText(this, L.t("cleanupApkNone"), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        long total = 0;
+        StringBuilder sb = new StringBuilder();
+        int shown = 0;
+        for (ApkCleanup.Item it : items) {
+            total += it.size;
+            if (shown < 8) {
+                sb.append(it.file.getName()).append("  ")
+                  .append(String.format(java.util.Locale.US, "%.1f MB", it.size / 1048576.0))
+                  .append(it.verName.isEmpty() ? "" : "  v" + it.verName)
+                  .append('\n');
+                shown++;
+            }
+        }
+        if (items.size() > shown) sb.append("…\n");
+        final String list = sb.toString();
+        final String size = String.format(java.util.Locale.US, "%.1f MB", total / 1048576.0);
+        new ObsDialog(this)
+                .setTitle(L.t("cleanupApk"))
+                .setMessage(String.format(L.t("cleanupApkAsk"), items.size(), size, list))
+                .setPositiveButton(L.t("ok"), new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int w) {
+                        new Thread(new Runnable() {
+                            @Override public void run() {
+                                final long[] r = ApkCleanup.delete(items);
+                                DiagLog.log("清理安装包：删除 " + r[0] + " 个，释放 " + r[1] + " 字节，失败 " + r[2]);
+                                runOnUiThread(new Runnable() {
+                                    @Override public void run() {
+                                        String mb = String.format(java.util.Locale.US, "%.1f MB", r[1] / 1048576.0);
+                                        String msg = r[2] > 0
+                                                ? String.format(L.t("cleanupApkSome"), r[0], mb, r[2])
+                                                : String.format(L.t("cleanupApkDone"), r[0], mb);
+                                        Toast.makeText(MainActivity.this, msg, Toast.LENGTH_LONG).show();
+                                    }
+                                });
+                            }
+                        }, "apk-clean").start();
+                    }
+                })
+                .setNegativeButton(L.t("cancel"), null)
+                .show();
+    }
+
     private void copyText(String s) {
         try {
             android.content.ClipboardManager cm = (android.content.ClipboardManager)
@@ -1973,6 +2044,7 @@ public class MainActivity extends Activity {
             TermuxInstall.ensure(this, new TermuxInstall.Cb() {
                 @Override public void done(final boolean ok, final String how) {
                     if (!ok) return;
+                    PkgClean.sweepTermux(MainActivity.this);
                     runOnUiThread(new Runnable() {
                         @Override public void run() {
                             Toast.makeText(MainActivity.this, L.t("termuxWorking"), Toast.LENGTH_SHORT).show();
