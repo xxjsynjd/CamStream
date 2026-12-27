@@ -111,6 +111,17 @@ public final class TermuxSetup {
                 return r;
             }
             r.reached = true;
+            /* Termux 0.118+ 把结果塞在 result 这个子 Bundle 里（ResultReturner），
+               老版本才平铺在 extras 上。以前只读顶层，于是 exitCode 永远取默认值
+               Integer.MIN_VALUE，明明跑成功了也报 Operation failed */
+            Bundle inner = null;
+            try { inner = b.getBundle("result"); } catch (Throwable ignored) {}
+            if (inner != null) {
+                DiagLog.log("TermuxSetup 回执在 result 子包，keys=" + inner.keySet());
+                b = inner;
+            } else {
+                DiagLog.log("TermuxSetup 回执平铺，keys=" + b.keySet());
+            }
             r.exitCode = b.getInt("exitCode", Integer.MIN_VALUE);
             r.stdout = safe(b.getString("stdout"));
             r.stderr = safe(b.getString("stderr"));
