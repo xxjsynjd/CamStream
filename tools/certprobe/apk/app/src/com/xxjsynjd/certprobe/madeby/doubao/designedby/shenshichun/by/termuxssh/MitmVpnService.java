@@ -69,6 +69,9 @@ public class MitmVpnService extends VpnService implements Runnable {
         if (running) return;
         try {
             parseRoute(targetIp);
+            Logx.i("构造 VPN：目标 " + int2ip(netIp) + "/" + netPrefix
+                    + "  端口 " + (targetPort == 0 ? "任意" : String.valueOf(targetPort))
+                    + "  MTU " + MTU);
 
             Builder b = new Builder();
             b.setSession("CertProbe MITM");
@@ -76,18 +79,42 @@ public class MitmVpnService extends VpnService implements Runnable {
             b.addRoute(int2ip(netIp), netPrefix);   // 支持 192.168.0.0/24 这种整段劫持
             b.setMtu(MTU);
             b.setBlocking(true);
-            tun = b.establish();
-            if (tun == null) {
-                Logx.e("establish() 返回 null：可能没拿到 VPN 授权");
+            try {
+                tun = b.establish();
+            } catch (Throwable t) {
+                Logx.e("establish() 抛异常：" + t);
                 stopSelf();
                 return;
             }
+            if (tun == null) {
+                Logx.e("establish() 返回 null：系统没给 tun，通常是别的 VPN 正占着，或没授权");
+                stopSelf();
+                return;
+            }
+            Logx.ok("tun 已建立 fd=" + tun.getFd());
             in = new FileInputStream(tun.getFileDescriptor()).getChannel();
             out = new FileOutputStream(tun.getFileDescriptor()).getChannel();
             running = true;
             worker = new Thread(this, "mitm-tun");
             worker.setDaemon(true);
             worker.start();
+
+            Thread beat = new Thread(new Runnable() {
+                @Override public void run() {
+                    int tick = 0;
+                    while (running) {
+                        try { Thread.sleep(3000); } catch (Throwable ignored) {}
+                        if (!running) break;
+                        tick++;
+                        Logx.i("运行中 " + (tick * 3) + "s  tun=" + (tun != null ? "开" : "关")
+                                + "  收包=" + cIn + " 命中=" + cHit + " SYN=" + cSyn
+                                + " 数据包=" + cData + " 握手成功=" + cTls
+                                + " 会话=" + conns.size());
+                    }
+                }
+            }, "mitm-beat");
+            beat.setDaemon(true);
+            beat.start();
             Logx.i("MITM 已启动，劫持 " + targetIp
                     + (targetPort == 0 ? " 任意端口" : ":" + targetPort));
         } catch (Throwable t) {
@@ -191,6 +218,12 @@ public class MitmVpnService extends VpnService implements Runnable {
             c.dstPort = dport;
             c.rcvNxt = (seq + 1) & 0xffffffffL;
             c.sndNxt = (int) (System.nanoTime() & 0x7fffffff);
+            if (c.tls == null) {
+                Logx.e("证书没装配好，直接 RST，别让客户端等握手超时");
+                sendTcp(c, RST | ACK, null);
+                stat();
+                return;
+            }
             conns.put((int) key, c);
             cSyn++;
             Logx.i("SYN 命中 → " + int2ip(dstIp) + ":" + dport
@@ -240,11 +273,7 @@ public class MitmVpnService extends VpnService implements Runnable {
 
     /** 每 3 秒把计数打一行，界面不刷屏但能看出有没有流量 */
     private void stat() {
-        long now = System.currentTimeMillis();
-        if (now - lastStat < 3000) return;
-        lastStat = now;
-        Logx.i("统计 收包=" + cIn + " 命中=" + cHit + " SYN=" + cSyn
-                + " 数据包=" + cData + " 握手成功=" + cTls + " 会话=" + conns.size());
+        // 计数交给心跳线程统一输出，这里不刷屏
     }
 
     /* ------------------------------------------------------------------ 发包 */
@@ -308,12 +337,16 @@ public class MitmVpnService extends VpnService implements Runnable {
 
         Conn() {
             try {
-                tls = Ssl.factory().createSSLEngine();
+                javax.net.ssl.SSLContext sc = Ssl.factory();
+                if (sc == null) { tls = null; Logx.e("证书未装配好，握手无法进行"); return; }
+                tls = sc.createSSLEngine();
                 tls.setUseClientMode(false);
                 netIn = ByteBuffer.allocate(tls.getSession().getPacketBufferSize() * 2);
                 netOut = ByteBuffer.allocate(tls.getSession().getPacketBufferSize() * 2);
                 appIn = ByteBuffer.allocate(tls.getSession().getApplicationBufferSize() * 2);
+                if (tls == null) Logx.e("建 TLS 引擎失败：SSLContext 为 null，检查 assets/server.p12");
             } catch (Throwable t) {
+                tls = null;
                 Logx.e("建 TLS 引擎失败：" + t);
             }
         }

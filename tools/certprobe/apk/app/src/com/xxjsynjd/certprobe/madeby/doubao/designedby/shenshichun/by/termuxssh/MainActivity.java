@@ -322,6 +322,7 @@ public class MainActivity extends Activity implements Logx.Sink {
 
     private void startVpn() {
         String ip = ipBox.getText().toString().trim();
+        Logx.i("点击「VPN 劫持」，目标输入=" + ip + " 端口输入=" + portBox.getText());
         if (ip.length() == 0) {
             Toast.makeText(this, "先填目标 IP", Toast.LENGTH_SHORT).show();
             return;
@@ -329,7 +330,13 @@ public class MainActivity extends Activity implements Logx.Sink {
         int port = port();
         if (port <= 0) return;
 
-        Intent prep = VpnService.prepare(this);
+        Intent prep = null;
+        try {
+            prep = VpnService.prepare(this);
+        } catch (Throwable t) {
+            Logx.e("prepare() 出错：" + t);
+        }
+        Logx.i(prep == null ? "已有 VPN 授权，直接建立" : "系统要求授权，正在弹框");
         if (prep != null) {
             startActivityForResult(prep, REQ_VPN);
             return;
@@ -341,6 +348,7 @@ public class MainActivity extends Activity implements Logx.Sink {
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
         if (req == REQ_VPN) {
+            Logx.i("VPN 授权返回：" + (res == RESULT_OK ? "同意" : "拒绝"));
             if (res == RESULT_OK) {
                 launchVpn(ipBox.getText().toString().trim(), port());
             } else {
@@ -553,6 +561,28 @@ public class MainActivity extends Activity implements Logx.Sink {
             }
         } catch (Throwable ignored) {}
         return "未知";
+    }
+
+    private final android.os.Handler tick = new android.os.Handler(
+            android.os.Looper.getMainLooper());
+    private final Runnable ticker = new Runnable() {
+        @Override public void run() {
+            refreshStatus();
+            tick.postDelayed(this, 1000);
+        }
+    };
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        tick.removeCallbacks(ticker);
+        tick.post(ticker);
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        tick.removeCallbacks(ticker);
     }
 
     private void refreshStatus() {
