@@ -764,43 +764,6 @@ public class MainActivity extends Activity {
         });
         root.addView(aclBtn);
 
-        /* Termux 控制台入口：点一下就在 Termux 里新开一个会话跑 camctl config（进配置视图），
-           手机端和 Termux 端共用同一套口令与视图权限，不用回到桌面自己敲命令 */
-        Button termuxBtn = new Button(this);
-        termuxBtn.setText(L.t("termuxConsole"));
-        termuxBtn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { openTermuxConsole(); }
-        });
-        root.addView(termuxBtn);
-
-        /* 更新 Termux 里的 camctl：把 APK 自带的那份覆盖进 $PREFIX/bin/camctl */
-        Button termuxUpBtn = new Button(this);
-        termuxUpBtn.setText(L.t("termuxUpdate"));
-        termuxUpBtn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { doTermuxUpdate(); }
-        });
-        root.addView(termuxUpBtn);
-
-        /* ADB 注入：APP 自己当 adb 客户端连本机无线调试，用 run-as 把 allow-external-apps 写进 Termux */
-        Button adbInjectBtn = new Button(this);
-        adbInjectBtn.setText(L.t("adbInject"));
-        adbInjectBtn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { doAdbInject(); }
-        });
-        root.addView(adbInjectBtn);
-
-        /* 安装 Termux 终端 / 初始化环境：先弹警告说清 ADB 与 Allow External Apps 这两件事 */
-        Button termuxSetupBtn = new Button(this);
-        termuxSetupBtn.setText(L.t("termuxSetup"));
-        /* 长按：指导被关掉以后，从这里重新打开 */
-        termuxSetupBtn.setOnLongClickListener(new View.OnLongClickListener() {
-            @Override public boolean onLongClick(View v) { askRestoreGuide(); return true; }
-        });
-        termuxSetupBtn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { warnTermuxSetup(); }
-        });
-        root.addView(termuxSetupBtn);
-
         /* 清理安装包：更新包、Termux 安装包、camctl 中转文件，装完就收掉 */
         Button cleanBtn = new Button(this);
         cleanBtn.setText(L.t("cleanPkgs"));
@@ -1668,7 +1631,8 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT));
 
         final String[] cats = { L.t("general"), L.t("output"), L.t("video"),
-                L.t("audio"), L.t("bossKey"), L.t("storage"), L.t("about") };
+                L.t("audio"), L.t("bossKey"), L.t("storage"), L.t("terminal"),
+                L.t("about") };
         settingsTabs = new TextView[cats.length];
         for (int i = 0; i < cats.length; i++) {
             TextView tv = new TextView(this);
@@ -1723,6 +1687,7 @@ public class MainActivity extends Activity {
         else if (idx == 3) fillAudioPane(settingsContent);
         else if (idx == 4) fillBossPane(settingsContent);
         else if (idx == 5) fillStoragePane(settingsContent);
+        else if (idx == 6) fillTerminalPane(settingsContent);
         else fillAboutPane(settingsContent);
         /* 切类别时右栏是新建的控件，样式得补一遍，否则还是系统按钮模样 */
         PanelKit.themeAll(settingsContent, dp);
@@ -2509,6 +2474,96 @@ public class MainActivity extends Activity {
         } catch (Throwable ignored) {
         }
         return super.dispatchKeyEvent(e);
+    }
+
+    /** 终端（Termux）：原来摆主界面那四个按钮挪到这里，行为一律不动 */
+    private void fillTerminalPane(LinearLayout box) {
+        final float dp = getResources().getDisplayMetrics().density;
+        final int pad = (int) (dp * 16);
+        box.addView(PanelKit.sectionLabel(this, L.t("terminal")));
+
+        TextView desc = new TextView(this);
+        desc.setText(L.t("termDesc"));
+        desc.setTextColor(Color.parseColor("#9AA0A6"));
+        desc.setTextSize(12);
+        desc.setLineSpacing(4, 1);
+        desc.setPadding(0, (int) (dp * 6), 0, (int) (dp * 8));
+        box.addView(desc);
+
+        /* 状态一行：只看本地条件（装没装、RUN_COMMAND 有没有），不发包探活 */
+        TextView st = new TextView(this);
+        st.setText(L.t("termState") + " " + termuxStateText());
+        st.setTextColor(Color.parseColor("#9AA0A6"));
+        st.setTextSize(12);
+        st.setPadding(0, 0, 0, pad);
+        box.addView(st);
+
+        Button termuxBtn = new Button(this);
+        termuxBtn.setText(L.t("termuxConsole"));
+        PanelKit.obsButton(termuxBtn, dp);
+        termuxBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { openTermuxConsole(); }
+        });
+        box.addView(termuxBtn);
+
+        Button termuxUpBtn = new Button(this);
+        termuxUpBtn.setText(L.t("termuxUpdate"));
+        PanelKit.obsButton(termuxUpBtn, dp);
+        termuxUpBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { doTermuxUpdate(); }
+        });
+        LinearLayout.LayoutParams ulp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        ulp.topMargin = (int) (dp * 8);
+        box.addView(termuxUpBtn, ulp);
+
+        Button adbInjectBtn = new Button(this);
+        adbInjectBtn.setText(L.t("adbInject"));
+        PanelKit.obsButton(adbInjectBtn, dp);
+        adbInjectBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { doAdbInject(); }
+        });
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        alp.topMargin = (int) (dp * 8);
+        box.addView(adbInjectBtn, alp);
+
+        Button termuxSetupBtn = new Button(this);
+        termuxSetupBtn.setText(L.t("termuxSetup"));
+        PanelKit.obsButton(termuxSetupBtn, dp);
+        /* 长按：指导被关掉以后，从这里重新打开 */
+        termuxSetupBtn.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override public boolean onLongClick(View v) { askRestoreGuide(); return true; }
+        });
+        termuxSetupBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { warnTermuxSetup(); }
+        });
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        slp.topMargin = (int) (dp * 8);
+        box.addView(termuxSetupBtn, slp);
+
+        TextView hint = new TextView(this);
+        hint.setText(L.t("termHint"));
+        hint.setTextColor(Color.parseColor("#6B7280"));
+        hint.setTextSize(11);
+        hint.setLineSpacing(4, 1);
+        hint.setPadding(0, pad, 0, 0);
+        box.addView(hint);
+    }
+
+    /** 终端状态文案：装没装、权限有没有 */
+    private String termuxStateText() {
+        try {
+            int d = TermuxSetup.diagnose(MainActivity.this);
+            if (d == TermuxSetup.DIAG_NOT_INSTALLED) return L.t("termNoApp");
+            if (d == TermuxSetup.DIAG_NO_PERM) return L.t("termNoPerm");
+            if (d == TermuxSetup.DIAG_NO_SERVICE) return L.t("termNoSvc");
+            if (d == TermuxSetup.DIAG_NO_REPLY) return L.t("termNoReply");
+            return L.t("termOk");
+        } catch (Throwable t) {
+            return "-";
+        }
     }
 
     private void fillStoragePane(LinearLayout box) {

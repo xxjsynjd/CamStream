@@ -364,6 +364,15 @@ public final class L {
         M.put("aDevOff", new String[]{"已禁用","Disabled",null,null,null,null,null,null});
         M.put("aDevDefault", new String[]{"默认设备","Default device",null,null,null,null,null,null});
         M.put("aMonHint", new String[]{"监听把采到的声音播到你选的输出上；用扬声器监听得离远点，不然会啸叫。","Monitoring plays captured audio to the output you pick; keep your distance from the speakers or it will howl.",null,null,null,null,null,null});
+        M.put("terminal", new String[]{"终端","Terminal",null,null,null,null,null,null});
+        M.put("termDesc", new String[]{"Termux 是这台手机上的命令行终端；下面这几个按钮管的就是它和 camctl 的对接。","Termux is the command line on this phone; these buttons wire it up to camctl.",null,null,null,null,null,null});
+        M.put("termState", new String[]{"状态：","Status: ",null,null,null,null,null,null});
+        M.put("termOk", new String[]{"Termux 已安装，RUN_COMMAND 权限已给","Termux installed, RUN_COMMAND granted",null,null,null,null,null,null});
+        M.put("termNoApp", new String[]{"没装 Termux（点最下面那个按钮装）","Termux is not installed (use the last button)",null,null,null,null,null,null});
+        M.put("termNoPerm", new String[]{"Termux 已装，但 RUN_COMMAND 权限没给","Termux installed, RUN_COMMAND not granted",null,null,null,null,null,null});
+        M.put("termNoSvc", new String[]{"Termux 服务没起来，去 Termux 里开一次","Termux service not running, open Termux once",null,null,null,null,null,null});
+        M.put("termNoReply", new String[]{"Termux 没回执（部分系统如此）","No reply from Termux (normal on some ROMs)",null,null,null,null,null,null});
+        M.put("termHint", new String[]{"第一次用建议顺序：安装 Termux 终端 → ADB 注入 Termux 配置 → 更新 camctl；之后只要「在 Termux 终端打开控制台」就能进配置视图。长按「安装 Termux 终端」可以重新打开使用指导。","First run: Install Termux → Inject config over ADB → Update camctl. After that, \"Open console in Termux\" is enough. Long-press the install button to reopen the guide.",null,null,null,null,null,null});
         M.put("outAudio", new String[]{"音频编码","Audio encoding",null,null,null,null,null,null});
         M.put("aReconnectHint", new String[]{"改动对之后建立的音频连接生效，已连着的（例如 OBS 的音频源）重连一次即可。","Changes apply to new audio connections; reconnect an existing one (e.g. OBS audio source) to pick it up.",null,null,null,null,null,null});
         M.put("outResOut", new String[]{"输出分辨率（编码尺寸）","Output (scaled) resolution",null,null,null,null,null,null});
