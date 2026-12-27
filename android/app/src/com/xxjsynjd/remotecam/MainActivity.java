@@ -2057,6 +2057,13 @@ public class MainActivity extends Activity {
      * 一个「没权限」，无从下手。改走 adb 后各版本行为一致。
      */
     private void grantTermuxViaAdb() {
+        /* 无线调试是 Android 11 才引入的：10 及以下连 _adb-tls-connect 这个 mDNS
+           服务都不存在，去连只会白等一个 20 秒超时，不如直接把三条路讲清楚 */
+        if (Build.VERSION.SDK_INT < 30) {
+            DiagLog.log("Android " + Build.VERSION.RELEASE + " 没有无线调试，跳过 ADB 授权");
+            termuxNoPermDialog();
+            return;
+        }
         Notify.progress(this, L.t("termuxAdbTrying"), -1);
         new Thread(new Runnable() {
             @Override public void run() {
