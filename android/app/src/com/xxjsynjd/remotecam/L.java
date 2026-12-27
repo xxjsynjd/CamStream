@@ -328,6 +328,10 @@ public final class L {
         M.put("termuxInstallPrompt", new String[]{"请在系统安装界面点「安装」，装完会自动继续初始化","Tap Install in the system installer — initialization continues automatically",null,null,null,null,null,null});
         M.put("termuxAllowInstall", new String[]{"需要先允许本应用安装应用，请打开开关后回来再点一次","Allow this app to install packages first, then come back and tap again",null,null,null,null,null,null});
         M.put("termuxWorking", new String[]{"正在和 Termux 通信…","Talking to Termux…",null,null,null,null,null,null});
+        M.put("settings", new String[]{"设置","Settings",null,null,null,null,null,null});
+        M.put("storage", new String[]{"存储","Storage",null,null,null,null,null,null});
+        M.put("back", new String[]{"\u2039 返回","\u2039 Back",null,null,null,null,null,null});
+        M.put("cleanupApkDesc", new String[]{"只列出本机已经装过、且版本不比已装版本新的 .apk（更新包、随包下发的 Termux 安装包等）。点一下先给清单，确认后才删。","Only .apk files whose package is already installed on this device and whose versionCode is not newer are listed. Tap to see the list first; nothing is deleted before you confirm.",null,null,null,null,null,null});
         M.put("cleanupApk", new String[]{"清理已安装的安装包","Clean up installed APKs",null,null,null,null,null,null});
         M.put("cleanupApkNone", new String[]{"没有可清理的安装包","Nothing to clean",null,null,null,null,null,null});
         M.put("cleanupApkAsk", new String[]{"找到 %1$d 个已经装过的安装包，共 %2$s：\n\n%3$s\n\n删掉这些文件？","Found %1$d APKs that are already installed, total %2$s:\n\n%3$s\n\nDelete them?",null,null,null,null,null,null});

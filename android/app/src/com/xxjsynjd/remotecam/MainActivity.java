@@ -896,16 +896,6 @@ public class MainActivity extends Activity {
         });
         root.addView(sdBtn);
 
-        /* 存储 → 清理已安装的安装包：手机上堆的那些 CameraStreamingService-x.y.z.apk、
-           随包下发的 Termux 安装包，装完就没用了，但一直占着空间 */
-        Button cleanApkBtn = new Button(this);
-        cleanApkBtn.setText(L.t("cleanupApk"));
-        cleanApkBtn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { doCleanupApks(); }
-        });
-        root.addView(cleanApkBtn);
-
-
 
         micChk = new android.widget.CheckBox(this);
         micChk.setText(L.t("micEnable"));
@@ -1512,12 +1502,15 @@ public class MainActivity extends Activity {
         anchor.getLocationOnScreen(loc);
         float dp = getResources().getDisplayMetrics().density;
         java.util.List<MixerPopup.Item> items = new java.util.ArrayList<MixerPopup.Item>();
+        items.add(new MixerPopup.Item(3, L.t("settings")));
         items.add(new MixerPopup.Item(1, L.t("qssLoad")));
         if (ObsQss.active(this)) items.add(new MixerPopup.Item(2, L.t("qssClear")));
         MixerPopup.show(this, anchor, loc[0] + anchor.getWidth() - 150 * dp,
                 loc[1] + anchor.getHeight(), items, new MixerPopup.OnPick() {
                     @Override public void onPick(int id) {
-                        if (id == 1) {
+                        if (id == 3) {
+                            showSettings();
+                        } else if (id == 1) {
                             pickQss();
                         } else if (id == 2) {
                             ObsQss.clear(MainActivity.this);
@@ -1527,6 +1520,69 @@ public class MainActivity extends Activity {
                         }
                     }
                 }, null);
+    }
+
+    /**
+     * 设置页：右上角 ⋮ → 设置。现在是「存储」一组，放清理装过的安装包。
+     * 全屏替换掉主界面，左上角返回用 recreate() 把主界面重搭回来。
+     */
+    private void showSettings() {
+        float dp = getResources().getDisplayMetrics().density;
+        int pad = (int) (dp * 16);
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(pad, pad, pad, pad);
+        root.setBackgroundColor(PanelKit.BG_ROOT);
+
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(android.view.Gravity.CENTER_VERTICAL);
+
+        Button back = new Button(this);
+        back.setText(L.t("back"));
+        back.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { recreate(); }
+        });
+        head.addView(back);
+
+        TextView title = new TextView(this);
+        title.setText(L.t("settings"));
+        title.setTextColor(PanelKit.TEXT);
+        title.setTextSize(20);
+        title.setPadding(pad, 0, 0, 0);
+        head.addView(title, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        root.addView(head);
+
+        TextView sec = new TextView(this);
+        sec.setText(L.t("storage"));
+        sec.setTextColor(Color.parseColor("#9AA3B2"));
+        sec.setTextSize(13);
+        sec.setPadding(0, pad, 0, pad / 2);
+        root.addView(sec);
+
+        TextView desc = new TextView(this);
+        desc.setText(L.t("cleanupApkDesc"));
+        desc.setTextColor(Color.parseColor("#6B7280"));
+        desc.setTextSize(12);
+        desc.setLineSpacing(4, 1);
+        desc.setPadding(0, 0, 0, pad);
+        root.addView(desc);
+
+        Button cleanApkBtn = new Button(this);
+        cleanApkBtn.setText(L.t("cleanupApk"));
+        cleanApkBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { doCleanupApks(); }
+        });
+        root.addView(cleanApkBtn);
+
+        android.widget.ScrollView sv = new android.widget.ScrollView(this);
+        sv.setBackgroundColor(Color.parseColor("#111318"));
+        sv.setFillViewport(true);
+        sv.addView(root);
+        PanelKit.themeAll(root, dp);
+        setContentView(sv);
     }
 
     /** 选样式表：OBS 的 .qss 和主题 .obt 都是纯文本，类型索性全开 */
