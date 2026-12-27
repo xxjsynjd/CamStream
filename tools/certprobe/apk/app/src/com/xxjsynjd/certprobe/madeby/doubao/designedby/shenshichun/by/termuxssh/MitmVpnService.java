@@ -55,6 +55,30 @@ public class MitmVpnService extends VpnService implements Runnable {
 
     private final Map<Integer, Conn> conns = new HashMap<Integer, Conn>();
 
+    // 双闸门：并发会话数 + 每秒新建数。任何回环/风暴都会在第一秒被掐住
+    private static final int MAX_CONN = 24;
+    private static final int MAX_NEW_PER_SEC = 4;
+    private long winStart;
+    private int winCount;
+
+    private boolean gate() {
+        long now = System.currentTimeMillis();
+        if (now - winStart > 1000) {
+            winStart = now;
+            winCount = 0;
+        }
+        if (conns.size() >= MAX_CONN) {
+            Logx.w("会话数已达上限 " + MAX_CONN + "，新 SYN 直接拒绝");
+            return false;
+        }
+        if (winCount >= MAX_NEW_PER_SEC) {
+            Logx.w("这一秒新建连接过多（疑似回环），拒绝新 SYN");
+            return false;
+        }
+        winCount++;
+        return true;
+    }
+
     /* ------------------------------------------------------------------ 生命周期 */
 
     @Override
@@ -218,12 +242,30 @@ public class MitmVpnService extends VpnService implements Runnable {
         long key = ((long) dstIp << 20) ^ (sport & 0xffff);
         Conn c = conns.get((int) key);
 
+        if ((flags & SYN) != 0 && c != null) {
+            // 客户端重传 SYN：必须补一个 SYN-ACK，否则它会一直重传到超时
+            sendTcp(c, SYN | ACK, null);
+            stat();
+            return;
+        }
+
         if ((flags & SYN) != 0 && c == null) {
+            if (!gate()) {
+                Conn no = new Conn();
+                no.clientIp = srcIp;
+                no.clientPort = sport;
+                no.dstIp = dstIp;
+                no.dstPort = dport;
+                sendTcp(no, RST | ACK, null);
+                stat();
+                return;
+            }
             c = new Conn();
             c.clientIp = srcIp;
             c.clientPort = sport;
             c.dstIp = dstIp;
             c.dstPort = dport;
+            c.key = (int) key;
             c.rcvNxt = (seq + 1) & 0xffffffffL;
             c.sndNxt = (int) (System.nanoTime() & 0x7fffffff);
             if (c.tls == null) {
@@ -334,6 +376,7 @@ public class MitmVpnService extends VpnService implements Runnable {
         int clientPort;
         int dstIp;
         int dstPort;
+        int key;
         long rcvNxt;          // 期望收到的下一个序号
         int sndNxt;           // 下一个要发的序号
 
@@ -407,20 +450,23 @@ public class MitmVpnService extends VpnService implements Runnable {
             }
         }
 
-        /** 把客户端明文原样送上游。上游还没连上就先排队，别丢 */
+        /** 客户端明文入队，绝不阻塞 tun 线程 */
+        final java.util.ArrayList<byte[]> upQ = new java.util.ArrayList<byte[]>();
+
         void pushUp(byte[] d) {
-            for (int i = 0; i < 40 && !upReady && !upDead; i++) {
-                try { Thread.sleep(50); } catch (Throwable ignored) {}
-            }
-            if (upOut == null || upDead) return;
-            try {
-                synchronized (this) {
-                    upOut.write(d);
-                    upOut.flush();
+            synchronized (upQ) {
+                if (upReady && upOut != null) {
+                    try {
+                        upOut.write(d);
+                        upOut.flush();
+                    } catch (Throwable t) {
+                        Logx.e("写上游失败：" + t);
+                        upDead = true;
+                    }
+                    return;
                 }
-            } catch (Throwable t) {
-                Logx.e("写上游失败：" + t);
-                upDead = true;
+                if (upQ.size() >= 64) upQ.remove(0);
+                upQ.add(d);
             }
         }
 
@@ -432,16 +478,33 @@ public class MitmVpnService extends VpnService implements Runnable {
                     try {
                         javax.net.ssl.SSLContext sc = Ssl.client();
                         if (sc == null) { upDead = true; return; }
+
+                        // 必须先在「裸 socket」上 protect：SSLSocket 直接 protect 在部分
+                        // ROM 上返回 false，一旦失败这条上游会绕回自己的 tun，无限放大
+                        java.net.Socket raw = new java.net.Socket();
+                        if (!svc.protect(raw)) {
+                            Logx.e("protect 失败：上游会回环，放弃这条连接");
+                            try { raw.close(); } catch (Throwable ignored) {}
+                            upDead = true;
+                            return;
+                        }
+                        raw.connect(new java.net.InetSocketAddress(int2ip(dstIp), dstPort), 4000);
                         javax.net.ssl.SSLSocket s = (javax.net.ssl.SSLSocket)
-                                sc.getSocketFactory().createSocket();
-                        svc.protect(s);                       // 关键：自己出去的流量不能再进 tun
-                        s.connect(new java.net.InetSocketAddress(int2ip(dstIp), dstPort), 4000);
+                                sc.getSocketFactory().createSocket(
+                                        raw, int2ip(dstIp), dstPort, true);
                         s.setSoTimeout(0);
                         s.startHandshake();
                         up = s;
                         upOut = s.getOutputStream();
                         upIn = s.getInputStream();
-                        upReady = true;
+                        synchronized (upQ) {
+                            for (int i = 0; i < upQ.size(); i++) {
+                                upOut.write(upQ.get(i));
+                            }
+                            upQ.clear();
+                            upReady = true;
+                        }
+                        upOut.flush();
                         Logx.ok("上游已接通 " + dst + "（" + s.getSession().getProtocol() + "）");
                         byte[] b = new byte[8192];
                         int n;
@@ -456,6 +519,8 @@ public class MitmVpnService extends VpnService implements Runnable {
                     } finally {
                         upDead = true;
                         try { if (up != null) up.close(); } catch (Throwable ignored) {}
+                        try { Thread.sleep(1500); } catch (Throwable ignored) {}
+                        MitmVpnService.this.conns.remove(key);
                     }
                 }
             }, "relay-" + dstPort);
