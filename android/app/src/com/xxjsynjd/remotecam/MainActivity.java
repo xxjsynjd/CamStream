@@ -94,6 +94,14 @@ public class MainActivity extends Activity {
         DiagLog.init(this);
         DiagLog.log("界面打开 / ui open");
 
+        /* 首次使用必须设配置口令：没有口令时同网段任何设备都能读能控（equals 无锁）。
+           没过这一关就不建主界面，服务也不让它跑，从源头消掉「无口令态」 */
+        if (!cfg.hasPass()) {
+            try { stopService(new Intent(this, CameraServerService.class)); } catch (Throwable ignored) {}
+            firstRunSetPass();
+            return;
+        }
+
         int pad = (int) (getResources().getDisplayMetrics().density * 16);
 
         LinearLayout root = new LinearLayout(this);
@@ -1935,12 +1943,100 @@ public class MainActivity extends Activity {
         setIntent(intent);
     }
 
+    /** 首次引导：强制设置配置口令，设好才放行进入主界面 */
+    private void firstRunSetPass() {
+        final float dp0 = getResources().getDisplayMetrics().density;
+        int pad = (int) (dp0 * 20);
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(pad, pad, pad, pad);
+        root.setBackgroundColor(PanelKit.BG_ROOT);
+
+        TextView h = new TextView(this);
+        h.setText("首次使用：设置配置口令");
+        h.setTextColor(PanelKit.TEXT);
+        h.setTextSize(22);
+        root.addView(h);
+
+        TextView tip = new TextView(this);
+        tip.setText("这台设备的画面和控制口在局域网里是开放的。没有口令，同网段的任何设备都能看画面、改设置、关摄像头。\n"
+                + "请设一个只有你知道的口令（至少 6 位），网页控制台、OBS 插件、camctl 都用它。口令只保存哈希，不上传。");
+        tip.setTextColor(Color.parseColor("#9AA3B2"));
+        tip.setTextSize(13);
+        tip.setPadding(0, pad / 2, 0, pad);
+        root.addView(tip);
+
+        final EditText p1 = new EditText(this);
+        p1.setHint("输入口令");
+        p1.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        p1.setSingleLine(true);
+        p1.setTextColor(Color.parseColor("#E6E9EF"));
+        p1.setHintTextColor(Color.parseColor("#6B7280"));
+        root.addView(p1);
+
+        final EditText p2 = new EditText(this);
+        p2.setHint("再输一次");
+        p2.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        p2.setSingleLine(true);
+        p2.setTextColor(Color.parseColor("#E6E9EF"));
+        p2.setHintTextColor(Color.parseColor("#6B7280"));
+        root.addView(p2);
+
+        final TextView err = new TextView(this);
+        err.setTextColor(Color.parseColor("#FF6B6B"));
+        err.setTextSize(13);
+        err.setPadding(0, pad / 3, 0, 0);
+        root.addView(err);
+
+        TextView ok = new TextView(this);
+        ok.setText("设置并进入");
+        ok.setTextColor(PanelKit.TEXT);
+        ok.setTextSize(16);
+        ok.setGravity(android.view.Gravity.CENTER);
+        ok.setBackground(PanelKit.buttonBg(dp0));
+        ok.setClickable(true);
+        LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, (int) (dp0 * 46));
+        olp.topMargin = pad;
+        ok.setLayoutParams(olp);
+        ok.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                String a = p1.getText().toString();
+                String b = p2.getText().toString();
+                if (a.length() < 6) { err.setText("口令至少 6 位"); return; }
+                if (!a.equals(b)) { err.setText("两次输入不一致"); return; }
+                cfg.setPassHash(SigCheck.sha256Hex(Config.PREFIX_HASH + a));
+                DiagLog.log("首次引导：配置口令已设置（长度 " + a.length() + "）");
+                Toast.makeText(MainActivity.this, "口令已设置", Toast.LENGTH_SHORT).show();
+                recreate();
+            }
+        });
+        root.addView(ok);
+
+        TextView foot = new TextView(this);
+        foot.setText("设好之后可在网页控制台「设置」里修改；忘记口令只能在设备上重设（需锁屏验证）。");
+        foot.setTextColor(Color.parseColor("#6B7280"));
+        foot.setTextSize(12);
+        foot.setPadding(0, pad / 2, 0, 0);
+        root.addView(foot);
+
+        android.widget.ScrollView sv = new android.widget.ScrollView(this);
+        sv.addView(root);
+        sv.setBackgroundColor(PanelKit.BG_ROOT);
+        setContentView(sv);
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
         /* 隐私政策还没同意时界面是空白的，字段全是 null：
            这里必须先返回，否则 updateUi() 空指针、一打开就崩 */
         if (!Privacy.agreed(this)) return;
+        /* 首次引导页（还没设口令）时主界面控件同样不存在，updateUi/refreshSets 会空指针 */
+        if (cfg == null || !cfg.hasPass()) return;
         DiagLog.init(this);
         updateUi();
         /* 通知里点了「已就绪，继续」：不管是从栈顶复用还是新建实例，都在这里统一消费一次 */
