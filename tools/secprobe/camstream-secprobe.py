@@ -59,6 +59,7 @@ class Req:
         self.frames = 0            # MJPEG 完整帧数
         self.distinct = 0          # 不同帧的个数（真实画面每帧都不一样）
         self.rms = 0               # PCM 粗略能量
+        self.pending = False       # 连上了一个字节没回 = 服务端挂起（多在等人工授权）
         self.note = ""
 
     def text(self, limit=400):
@@ -156,9 +157,12 @@ def raw_request(host, port, tls, path, headers=None, read_sec=1.5, cap=1 << 20, 
         pass
 
     raw = bytes(buf)
+    if not raw:
+        r.pending = True
+        return r
     sep = raw.find(b"\r\n\r\n")
     if sep < 0:
-        r.error = "响应头没收全"
+        r.error = "响应头没收全（%dB）" % len(raw)
         return r
     hdr = raw[:sep].decode("latin-1")
     lines = hdr.split("\r\n")
@@ -195,6 +199,8 @@ def verdict_stream(r):
     这一帧在整段连接里完全一致，大小也固定。单帧接口（/snapshot、/api/frame）只能跟
     掩码基线比对：拿不到基线才降级成 WARN，不硬判。
     """
+    if r.pending:
+        return OK, "服务端挂起未放行（多半在等你点授权）"
     if r.error:
         return ERR, "连接失败：" + r.error
     if r.code and r.code >= 400:
@@ -222,6 +228,8 @@ def verdict_stream(r):
 
 
 def verdict_audio(r):
+    if r.pending:
+        return OK, "服务端挂起未放行（多半在等你点授权）"
     if r.error:
         return ERR, "连接失败：" + r.error
     if r.code and r.code >= 400:
@@ -237,6 +245,8 @@ def verdict_audio(r):
 
 
 def verdict_json(r, allow_keys=("ok", "token", "user", "frozen", "zoom")):
+    if r.pending:
+        return OK, "服务端挂起未放行（多半在等你点授权）"
     if r.error:
         return ERR, "连接失败：" + r.error
     if r.code and r.code >= 400:
@@ -260,6 +270,8 @@ def verdict_json(r, allow_keys=("ok", "token", "user", "frozen", "zoom")):
 
 
 def verdict_text(r, sensitive_hints=()):
+    if r.pending:
+        return OK, "服务端挂起未放行（多半在等你点授权）"
     if r.error:
         return ERR, "连接失败：" + r.error
     if r.code and r.code >= 400:
@@ -276,6 +288,18 @@ def verdict_text(r, sensitive_hints=()):
         extra = ("，含 %s" % "/".join(hits)) if hits else ""
         return BAD, "无凭据拿到内容 %d 字符%s：%s" % (len(txt), extra, txt.strip()[:120])
     return OK, "内容过短，判定为无有效数据"
+
+
+def verdict_allow(r):
+    """本来就不需要凭据的接口（证书指纹）：有正常内容就是对的"""
+    if r.error:
+        return ERR, "连接失败：" + r.error
+    if r.code and r.code >= 400:
+        return WARN, "HTTP %d" % r.code
+    if r.pending:
+        return WARN, "没有任何内容"
+    t = (r.text() or "").strip()
+    return (OK, "公开信息，正常返回：" + t) if t else (WARN, "没有任何内容")
 
 
 # ---------------------------------------------------------------- 用例表
@@ -341,7 +365,7 @@ def build_cases(args):
     C.append(("I4", "信息", "/api/name 设备名", "应要求清单",
               "/api/name", {}, 1.2, verdict_json, None))
     C.append(("I5", "信息", "/api/fingerprint 证书指纹", "公开信息，允许读取",
-              "/api/fingerprint", {}, 1.0, verdict_text, None))
+              "/api/fingerprint", {}, 1.0, verdict_allow, None))
 
     # ---- 认证
     C.append(("T1", "认证", "/api/pair 错配对码", "应拒绝",

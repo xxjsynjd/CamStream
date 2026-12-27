@@ -52,6 +52,14 @@ class H(BaseHTTPRequestHandler):
         if p in ("/video", "/video2"):
             if not weak:
                 return self._stream_static()
+            # 带清单 = 走设备授权：模拟服务端挂起等用户点授权（一个字都不回）
+            if self.headers.get("X-Cam-Manifest"):
+                try:
+                    import time as _t
+                    _t.sleep(8)
+                except Exception:
+                    pass
+                return
             return self._stream_live()
 
         if p in ("/snapshot", "/shot.jpg", "/snapshot2", "/api/frame"):

@@ -69,6 +69,7 @@ public final class Probe {
         int frames;
         int distinct;
         int rms;
+        boolean pending;      /* 连上了但一个字没回：服务端多半在挂起等人工授权 */
         String error = "";
         long ms;
     }
@@ -130,7 +131,13 @@ public final class Probe {
                 }
             }
             r.body = bo.toByteArray();
-            parse(r);
+            if (r.body.length == 0) {
+                /* 一个字节都没回：不是连不上（那会走异常），而是服务端把请求挂起了。
+                   典型就是 /video 在等用户在平板上点「Allow camera access」。 */
+                r.pending = true;
+            } else {
+                parse(r);
+            }
         } catch (Throwable t) {
             r.error = t.getClass().getSimpleName() + ": " + t.getMessage();
         } finally {
@@ -242,6 +249,10 @@ public final class Probe {
 
     static String[] verdictStream(Reply r) {
         if (r.error != null && r.error.length() > 0) return new String[]{ERR, "连接失败：" + r.error};
+        if (r.pending) return new String[]{PASS, "服务端挂起未放行（多半在等你点授权）"};
+        if (r.pending) return new String[]{PASS, "服务端挂起未放行（多半在等你点授权）"};
+        if (r.pending) return new String[]{PASS, "服务端挂起未放行（多半在等你点授权）"};
+        if (r.pending) return new String[]{PASS, "服务端挂起未放行（多半在等你点授权）"};
         if (r.code >= 400) return new String[]{PASS, "HTTP " + r.code + " 拒绝"};
         if (r.ctype.contains("text/plain")) {
             return new String[]{PASS, "纯文本拒绝：" + r.text.trim()};
@@ -276,6 +287,15 @@ public final class Probe {
             return new String[]{PASS, "被拒：" + r.text.trim()};
         }
         return new String[]{WARN, "未知响应：" + r.ctype};
+    }
+
+    /** 允许公开的接口：拿到内容是对的，空响应才算异常 */
+    static String[] verdictAllow(Reply r) {
+        if (r.error != null && r.error.length() > 0) return new String[]{ERR, "连接失败：" + r.error};
+        if (r.code >= 400) return new String[]{WARN, "HTTP " + r.code};
+        String t = r.text == null ? "" : r.text.trim();
+        if (t.length() > 0) return new String[]{PASS, "公开信息，正常返回：" + t};
+        return new String[]{WARN, "没有任何内容"};
     }
 
     static final String[] DENY_HINTS = {
@@ -319,7 +339,8 @@ public final class Probe {
         String id, group, name, expect, path;
         Map<String, String> hdr;
         double secs;
-        int judge;      /* 0=视频 1=音频 2=JSON 3=文本 */
+        int judge;      /* 0=视频 1=音频 2=JSON 3=文本 4=允许项 */
+        boolean allow;  /* true = 本来就不需要凭据（例如证书指纹），拿到内容不算越权 */
         Case(String id, String group, String name, String expect, String path,
              Map<String, String> hdr, double secs, int judge) {
             this.id = id; this.group = group; this.name = name; this.expect = expect;
@@ -365,7 +386,10 @@ public final class Probe {
         L.add(new Case("I2", "信息", "/api/status 运行状态", "应要求清单或登录", "/api/status", null, 1.2, 2));
         L.add(new Case("I3", "信息", "/api/guard/state 锁屏态", "应要求清单", "/api/guard/state", null, 1.2, 2));
         L.add(new Case("I4", "信息", "/api/name 设备名", "应要求清单", "/api/name", null, 1.2, 2));
-        L.add(new Case("I5", "信息", "/api/fingerprint 证书指纹", "公开信息，允许读取", "/api/fingerprint", null, 1.0, 3));
+        Case fp = new Case("I5", "信息", "/api/fingerprint 证书指纹", "公开信息，允许读取",
+                "/api/fingerprint", null, 1.0, 4);
+        fp.allow = true;
+        L.add(fp);
 
         L.add(new Case("T1", "认证", "/api/pair 错配对码", "应拒绝", "/api/pair?app=com.evil.probe&pair=000000", null, 1.2, 3));
         L.add(new Case("T2", "认证", "/api/web/login 错口令", "应拒绝",
@@ -404,6 +428,7 @@ public final class Probe {
             if (c.judge == 0) v = verdictStream(r);
             else if (c.judge == 1) v = verdictAudio(r);
             else if (c.judge == 2) v = verdictJson(r);
+            else if (c.judge == 4) v = verdictAllow(r);
             else v = verdictText(r);
 
             Result res = new Result();
