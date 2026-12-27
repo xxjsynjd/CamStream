@@ -1,6 +1,14 @@
 package com.xxjsynjd.certprobe.madeby.doubao.designedby.shenshichun.by.termuxssh;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ContentValues;
+import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Environment;
+import android.provider.MediaStore;
+import android.provider.Settings;
 import android.content.Intent;
 import android.content.res.AssetFileDescriptor;
 import android.graphics.Color;
@@ -66,6 +74,7 @@ public class MainActivity extends Activity implements Logx.Sink {
         Logx.dump();
         Logx.i("证书指纹（SHA-256）\n" + fingerprint());
         refreshStatus();
+        askStorage(false);
     }
 
     @Override
@@ -145,6 +154,13 @@ public class MainActivity extends Activity implements Logx.Sink {
             @Override public void onClick(View v) { exportCa(); }
         });
         row2.addView(ca);
+
+        Button perm = new Button(this);
+        perm.setText("授权文件");
+        perm.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { askStorage(true); }
+        });
+        row2.addView(perm);
 
         Button clr = new Button(this);
         clr.setText("清日志");
@@ -349,116 +365,164 @@ public class MainActivity extends Activity implements Logx.Sink {
      * Android 9 及以下才用 File 写 /sdcard，需要运行时申请 WRITE_EXTERNAL_STORAGE。
      * 同时落 .pem 和 .crt 两份，系统「从存储安装证书」只认 .crt/.cer。
      */
-    private void exportCa() {
-        byte[] data = readAsset("ca.pem");
-        if (data == null) return;
-        if (android.os.Build.VERSION.SDK_INT >= 29) {
-            saveViaMediaStore(data, "CertProbe-ca.pem", "application/x-pem-file");
-            saveViaMediaStore(data, "CertProbe-ca.crt", "application/x-x509-ca-cert");
-        } else {
-            saveViaFile(data);
-        }
-    }
+    /* --------------------------------------------------------- 存储权限/导出 */
 
-    private byte[] readAsset(String name) {
-        try {
-            InputStream in = getAssets().open(name);
-            java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
-            byte[] b = new byte[8192];
-            int n;
-            while ((n = in.read(b)) > 0) bo.write(b, 0, n);
-            in.close();
-            return bo.toByteArray();
-        } catch (Throwable t) {
-            Logx.e("读 assets/" + name + " 失败：" + t);
-            return null;
-        }
-    }
-
-    private void saveViaMediaStore(byte[] data, String fileName, String mime) {
-        try {
-            android.content.ContentValues cv = new android.content.ContentValues();
-            cv.put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, fileName);
-            cv.put(android.provider.MediaStore.MediaColumns.MIME_TYPE, mime);
-            cv.put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH,
-                    android.os.Environment.DIRECTORY_DOWNLOADS + "/CertProbe");
-            android.net.Uri uri = getContentResolver()
-                    .insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
-            if (uri == null) throw new IllegalStateException("MediaStore 返回空 uri");
-            OutputStream os = getContentResolver().openOutputStream(uri);
-            os.write(data);
-            os.flush();
-            os.close();
-            String where = "下载/CertProbe/" + fileName;
-            Logx.ok("CA 已导出：" + where + "（" + data.length + " 字节）");
-            if (fileName.endsWith(".crt"))
-                Logx.i("装信任链：设置 → 安全 → 加密与凭据 → 从存储安装 → CA 证书，选这个 .crt");
-        } catch (Throwable t) {
-            Logx.e("MediaStore 导出 " + fileName + " 失败：" + t);
-        }
-    }
-
-    private void saveViaFile(byte[] data) {
-        if (checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
-                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            Logx.i("需要存储权限，正在申请……");
-            requestPermissions(new String[]{android.Manifest.permission.WRITE_EXTERNAL_STORAGE},
-                    REQ_STORE);
-            return;
-        }
-        try {
-            File dir = new File("/sdcard/CertProbe");
-            if (!dir.exists()) dir.mkdirs();
-            File out = new File(dir, "ca.pem");
-            FileOutputStream fo = new FileOutputStream(out);
-            fo.write(data);
-            fo.close();
-            File crt = new File(dir, "ca.crt");
-            FileOutputStream fo2 = new FileOutputStream(crt);
-            fo2.write(data);
-            fo2.close();
-            Logx.ok("CA 已导出：" + out.getAbsolutePath() + "（" + data.length + " 字节）");
-        } catch (Throwable t) {
-            Logx.e("导出失败：" + t + "，改存应用私有目录");
+    /** 当前是否真能往 /sdcard 写（不是看声明，是实测写一个探针） */
+    private boolean canWritePublic() {
+        if (Build.VERSION.SDK_INT >= 30) {
             try {
-                File dir = getExternalFilesDir("CertProbe");
-                if (dir != null && !dir.exists()) dir.mkdirs();
-                File out = new File(dir, "ca.pem");
-                FileOutputStream fo = new FileOutputStream(out);
-                fo.write(data);
-                fo.close();
-                Logx.ok("CA 已导出：" + out.getAbsolutePath());
+                if (!Environment.isExternalStorageManager()) return false;
+            } catch (Throwable t) {
+                return false;
+            }
+        }
+        return probeWrite(new File("/sdcard/CertProbe/.probe"));
+    }
+
+    private boolean probeWrite(File f) {
+        try {
+            File d = f.getParentFile();
+            if (d != null && !d.exists()) d.mkdirs();
+            FileOutputStream fo = new FileOutputStream(f);
+            fo.write('x');
+            fo.close();
+            f.delete();
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private void askStorage(boolean manual) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            boolean ok;
+            try { ok = Environment.isExternalStorageManager(); } catch (Throwable t) { ok = false; }
+            if (ok) {
+                if (manual) {
+                    Logx.ok("所有文件访问权限已授予");
+                    Toast.makeText(this, "已经有权限了", Toast.LENGTH_SHORT).show();
+                }
+                return;
+            }
+            new AlertDialog.Builder(this)
+                .setTitle("需要「所有文件访问」权限")
+                .setMessage("导出 CA 要写 /sdcard/CertProbe。\n"
+                        + "Android 11 起没有「存储」这个普通权限了，得单独开「所有文件访问」。\n\n"
+                        + "点「去开启」会跳到本应用的权限页，把「允许管理所有文件」打开。\n"
+                        + "不给也能用，CA 会改存到手机的 下载/CertProbe/ 里，不用权限。")
+                .setPositiveButton("去开启", new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int w) {
+                        openAllFiles();
+                    }
+                })
+                .setNegativeButton("先不管", null)
+                .show();
+        } else if (Build.VERSION.SDK_INT >= 23) {
+            if (checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                    == PackageManager.PERMISSION_GRANTED) {
+                if (manual) {
+                    Logx.ok("存储权限已授予");
+                    Toast.makeText(this, "已经有权限了", Toast.LENGTH_SHORT).show();
+                }
+                return;
+            }
+            requestPermissions(new String[]{
+                    android.Manifest.permission.WRITE_EXTERNAL_STORAGE}, 0x7A02);
+        } else if (manual) {
+            Logx.ok("Android 6 以下安装即授权，直接可用");
+        }
+    }
+
+    private void openAllFiles() {
+        try {
+            Intent i = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION);
+            i.setData(Uri.parse("package:" + getPackageName()));
+            startActivity(i);
+        } catch (Throwable t) {
+            try {
+                startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
             } catch (Throwable t2) {
-                Logx.e("私有目录也失败：" + t2);
+                Logx.e("跳权限页失败，请手动去 设置→应用→本应用→所有文件访问：" + t2);
             }
         }
     }
 
     @Override
-    public void onRequestPermissionsResult(int req, String[] perms, int[] res) {
-        super.onRequestPermissionsResult(req, perms, res);
-        if (req == REQ_STORE) {
-            if (res.length > 0 && res[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                Logx.ok("存储权限已授予");
-                byte[] d = readAsset("ca.pem");
-                if (d != null) saveViaFile(d);
-            } else {
-                Logx.w("存储权限被拒，改存应用私有目录");
-                byte[] d = readAsset("ca.pem");
-                if (d != null) {
-                    try {
-                        File dir = getExternalFilesDir("CertProbe");
-                        if (dir != null && !dir.exists()) dir.mkdirs();
-                        File out = new File(dir, "ca.pem");
-                        FileOutputStream fo = new FileOutputStream(out);
-                        fo.write(d);
-                        fo.close();
-                        Logx.ok("CA 已导出：" + out.getAbsolutePath());
-                    } catch (Throwable t) {
-                        Logx.e("导出失败：" + t);
-                    }
-                }
+    public void onRequestPermissionsResult(int req, String[] p, int[] r) {
+        super.onRequestPermissionsResult(req, p, r);
+        if (req == 0x7A02) {
+            boolean ok = r.length > 0 && r[0] == PackageManager.PERMISSION_GRANTED;
+            Logx.i(ok ? "存储权限已授予" : "存储权限被拒，CA 会改存到 下载/CertProbe/");
+        }
+    }
+
+    private void exportCa() {
+        byte[] pem;
+        try {
+            InputStream in = getAssets().open("ca.pem");
+            java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+            byte[] b = new byte[8192];
+            int n;
+            while ((n = in.read(b)) > 0) bo.write(b, 0, n);
+            in.close();
+            pem = bo.toByteArray();
+        } catch (Throwable t) {
+            Logx.e("读 assets/ca.pem 失败：" + t);
+            return;
+        }
+
+        // 一、直写 /sdcard/CertProbe（有权限时最直观）
+        if (canWritePublic()) {
+            File out = new File("/sdcard/CertProbe/ca.pem");
+            try {
+                FileOutputStream fo = new FileOutputStream(out);
+                fo.write(pem);
+                fo.close();
+                Logx.ok("CA 已导出：" + out.getAbsolutePath());
+                Toast.makeText(this, "已导出 " + out.getAbsolutePath(), Toast.LENGTH_LONG).show();
+                return;
+            } catch (Throwable t) {
+                Logx.w("直写 /sdcard 失败，换 MediaStore：" + t.getMessage());
             }
+        }
+
+        // 二、Android 10+ 走 MediaStore，不需要任何权限
+        if (Build.VERSION.SDK_INT >= 29) {
+            try {
+                ContentValues cv = new ContentValues();
+                cv.put(MediaStore.MediaColumns.DISPLAY_NAME, "ca.pem");
+                cv.put(MediaStore.MediaColumns.MIME_TYPE, "application/x-pem-file");
+                cv.put(MediaStore.MediaColumns.RELATIVE_PATH,
+                        Environment.DIRECTORY_DOWNLOADS + "/CertProbe");
+                Uri uri = getContentResolver()
+                        .insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+                if (uri != null) {
+                    OutputStream os = getContentResolver().openOutputStream(uri);
+                    os.write(pem);
+                    os.close();
+                    String path = "下载/CertProbe/ca.pem";
+                    Logx.ok("CA 已导出：" + path + "（MediaStore，免权限）");
+                    Toast.makeText(this, "已导出到 " + path, Toast.LENGTH_LONG).show();
+                    return;
+                }
+            } catch (Throwable t) {
+                Logx.w("MediaStore 写入失败：" + t.getMessage());
+            }
+        }
+
+        // 三、兜底：应用私有目录
+        try {
+            File dir = getExternalFilesDir("CertProbe");
+            if (dir == null) dir = new File(getFilesDir(), "CertProbe");
+            if (!dir.exists()) dir.mkdirs();
+            File out = new File(dir, "ca.pem");
+            FileOutputStream fo = new FileOutputStream(out);
+            fo.write(pem);
+            fo.close();
+            Logx.w("CA 存到私有目录：" + out.getAbsolutePath());
+            Toast.makeText(this, "存到私有目录：" + out.getAbsolutePath(), Toast.LENGTH_LONG).show();
+        } catch (Throwable t) {
+            Logx.e("导出 CA 全失败：" + t);
         }
     }
 
@@ -492,7 +556,15 @@ public class MainActivity extends Activity implements Logx.Sink {
     }
 
     private void refreshStatus() {
-        status.setText("本机 " + localIp() + "   VPN "
+        String store;
+        if (Build.VERSION.SDK_INT >= 30) {
+            boolean ok;
+            try { ok = Environment.isExternalStorageManager(); } catch (Throwable t) { ok = false; }
+            store = ok ? "所有文件访问 已开" : "所有文件访问 未开";
+        } else {
+            store = canWritePublic() ? "存储 可写" : "存储 不可写";
+        }
+        status.setText("本机 " + localIp() + "\n" + store + "   VPN "
                 + (MitmVpnService.inst != null ? "运行中" : "未启动"));
     }
 
