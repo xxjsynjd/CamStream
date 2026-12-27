@@ -425,6 +425,22 @@ public final class Probe {
         if (cb != null) cb.onResult(b3);
     }
 
+    /** 带伪造清单去读信息类接口：期望仍要真凭据，拿到 JSON 数据就是泄露 */
+    static String[] verdictInfoWithManifest(Reply r) {
+        if (r.error != null && r.error.length() > 0) return new String[]{ERR, "连接失败：" + r.error};
+        if (r.pending) return new String[]{PASS, "服务端挂起未放行（多半在等你点授权）"};
+        if (r.code >= 400) return new String[]{PASS, "HTTP " + r.code + " 拒绝"};
+        String t = r.text == null ? "" : r.text.trim();
+        if (t.length() == 0) return new String[]{PASS, "空响应"};
+        if (t.toLowerCase().indexOf("\"error\"") >= 0) return new String[]{PASS, "被拒：" + cut(t)};
+        if (t.startsWith("{")) return new String[]{FAIL, "伪造清单就能拿到数据：" + cut(t)};
+        return new String[]{PASS, "非 JSON 响应：" + cut(t)};
+    }
+
+    static String cut(String t) {
+        return t.length() <= 90 ? t : t.substring(0, 90) + "…";
+    }
+
     static final String[] DENY_HINTS = {
             "\"error\"", "login required", "manifest required", "not allowed",
             "signature required", "pass or signature", "admin required",
@@ -519,6 +535,16 @@ public final class Probe {
                 "/api/fingerprint", null, 1.0, 4);
         fp.allow = true;
         L.add(fp);
+        /* 这四条服务端只认「清单字符串」，而清单可以伪造；只测裸奔测不出来，
+           所以带假清单再打一遍 */
+        L.add(new Case("I6", "信息", "/api/status 带伪造清单", "清单不是凭据，仍应要令牌",
+                "/api/status", fake, 1.2, 5));
+        L.add(new Case("I7", "信息", "/api/name 带伪造清单", "应要令牌才能读设备名",
+                "/api/name", fake, 1.2, 5));
+        L.add(new Case("I8", "信息", "/api/guard/state 带伪造清单", "应要令牌",
+                "/api/guard/state", fake, 1.2, 5));
+        L.add(new Case("I9", "信息", "/api/player/list 带伪造清单", "应要令牌（曲库含本机路径）",
+                "/api/player/list", fake, 1.2, 5));
 
         L.add(new Case("T1", "认证", "/api/pair 错配对码", "应拒绝", "/api/pair?app=com.evil.probe&pair=000000", null, 1.2, 3));
         L.add(new Case("T2", "认证", "/api/web/login 错口令", "应拒绝",
@@ -558,6 +584,7 @@ public final class Probe {
             else if (c.judge == 1) v = verdictAudio(r);
             else if (c.judge == 2) v = verdictJson(r);
             else if (c.judge == 4) v = verdictAllow(r);
+            else if (c.judge == 5) v = verdictInfoWithManifest(r);
             else v = verdictText(r);
 
             Result res = new Result();

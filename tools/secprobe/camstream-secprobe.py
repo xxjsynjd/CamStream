@@ -293,6 +293,24 @@ def verdict_text(r, sensitive_hints=()):
     return OK, "内容过短，判定为无有效数据"
 
 
+def verdict_info_with_manifest(r):
+    """带伪造清单读信息类接口：期望仍要真凭据，拿到 JSON 数据就是泄露"""
+    if r.pending:
+        return OK, "服务端挂起未放行（多半在等你点授权）"
+    if r.error:
+        return ERR, "连接失败：" + r.error
+    if r.code and r.code >= 400:
+        return OK, "HTTP %d 拒绝" % r.code
+    txt = r.text(400).strip()
+    if not txt:
+        return OK, "空响应"
+    if '"error"' in txt.lower():
+        return OK, "被拒：" + txt[:90]
+    if txt.startswith("{"):
+        return BAD, "伪造清单就能拿到数据：" + txt[:90]
+    return OK, "非 JSON 响应：" + txt[:90]
+
+
 def verdict_allow(r):
     """本来就不需要凭据的接口（证书指纹）：有正常内容就是对的"""
     if r.error:
@@ -369,6 +387,16 @@ def build_cases(args):
               "/api/name", {}, 1.2, verdict_json, None))
     C.append(("I5", "信息", "/api/fingerprint 证书指纹", "公开信息，允许读取",
               "/api/fingerprint", {}, 1.0, verdict_allow, None))
+    # 这四条服务端只认「清单字符串」，而清单可以伪造；只测裸奔测不出来，带假清单再打一遍
+    FM = {"X-Cam-Manifest": FAKE_MANIFEST}
+    C.append(("I6", "信息", "/api/status 带伪造清单", "清单不是凭据，仍应要令牌",
+              "/api/status", FM, 1.2, verdict_info_with_manifest, None))
+    C.append(("I7", "信息", "/api/name 带伪造清单", "应要令牌才能读设备名",
+              "/api/name", FM, 1.2, verdict_info_with_manifest, None))
+    C.append(("I8", "信息", "/api/guard/state 带伪造清单", "应要令牌",
+              "/api/guard/state", FM, 1.2, verdict_info_with_manifest, None))
+    C.append(("I9", "信息", "/api/player/list 带伪造清单", "应要令牌（曲库含本机路径）",
+              "/api/player/list", FM, 1.2, verdict_info_with_manifest, None))
 
     # ---- 认证
     C.append(("T1", "认证", "/api/pair 错配对码", "应拒绝",

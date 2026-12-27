@@ -111,6 +111,20 @@ class H(BaseHTTPRequestHandler):
                 pass
             return
 
+        if p in ("/api/status", "/api/name", "/api/guard/state", "/api/player/list"):
+            # weak：只认清单字符串，带假清单就给数据；hard：要令牌
+            if MODE == "hard" or not self.headers.get("X-Cam-Manifest"):
+                return self._err("manifest required")
+            if p == "/api/status":
+                return self._send(200, "application/json; charset=utf-8",
+                                  b'{"running":true,"name":"CamStream","pass":true,"width":1920,"height":1080}')
+            if p == "/api/name":
+                return self._send(200, "application/json; charset=utf-8", b'{"name":"CamStream"}')
+            if p == "/api/guard/state":
+                return self._send(200, "application/json; charset=utf-8", b'{"locked":false}')
+            return self._send(200, "application/json; charset=utf-8",
+                              b'{"ok":true,"dir":"/sdcard/Music","count":3,"idx":0}')
+
         if p == "/api/web/login":
             q = urllib.parse.parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "")
             w = (q.get("pass") or [""])[0]
