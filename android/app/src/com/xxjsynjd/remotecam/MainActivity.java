@@ -951,16 +951,6 @@ public class MainActivity extends Activity {
         });
         root.addView(pairBtn);
 
-        Button usersBtn = new Button(this);
-        usersBtn.setText(L.t("usersBtn"));
-        usersBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                openUsers();
-            }
-        });
-        root.addView(usersBtn);
-
         Button exportBtn = new Button(this);
         exportBtn.setText(L.t("exportCfg"));
         exportBtn.setOnClickListener(new View.OnClickListener() {
@@ -1630,9 +1620,9 @@ public class MainActivity extends Activity {
         body.addView(rail, new LinearLayout.LayoutParams((int) (dp * 128),
                 LinearLayout.LayoutParams.MATCH_PARENT));
 
-        final String[] cats = { L.t("general"), L.t("output"), L.t("video"),
-                L.t("audio"), L.t("bossKey"), L.t("storage"), L.t("terminal"),
-                L.t("about") };
+        final String[] cats = { L.t("general"), L.t("accounts"), L.t("output"),
+                L.t("video"), L.t("audio"), L.t("bossKey"), L.t("storage"),
+                L.t("terminal"), L.t("about") };
         settingsTabs = new TextView[cats.length];
         for (int i = 0; i < cats.length; i++) {
             TextView tv = new TextView(this);
@@ -1682,12 +1672,13 @@ public class MainActivity extends Activity {
             settingsTabs[i].setTextColor(on ? PanelKit.TEXT : PanelKit.TEXT_MUTED);
         }
         if (idx == 0) fillGeneralPane(settingsContent);
-        else if (idx == 1) fillOutputPane(settingsContent);
-        else if (idx == 2) fillVideoPane(settingsContent);
-        else if (idx == 3) fillAudioPane(settingsContent);
-        else if (idx == 4) fillBossPane(settingsContent);
-        else if (idx == 5) fillStoragePane(settingsContent);
-        else if (idx == 6) fillTerminalPane(settingsContent);
+        else if (idx == 1) fillAccountsPane(settingsContent);
+        else if (idx == 2) fillOutputPane(settingsContent);
+        else if (idx == 3) fillVideoPane(settingsContent);
+        else if (idx == 4) fillAudioPane(settingsContent);
+        else if (idx == 5) fillBossPane(settingsContent);
+        else if (idx == 6) fillStoragePane(settingsContent);
+        else if (idx == 7) fillTerminalPane(settingsContent);
         else fillAboutPane(settingsContent);
         /* 切类别时右栏是新建的控件，样式得补一遍，否则还是系统按钮模样 */
         PanelKit.themeAll(settingsContent, dp);
@@ -2214,7 +2205,7 @@ public class MainActivity extends Activity {
                     @Override public void onPick(int i) {
                         new Config(MainActivity.this).setAudioRate(Integer.parseInt(rateVals[i]));
                         DiagLog.log("音频采样率：" + rateVals[i]);
-                        fillSettingsCat(3);
+                        fillSettingsCat(4);
                     }
                 }));
 
@@ -2225,7 +2216,7 @@ public class MainActivity extends Activity {
                     @Override public void onPick(int i) {
                         new Config(MainActivity.this).setAudioCh(chVals[i]);
                         DiagLog.log("音频声道：" + chVals[i]);
-                        fillSettingsCat(3);
+                        fillSettingsCat(4);
                     }
                 }));
 
@@ -2270,7 +2261,7 @@ public class MainActivity extends Activity {
                             Mic.get().start(MainActivity.this);
                             DiagLog.log("麦克风：选 " + micVals[i]);
                         }
-                        fillSettingsCat(3);
+                        fillSettingsCat(4);
                     }
                 }));
 
@@ -2311,7 +2302,7 @@ public class MainActivity extends Activity {
                             AudioBus.get().reloadMonitor();
                             DiagLog.log("监听设备：" + monVals[i]);
                         }
-                        fillSettingsCat(3);
+                        fillSettingsCat(4);
                     }
                 }));
 
@@ -2474,6 +2465,51 @@ public class MainActivity extends Activity {
         } catch (Throwable ignored) {
         }
         return super.dispatchKeyEvent(e);
+    }
+
+    /** 账户（Accounts）：原来主界面的「用户与账号」搬进来，行为不动 */
+    private void fillAccountsPane(LinearLayout box) {
+        final float dp = getResources().getDisplayMetrics().density;
+        final int pad = (int) (dp * 16);
+        box.addView(PanelKit.sectionLabel(this, L.t("accounts")));
+
+        TextView desc = new TextView(this);
+        desc.setText(L.t("accDesc"));
+        desc.setTextColor(Color.parseColor("#9AA0A6"));
+        desc.setTextSize(12);
+        desc.setLineSpacing(4, 1);
+        desc.setPadding(0, (int) (dp * 6), 0, (int) (dp * 8));
+        box.addView(desc);
+
+        int total = 0, admin = 0;
+        try {
+            org.json.JSONArray arr = usersApi().list();
+            total = arr == null ? 0 : arr.length();
+            for (int i = 0; i < total; i++) {
+                org.json.JSONObject o = arr.optJSONObject(i);
+                if (o != null && "admin".equals(o.optString("r"))) admin++;
+            }
+        } catch (Throwable t) {
+            DiagLog.log("账户页：读账号失败 " + t);
+        }
+        TextView st = new TextView(this);
+        try {
+            st.setText(String.format(L.t("accState"), total, admin));
+        } catch (Throwable t) {
+            st.setText(total + " / " + admin);
+        }
+        st.setTextColor(Color.parseColor("#9AA0A6"));
+        st.setTextSize(12);
+        st.setPadding(0, 0, 0, pad);
+        box.addView(st);
+
+        Button usersBtn = new Button(this);
+        usersBtn.setText(L.t("usersBtn"));
+        PanelKit.obsButton(usersBtn, dp);
+        usersBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { openUsers(); }
+        });
+        box.addView(usersBtn);
     }
 
     /** 终端（Termux）：原来摆主界面那四个按钮挪到这里，行为一律不动 */

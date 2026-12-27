@@ -466,6 +466,9 @@ public final class L {
         M.put("syncOffset", new String[]{"同步偏移(ms) ","Sync offset (ms) ","Смещение (мс) ","Décalage (ms) ","同期オフセット(ms) ","Sync-Versatz (ms) ","Desfase (ms) ","Deslocamento (ms) "});
         M.put("micMonitorWarn", new String[]{"监听麦克风会啸叫，请戴耳机","Monitoring the mic will feed back — use headphones","Мониторинг микрофона даст свист — наденьте наушники","Écouter le micro provoque un larsen — mettez un casque","マイクをモニターするとハウリングします。ヘッドホンを使ってください","Mikrofon-Monitoring erzeugt Rückkopplung — Kopfhörer benutzen","Monitorear el micro acopla — usa auriculares","Monitorar o microfone gera microfonia — use fones"});
         M.put("usersBtn", new String[]{"用户与账号","Users & accounts","","","","","",""});
+        M.put("accounts", new String[]{"账户","Accounts",null,null,null,null,null,null});
+        M.put("accDesc", new String[]{"这里的账号是网页端 / OBS 连进来时登录用的；只有这个 APP 能建号、改密码、删号，网页端不能自助注册。","These accounts are what the web console and OBS log in with. Only this app can create, reset or delete them; the web side cannot self-register.",null,null,null,null,null,null});
+        M.put("accState", new String[]{"共 %d 个账号（管理员 %d 个）","%d account(s), %d admin",null,null,null,null,null,null});
         M.put("usersTitle", new String[]{"账号（只有 APP 能建号）","Accounts (only this app can create users)","","","","","",""});
         M.put("usersAdd", new String[]{"新增账号","Add account","","","","","",""});
         M.put("usersName", new String[]{"账号名","Account name","","","","","",""});
