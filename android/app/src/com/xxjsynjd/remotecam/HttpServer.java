@@ -209,6 +209,20 @@ public class HttpServer {
         return PairStore.paired(tag) && SigCheck.verify(tag, path, sig) == SigCheck.OK;
     }
 
+    /** 402 不用，用 401：网页控制台见到 401 会自动弹登录框重试 */
+    private void deny401(Socket s, String why) throws Exception {
+        byte[] b = ("{\"error\":\"" + why + "\"}").getBytes("UTF-8");
+        OutputStream out = s.getOutputStream();
+        out.write(("HTTP/1.0 401 Unauthorized\r\n"
+                + "Content-Type: application/json; charset=utf-8\r\n"
+                + "Content-Length: " + b.length + "\r\n"
+                + "Cache-Control: no-store\r\n"
+                + "X-Content-Type-Options: nosniff\r\n"
+                + "Connection: close\r\n\r\n").getBytes("UTF-8"));
+        out.write(b);
+        out.flush();
+    }
+
     private void denyJson(Socket s, String why) throws Exception {
         send(s, "application/json; charset=utf-8",
                 ("{\"error\":\"" + why + "\"}").getBytes("UTF-8"), true);
@@ -552,7 +566,10 @@ public class HttpServer {
                     || "/api/player/list".equals(route)
                     || "/api/player/ctl".equals(route)) {
                 /* 播放器：读要清单/网页 token；写还要配对签名或配置口令 */
-                boolean pRead = CamManifest.declared(manif, null) || WebAuth.check(webTok);
+                /* 清单是请求方自己写的一段 XML，假的也能带，不能当凭据。
+                   读播放器信息要真凭据：回环 / 网页令牌 / 口令 / 已配对签名 / 已登录账号 */
+                boolean pRead = cfgUser != null
+                        || operatorAuthorized(ip, webTok, camPass, appId, path, sigHeader);
                 Player pl = host.player();
                 if (pl == null) {
                     send(s, "application/json; charset=utf-8",
@@ -561,8 +578,7 @@ public class HttpServer {
                 }
                 if ("/api/player/list".equals(route)) {
                     if (!pRead) {
-                        send(s, "application/json; charset=utf-8",
-                                "{\"error\":\"manifest required\"}".getBytes("UTF-8"), true);
+                        deny401(s, "token or signature required");
                         return;
                     }
                     send(s, "application/json; charset=utf-8",
@@ -571,8 +587,7 @@ public class HttpServer {
                 }
                 if ("/api/player/status".equals(route)) {
                     if (!pRead) {
-                        send(s, "application/json; charset=utf-8",
-                                "{\"error\":\"manifest required\"}".getBytes("UTF-8"), true);
+                        deny401(s, "token or signature required");
                         return;
                     }
                     send(s, "application/json; charset=utf-8",
@@ -613,10 +628,11 @@ public class HttpServer {
                         pl.statusJson().getBytes("UTF-8"), true);
                 return;
             } else if ("/api/name".equals(route)) {
-                /* 设备标识：读走清单/网页 token；写和改配置同一套关卡（口令/配对签名） */
-                if (!CamManifest.declared(manif, null) && !WebAuth.check(webTok)) {
-                    send(s, "application/json; charset=utf-8",
-                            "{\"error\":\"manifest required\"}".getBytes("UTF-8"), true);
+                /* 设备标识：读要真凭据（回环/令牌/口令/配对签名/登录账号）；写另加一套关卡 */
+                if (cfgUser == null && !operatorAuthorized(ip, webTok, camPass, appId,
+                        path, sigHeader)) {
+                    DiagLog.log("读设备名被拒（无令牌/口令/签名）：" + ip);
+                    deny401(s, "token or signature required");
                     return;
                 }
                 String nn = param(query, "n");
@@ -678,9 +694,10 @@ public class HttpServer {
                 send(s, "text/plain; charset=utf-8",
                         ("token=" + ltok + "\n").getBytes("UTF-8"), true);
             } else if ("/api/web/setpass".equals(route)) {
-                /* 设置/清除控制台登录密码：必须先已授权（网页 token / 清单声明 / 配置口令正确） */
-                boolean spOk = WebAuth.check(webTok) || CamManifest.declared(manif, null)
-                        || host.checkCamPass(camPass);
+                /* 设置/清除控制台登录密码：清单是请求方自己写的，伪造即可，不能算授权。
+                   首次设置（还没设过）免验，免得新装设备没法进门；一旦设过，改/清都要令牌或口令 */
+                boolean spOk = WebAuth.check(webTok) || host.checkCamPass(camPass)
+                        || !host.hasConsolePass();
                 if (!spOk) {
                     DiagLog.log("设置控制台密码被拒（未授权）：" + ip);
                     send(s, "application/json; charset=utf-8",
@@ -1028,12 +1045,11 @@ public class HttpServer {
                 send(s, "text/plain; charset=utf-8",
                         (fpTxt == null ? "unavailable\n" : fpTxt + "\n").getBytes("UTF-8"), true);
             } else if ("/api/status".equals(route)) {
-                // 通道关：状态也是信息，没清单不告诉你是谁、跑了多久
-                if (!CamManifest.declared(manif, null) && !WebAuth.check(webTok)
-                        && cfgUser == null) {
-                    DiagLog.log("未带 manifest 读状态：" + ip);
-                    send(s, "application/json; charset=utf-8",
-                            "{\"error\":\"manifest required\"}".getBytes("UTF-8"), true);
+                // 通道关：状态也是信息（设备名、分辨率、是否设口令），要真凭据才给
+                if (cfgUser == null && !operatorAuthorized(ip, webTok, camPass, appId,
+                        path, sigHeader)) {
+                    DiagLog.log("读状态被拒（无令牌/口令/签名）：" + ip);
+                    deny401(s, "token or signature required");
                     return;
                 }
                 send(s, "application/json; charset=utf-8",
@@ -1100,9 +1116,10 @@ public class HttpServer {
                 send(s, "application/json; charset=utf-8",
                         host.guardRequest().getBytes("UTF-8"), true);
             } else if ("/api/guard/state".equals(route)) {
-                if (!CamManifest.declared(manif, null) && !WebAuth.check(webTok)) {
-                    send(s, "application/json; charset=utf-8",
-                            "{\"error\":\"manifest required\"}".getBytes("UTF-8"), true);
+                if (cfgUser == null && !operatorAuthorized(ip, webTok, camPass, appId,
+                        path, sigHeader)) {
+                    DiagLog.log("读锁屏态被拒（无令牌/口令/签名）：" + ip);
+                    deny401(s, "token or signature required");
                     return;
                 }
                 send(s, "application/json; charset=utf-8",
@@ -1141,9 +1158,9 @@ public class HttpServer {
                 send(s, "application/json; charset=utf-8", res.getBytes("UTF-8"), true);
             } else if ("/api/pickfolder".equals(route)) {
                 /* 让 APP 弹系统文件夹选择器（选完自己写进 Config，网页点「应用」生效） */
-                if (!CamManifest.declared(manif, null) && !WebAuth.check(webTok) && !host.checkCamPass(camPass)) {
-                    send(s, "application/json; charset=utf-8",
-                            "{\"error\":\"manifest required\"}".getBytes("UTF-8"), true);
+                if (!operatorAuthorized(ip, webTok, camPass, appId, path, sigHeader)) {
+                    DiagLog.log("弹文件夹选择器被拒（无令牌/口令/签名）：" + ip);
+                    deny401(s, "token or signature required");
                     return;
                 }
                 host.pickFolder();
