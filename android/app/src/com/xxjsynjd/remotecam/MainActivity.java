@@ -1759,10 +1759,17 @@ public class MainActivity extends Activity {
             return;
         }
         if (diag == TermuxSetup.DIAG_NO_PERM) {
+            /* 这段要念 adb 命令，机器音会把字母和符号一个个念得没法听，
+               所以在 APK 里带了一段人声录音，有就放，没有才退回 TTS */
+            VoiceClip.playOrFallback(this, "termux_no_perm", L.t("termuxNoPermVoice"));
             new ObsDialog(this)
                     .setTitle(L.t("termuxNoPermTitle"))
                     .setMessage(L.t("termuxNoPermBody"))
-                    .setPositiveButton(L.t("ok"), null)
+                    .setPositiveButton(L.t("ok"), new android.content.DialogInterface.OnClickListener() {
+                        @Override public void onClick(android.content.DialogInterface x, int w) {
+                            VoiceClip.stop();
+                        }
+                    })
                     .show();
             return;
         }
