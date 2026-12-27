@@ -357,6 +357,13 @@ public final class L {
         M.put("optDynRate", new String[]{"动态码率","Dynamic bitrate",null,null,null,null,null,null});
         M.put("dynRateNow", new String[]{"当前画质：","Current quality: ",null,null,null,null,null,null});
         M.put("dynRateHint", new String[]{"按实际发送速度自动升降画质：卡了降、顺了升","Quality follows the real send speed: drops when it lags, climbs when it is fine",null,null,null,null,null,null});
+        M.put("aGlobalDevs", new String[]{"全局音频设备","Global audio devices",null,null,null,null,null,null});
+        M.put("aMicDev", new String[]{"麦克风","Microphone / Aux",null,null,null,null,null,null});
+        M.put("aAudioDev", new String[]{"播放器音频","Desktop audio (in-app player)",null,null,null,null,null,null});
+        M.put("aMonDev", new String[]{"监听设备","Monitoring device",null,null,null,null,null,null});
+        M.put("aDevOff", new String[]{"已禁用","Disabled",null,null,null,null,null,null});
+        M.put("aDevDefault", new String[]{"默认设备","Default device",null,null,null,null,null,null});
+        M.put("aMonHint", new String[]{"监听把采到的声音播到你选的输出上；用扬声器监听得离远点，不然会啸叫。","Monitoring plays captured audio to the output you pick; keep your distance from the speakers or it will howl.",null,null,null,null,null,null});
         M.put("outAudio", new String[]{"音频编码","Audio encoding",null,null,null,null,null,null});
         M.put("aReconnectHint", new String[]{"改动对之后建立的音频连接生效，已连着的（例如 OBS 的音频源）重连一次即可。","Changes apply to new audio connections; reconnect an existing one (e.g. OBS audio source) to pick it up.",null,null,null,null,null,null});
         M.put("outResOut", new String[]{"输出分辨率（编码尺寸）","Output (scaled) resolution",null,null,null,null,null,null});

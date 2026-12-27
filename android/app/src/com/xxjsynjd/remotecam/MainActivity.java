@@ -1992,6 +1992,19 @@ public class MainActivity extends Activity {
         return row;
     }
 
+    /** 设备下拉的选中位：先按存档串精确匹配，id 变了就按设备名认，都不行落到第 0 项 */
+    private int devIndex(String[] vals, String token) {
+        int i = indexOf(vals, token);
+        if (i >= 0) return i;
+        String name = AudioDevs.nameOf(token);
+        if (name != null) {
+            for (int k = 1; k < vals.length; k++) {
+                if (name.equals(AudioDevs.nameOf(vals[k]))) return k;
+            }
+        }
+        return 0;
+    }
+
     private int indexOf(String[] arr, String v) {
         for (int i = 0; i < arr.length; i++) if (arr[i].equals(v)) return i;
         return 0;
@@ -2260,12 +2273,90 @@ public class MainActivity extends Activity {
         rateInfo.setPadding(0, (int) (dp * 2), 0, (int) (dp * 8));
         box.addView(rateInfo);
 
-        box.addView(confirmSwitch(L.t("aMic"), acfg.micOn(), new ConfirmSet() {
-            @Override public void set(boolean on) {
-                new Config(MainActivity.this).setMicOn(on);
-                DiagLog.log("麦克风音频：" + (on ? "开" : "关"));
-            }
-        }, "麦克风音频"));
+        box.addView(PanelKit.sectionLabel(this, L.t("aGlobalDevs")));
+
+        /* 麦克风（OBS 的 Mic/Aux）：已禁用 / 默认 / 具体输入设备 */
+        final java.util.List<android.media.AudioDeviceInfo> ins = AudioDevs.inputs(this);
+        String[] micLabels = new String[ins.size() + 2];
+        final String[] micVals = new String[ins.size() + 2];
+        micLabels[0] = L.t("aDevOff");
+        micVals[0] = AudioDevs.OFF;
+        micLabels[1] = L.t("aDevDefault");
+        micVals[1] = AudioDevs.DEFAULT;
+        for (int i = 0; i < ins.size(); i++) {
+            micLabels[i + 2] = AudioDevs.label(ins.get(i));
+            micVals[i + 2] = AudioDevs.token(ins.get(i));
+        }
+        String micCur = acfg.micOn()
+                ? (acfg.micDev().length() == 0 ? AudioDevs.DEFAULT : acfg.micDev())
+                : AudioDevs.OFF;
+        box.addView(comboRow(L.t("aMicDev"), micLabels, devIndex(micVals, micCur),
+                new Combo.OnPick() {
+                    @Override public void onPick(int i) {
+                        Config c = new Config(MainActivity.this);
+                        if (i == 0) {
+                            c.setMicOn(false);
+                            Mic.stopAll();
+                            DiagLog.log("麦克风：已禁用");
+                        } else {
+                            c.setMicOn(true);
+                            c.setMicDev(micVals[i]);
+                            Mic.stopAll();
+                            Mic.get().start(MainActivity.this);
+                            DiagLog.log("麦克风：选 " + micVals[i]);
+                        }
+                        fillSettingsCat(3);
+                    }
+                }));
+
+        /* 播放器音频（OBS 的 Desktop Audio）：本 APP 内播放的声音 */
+        final String[] audVals = {AudioDevs.OFF, AudioDevs.DEFAULT};
+        String[] audLabels = {L.t("aDevOff"), L.t("aDevDefault")};
+        box.addView(comboRow(L.t("aAudioDev"), audLabels, acfg.audioOn() ? 1 : 0,
+                new Combo.OnPick() {
+                    @Override public void onPick(int i) {
+                        new Config(MainActivity.this).setAudioOn(i == 1);
+                        DiagLog.log("播放器音频：" + (i == 1 ? "开" : "关"));
+                    }
+                }));
+
+        /* 监听设备（OBS 的 Monitoring Device）：监听走哪个输出 */
+        final java.util.List<android.media.AudioDeviceInfo> outs = AudioDevs.outputs(this);
+        String[] monLabels = new String[outs.size() + 2];
+        final String[] monVals = new String[outs.size() + 2];
+        monLabels[0] = L.t("aDevOff");
+        monVals[0] = AudioDevs.OFF;
+        monLabels[1] = L.t("aDevDefault");
+        monVals[1] = AudioDevs.DEFAULT;
+        for (int i = 0; i < outs.size(); i++) {
+            monLabels[i + 2] = AudioDevs.label(outs.get(i));
+            monVals[i + 2] = AudioDevs.token(outs.get(i));
+        }
+        String monCur = acfg.monDev().length() == 0 ? AudioDevs.OFF : acfg.monDev();
+        box.addView(comboRow(L.t("aMonDev"), monLabels, devIndex(monVals, monCur),
+                new Combo.OnPick() {
+                    @Override public void onPick(int i) {
+                        new Config(MainActivity.this).setMonDev(monVals[i]);
+                        if (i == 0) {
+                            for (int sidx = 0; sidx < AudioBus.SRC_COUNT; sidx++) {
+                                AudioBus.get().setMonitor(sidx, false);
+                            }
+                            DiagLog.log("监听设备：已禁用（全部监听关闭）");
+                        } else {
+                            AudioBus.get().reloadMonitor();
+                            DiagLog.log("监听设备：" + monVals[i]);
+                        }
+                        fillSettingsCat(3);
+                    }
+                }));
+
+        TextView monHint = new TextView(this);
+        monHint.setText(L.t("aMonHint"));
+        monHint.setTextColor(Color.parseColor("#9AA0A6"));
+        monHint.setTextSize(12);
+        monHint.setLineSpacing(3, 1);
+        monHint.setPadding(0, (int) (dp * 2), 0, (int) (dp * 8));
+        box.addView(monHint);
 
         box.addView(confirmSwitch(L.t("aGuideMute"), acfg.guideMuted(), new ConfirmSet() {
             @Override public void set(boolean on) {

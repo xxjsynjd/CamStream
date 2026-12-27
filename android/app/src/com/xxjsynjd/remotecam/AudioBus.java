@@ -70,6 +70,7 @@ public final class AudioBus {
     private final String[] names = new String[SRC_COUNT];
 
     private SharedPreferences prefs;
+    private Context appCtx;
 
     /* 弹道：每个声源两个声道，共 SRC_COUNT*2 条 */
     private final float[] curPeakDb = new float[SRC_COUNT * 2];
@@ -97,7 +98,9 @@ public final class AudioBus {
     }
 
     private void attach(Context ctx) {
-        if (ctx == null || prefs != null) return;
+        if (ctx == null) return;
+        appCtx = ctx.getApplicationContext();
+        if (prefs != null) return;
         try {
             prefs = ctx.getApplicationContext().getSharedPreferences(PREF, Context.MODE_PRIVATE);
             for (int s = 0; s < SRC_COUNT; s++) {
@@ -485,6 +488,19 @@ public final class AudioBus {
                 track = null;
                 return;
             }
+            /* 监听设备（OBS 的 Monitoring Device）：选具体设备就下发，default 交给系统 */
+            String monNote = "";
+            try {
+                String token = appCtx == null ? AudioDevs.DEFAULT : new Config(appCtx).monDev();
+                android.media.AudioDeviceInfo dev = AudioDevs.resolve(
+                        AudioDevs.outputs(appCtx), token);
+                if (dev != null) {
+                    boolean ok = AudioDevs.prefer(track, dev);
+                    monNote = " · " + AudioDevs.label(dev) + (ok ? "" : "（指定失败，走默认）");
+                }
+            } catch (Throwable t) {
+                DiagLog.log("监听：指定输出设备失败 " + t);
+            }
             track.play();
             mixRun = true;
             mixThread = new Thread(new Runnable() {
@@ -500,10 +516,21 @@ public final class AudioBus {
             mixThread.setDaemon(true);
             mixThread.start();
             DiagLog.log("监听：已开启（" + RATE + "Hz 双声道，AudioTrack 缓冲 " + bufBytes
-                    + " 字节，20 ms 一块，起步垫 50 ms）");
+                    + " 字节，20 ms 一块，起步垫 50 ms）" + monNote);
         } catch (Throwable t) {
             DiagLog.log("监听：开启失败 " + t);
             track = null;
+        }
+    }
+
+    /** 设置页切换监听设备后调：有源在监听就重建 AudioTrack，让新设备马上生效 */
+    public synchronized void reloadMonitor() {
+        try {
+            if (!anyMonitorOn()) return;
+            stopMonitor();
+            startMonitor();
+        } catch (Throwable t) {
+            DiagLog.log("监听：重启失败 " + t);
         }
     }
 

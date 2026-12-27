@@ -525,6 +525,12 @@ public class HttpServer {
                 }
                 OutputStream aout = s.getOutputStream();
                 Config acfg = new Config(host.context());
+                if (!acfg.audioOn()) {
+                    DiagLog.log("音频流被拒（播放器音频已在设置里禁用）：" + ip);
+                    send(s, "application/json; charset=utf-8",
+                            "{\"error\":\"audio disabled\"}".getBytes("UTF-8"), true);
+                    return;
+                }
                 int aRate = acfg.audioRate(), aCh = acfg.audioCh();
                 aout.write(("HTTP/1.0 200 OK\r\n"
                         + "Content-Type: audio/L16;rate=" + aRate + ";channels=" + aCh + "\r\n"

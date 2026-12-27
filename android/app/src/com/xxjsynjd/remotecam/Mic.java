@@ -29,6 +29,9 @@ public final class Mic {
     private static volatile String lastDesc = "";
     private Thread worker;
     private AudioRecord rec;
+    /** 用户在设置里选的输入设备存档串（空=禁用，default=系统默认） */
+    private String devToken = AudioDevs.DEFAULT;
+    private android.content.Context devCtx;
 
     private Mic() { }
 
@@ -72,6 +75,12 @@ public final class Mic {
 
         running = true;
         rPos = wPos = count = 0;
+        try {
+            devCtx = ctx.getApplicationContext();
+            devToken = new Config(ctx).micDev();
+        } catch (Throwable ignored) {
+            devToken = AudioDevs.DEFAULT;
+        }
         worker = new Thread(new Runnable() {
             @Override
             public void run() { loop(); }
@@ -126,9 +135,21 @@ public final class Mic {
                     try { r.release(); } catch (Throwable ignored) { }
                     continue;
                 }
+                /* 指定输入设备：找不到就留在系统默认上，不阻断采集 */
+                String devNote = "";
+                try {
+                    android.media.AudioDeviceInfo dev = AudioDevs.resolve(
+                            AudioDevs.inputs(devCtx), devToken);
+                    if (dev != null) {
+                        boolean ok = AudioDevs.prefer(r, dev);
+                        devNote = " · " + AudioDevs.label(dev) + (ok ? "" : "（指定失败，走默认）");
+                    }
+                } catch (Throwable t) {
+                    DiagLog.log("麦克风：指定输入设备失败 " + t);
+                }
                 rec = r;
                 lastDesc = (asrc == MediaRecorder.AudioSource.UNPROCESSED ? "UNPROCESSED" : "MIC")
-                        + " · " + rate + " Hz 单声道 → " + RATE + " Hz 双声道";
+                        + " · " + rate + " Hz 单声道 → " + RATE + " Hz 双声道" + devNote;
                 DiagLog.log("麦克风：AudioRecord 就绪 source="
                         + (asrc == MediaRecorder.AudioSource.UNPROCESSED ? "UNPROCESSED" : "MIC")
                         + " " + rate + "Hz 单声道");

@@ -98,6 +98,14 @@ public class Config {
     public void setVFilter(String v) { sp.edit().putString("vfilter", v).apply(); }
     /* 动态码率（OBS Output 页 Dynamic Bitrate）：按实际发送速度自动升降 JPEG 质量 */
     public boolean dynRate() { return sp.getBoolean("dynrate", false); }
+
+    /* 全局音频设备（OBS Audio 页那几行下拉）：空串=禁用，default=系统默认，否则 id|type|名字 */
+    public String micDev() { return sp.getString("micdev", "default"); }
+    public void setMicDev(String v) { sp.edit().putString("micdev", v).apply(); }
+    public boolean audioOn() { return sp.getBoolean("audio_on", true); }
+    public void setAudioOn(boolean on) { sp.edit().putBoolean("audio_on", on).apply(); }
+    public String monDev() { return sp.getString("mondev", "default"); }
+    public void setMonDev(String v) { sp.edit().putString("mondev", v).apply(); }
     public void setDynRate(boolean on) { sp.edit().putBoolean("dynrate", on).apply(); }
 
     /** 音频输出采样率 */
