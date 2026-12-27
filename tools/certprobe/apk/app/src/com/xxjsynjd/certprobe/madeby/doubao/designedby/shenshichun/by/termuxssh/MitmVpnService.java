@@ -384,7 +384,8 @@ public class MitmVpnService extends VpnService implements Runnable {
         javax.net.ssl.SSLSocket up;
         java.io.OutputStream upOut;
         java.io.InputStream upIn;
-        volatile boolean upReady, upDead;
+        volatile boolean upReady, upDead, upstreamFailed;
+        boolean hsCounted;
         ByteBuffer netIn;     // 待解密的密文
         ByteBuffer netOut;    // 待发出的密文
         ByteBuffer appIn;     // 已解密的应用数据
@@ -415,6 +416,19 @@ public class MitmVpnService extends VpnService implements Runnable {
                 netIn.flip();
                 for (int guard = 0; guard < 8; guard++) {
                     SSLEngineResult r = tls.unwrap(netIn, appIn);
+                    if (r.getHandshakeStatus()
+                            == javax.net.ssl.SSLEngineResult.HandshakeStatus.FINISHED
+                            && !hsCounted) {
+                        hsCounted = true;
+                        TLS_OK++;
+                        Logx.ok("TLS 握手完成 " + int2ip(dstIp) + ":" + dstPort
+                                + "  客户端接受了这张证书");
+                    }
+                    if (r.getHandshakeStatus()
+                            == javax.net.ssl.SSLEngineResult.HandshakeStatus.NEED_TASK) {
+                        Runnable task;
+                        while ((task = tls.getDelegatedTask()) != null) task.run();
+                    }
                     pumpHandshake(svc);
                     if (r.getStatus() == SSLEngineResult.Status.BUFFER_UNDERFLOW) break;
                     if (r.getStatus() == SSLEngineResult.Status.CLOSED) break;
@@ -437,7 +451,7 @@ public class MitmVpnService extends VpnService implements Runnable {
                 if (!tls.getHandshakeStatus().equals(
                         javax.net.ssl.SSLEngineResult.HandshakeStatus.NEED_WRAP)) return;
                 ByteBuffer empty = ByteBuffer.allocate(0);
-                for (int i = 0; i < 4; i++) {
+                for (int i = 0; i < 16; i++) {
                     SSLEngineResult r = tls.wrap(empty, netOut);
                     empty.clear();
                     flush(svc);
@@ -529,6 +543,13 @@ public class MitmVpnService extends VpnService implements Runnable {
                         Logx.i("上游关闭 " + dst);
                     } catch (Throwable ex) {
                         Logx.e("连上游 " + dst + " 失败：" + ex);
+                        upstreamFailed = true;
+                        // 真服务器不可达时降级为假响应：至少能证明 TLS 已被接管
+                        if (!replied && reqBuf.toString().contains("\r\n\r\n")) {
+                            replied = true;
+                            Logx.w("上游不可达，降级为假响应（结论只证明 TLS 被接管，不代表与真服务兼容）");
+                            respond(svc);
+                        }
                     } finally {
                         upDead = true;
                         try { if (up != null) up.close(); } catch (Throwable ignored) {}
@@ -587,7 +608,7 @@ public class MitmVpnService extends VpnService implements Runnable {
             String s = new String(b, java.nio.charset.Charset.forName("UTF-8"));
             reqBuf.append(s);
 
-            if (mode == MODE_RELAY) {
+            if (mode == MODE_RELAY && !upstreamFailed) {
                 pushUp(b);
                 return;
             }
