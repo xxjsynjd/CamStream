@@ -521,13 +521,15 @@ public class HttpServer {
                     return;
                 }
                 OutputStream aout = s.getOutputStream();
+                Config acfg = new Config(host.context());
+                int aRate = acfg.audioRate(), aCh = acfg.audioCh();
                 aout.write(("HTTP/1.0 200 OK\r\n"
-                        + "Content-Type: audio/L16;rate=" + Pcm.RATE + ";channels=" + Pcm.CH + "\r\n"
+                        + "Content-Type: audio/L16;rate=" + aRate + ";channels=" + aCh + "\r\n"
                         + "Cache-Control: no-store\r\n"
                         + "Connection: close\r\n\r\n").getBytes("UTF-8"));
                 aout.flush();
-                DiagLog.log("音频流开始 -> " + ip + " " + ua);
-                apl.audioStream(aout);
+                DiagLog.log("音频流开始 -> " + ip + " " + ua + " " + aRate + "Hz/" + aCh + "ch");
+                apl.audioStream(aout, aRate, aCh);
                 DiagLog.log("音频流结束 -> " + ip);
                 return;
             } else if ("/api/mic".equals(route)) {
@@ -553,13 +555,15 @@ public class HttpServer {
                     return;
                 }
                 OutputStream mout = s.getOutputStream();
+                Config mcfg = new Config(host.context());
+                int mRate = mcfg.audioRate(), mCh = mcfg.audioCh();
                 mout.write(("HTTP/1.0 200 OK\r\n"
-                        + "Content-Type: audio/L16;rate=" + Mic.RATE + ";channels=" + Mic.CH + "\r\n"
+                        + "Content-Type: audio/L16;rate=" + mRate + ";channels=" + mCh + "\r\n"
                         + "Cache-Control: no-store\r\n"
                         + "Connection: close\r\n\r\n").getBytes("UTF-8"));
                 mout.flush();
                 DiagLog.log("麦克风流开始 -> " + ip + " " + ua);
-                m.stream(mout);
+                m.stream(mout, mRate, mCh);
                 DiagLog.log("麦克风流结束 -> " + ip);
                 return;
             } else if ("/api/player/status".equals(route)

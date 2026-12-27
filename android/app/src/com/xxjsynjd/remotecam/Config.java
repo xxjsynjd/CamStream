@@ -86,6 +86,18 @@ public class Config {
     public boolean confirmStop() { return sp.getBoolean("cfm_stop", false); }
     public void setConfirmStop(boolean on) { sp.edit().putBoolean("cfm_stop", on).apply(); }
 
+    /** 输出（编码）分辨率档位：src=跟采集一样，其余按档缩 */
+    public String outPreset() { return sp.getString("outpreset", "src"); }
+    public void setOutPreset(String p) { sp.edit().putString("outpreset", p).apply(); }
+
+    /** 音频输出采样率 */
+    public int audioRate() { return sp.getInt("arate", 48000); }
+    public void setAudioRate(int r) { sp.edit().putInt("arate", r).apply(); }
+
+    /** 音频输出声道数（1 单声道 / 2 立体声） */
+    public int audioCh() { return sp.getInt("ach", 2); }
+    public void setAudioCh(int c) { sp.edit().putInt("ach", c).apply(); }
+
     /** 老板键：连按音量下键 → 立即停播并退后台 */
     public boolean bossOn() { return sp.getBoolean("boss_on", false); }
     public void setBossOn(boolean on) { sp.edit().putBoolean("boss_on", on).apply(); }
@@ -205,6 +217,19 @@ public class Config {
         int d = 0;
         for (int i = 0; i < a.length(); i++) d |= (a.charAt(i) ^ b.charAt(i));
         return d == 0;
+    }
+
+    /** 把档位尺寸适配到不超过 base 的宽高（保持比例），返回 {w,h} */
+    public static int[] fitSize(String preset, int baseW, int baseH) {
+        if (preset == null || "src".equals(preset) || preset.length() == 0)
+            return new int[]{baseW, baseH};
+        int[] t = presetSize(preset);
+        int tw = t[0], th = t[1];
+        if (tw <= 0 || th <= 0) return new int[]{baseW, baseH};
+        if (tw <= baseW && th <= baseH) return new int[]{tw, th};
+        double k = Math.min((double) baseW / tw, (double) baseH / th);
+        int w = (int) (tw * k), h = (int) (th * k);
+        return new int[]{Math.max(2, w & ~1), Math.max(2, h & ~1)};
     }
 
     public static int[] presetSize(String preset) {

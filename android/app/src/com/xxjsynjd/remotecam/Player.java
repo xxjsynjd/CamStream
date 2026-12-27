@@ -459,6 +459,11 @@ public class Player {
      * DVD 外部音轨单独优先直通——它不挂播放列表，也不参与多路混音。
      */
     public void audioStream(OutputStream out) {
+        audioStream(out, Pcm.RATE, Pcm.CH);
+    }
+
+    public void audioStream(OutputStream out, int outRate, int outCh) {
+        PcmOut cv = new PcmOut(outRate, outCh);
         AudioBus bus = AudioBus.get();
         final int frames = Pcm.RATE / 20;                  /* 50 ms 一块 */
         short[] buf = new short[frames * Pcm.CH];
@@ -473,7 +478,8 @@ public class Player {
                 }
                 if (!bus.shapeOut(AudioBus.PLAYER, chunk, chunk.length))
                     java.util.Arrays.fill(chunk, (short) 0);
-                if (!writePcm(out, chunk)) return;
+                short[] conv = cv.convert(chunk, chunk.length);
+                if (conv != null && conv.length > 0 && !writePcm(out, conv)) return;
                 started = true;
                 continue;
             }
@@ -487,7 +493,8 @@ public class Player {
                 /* 输出开着、这一轮暂时没样本：送静音块，别让 OBS 那边断流 */
                 java.util.Arrays.fill(buf, (short) 0);
             }
-            if (!writePcm(out, buf)) return;
+            short[] conv2 = cv.convert(buf, buf.length);
+            if (conv2 != null && conv2.length > 0 && !writePcm(out, conv2)) return;
             started = true;
         }
     }

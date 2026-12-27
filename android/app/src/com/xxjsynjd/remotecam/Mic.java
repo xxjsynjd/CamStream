@@ -247,8 +247,13 @@ public final class Mic {
         return o;
     }
 
-    /** 裸 PCM 写出，50ms 一块（4800 帧 = 19200 字节），断连即返回 */
+    /** 裸 PCM 写出，50ms 一块，断连即返回；rate/ch 为输出端要的采样率与声道 */
     public void stream(OutputStream outStream) {
+        stream(outStream, Pcm.RATE, Pcm.CH);
+    }
+
+    public void stream(OutputStream outStream, int outRate, int outCh) {
+        PcmOut cv = new PcmOut(outRate, outCh);
         while (running || count > 0) {
             short[] buf = take(RATE / 20, 120);   /* 50ms 一块 */
             if (buf == null) {
@@ -259,10 +264,12 @@ public final class Mic {
             if (!AudioBus.get().shapeOut(AudioBus.MIC, buf, buf.length)) {
                 java.util.Arrays.fill(buf, (short) 0);
             }
-            byte[] b = new byte[buf.length * 2];
-            for (int i = 0; i < buf.length; i++) {
-                b[i * 2] = (byte) (buf[i] & 0xff);
-                b[i * 2 + 1] = (byte) ((buf[i] >> 8) & 0xff);
+            short[] conv = cv.convert(buf, buf.length);
+            if (conv == null || conv.length == 0) continue;
+            byte[] b = new byte[conv.length * 2];
+            for (int i = 0; i < conv.length; i++) {
+                b[i * 2] = (byte) (conv[i] & 0xff);
+                b[i * 2 + 1] = (byte) ((conv[i] >> 8) & 0xff);
             }
             try {
                 outStream.write(b);

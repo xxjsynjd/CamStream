@@ -77,6 +77,8 @@ public class CameraCore {
     private String rotationCfg = "auto";
     private int camId = 0;
     private volatile int rotation = 0;
+    /** 输出（编码）分辨率档位，src=不缩 */
+    private String outPreset = "src";
     private int jpegQuality = 80;
     private volatile long minIntervalMs = 66;
     private long lastEmitAt;
@@ -202,7 +204,10 @@ public class CameraCore {
         }
 
         // 先落"不需要重建"的参数
+        String oldOut = outPreset;
+        try { outPreset = new Config(ctx).outPreset(); } catch (Throwable ignored) { }
         int oldQuality = jpegQuality;
+        jpegQuality = quality;
         jpegQuality = quality;
         minIntervalMs = interval;
         this.camId = camId;
@@ -506,10 +511,60 @@ public class CameraCore {
             if (rotation % 180 != 0) { ow = h; oh = w; }
         }
 
+        int[] tgt = Config.fitSize(outPreset, ow, oh);
+        if (tgt[0] != ow || tgt[1] != oh) {
+            nv21 = scaleNV21(nv21, ow, oh, tgt[0], tgt[1]);
+            ow = tgt[0];
+            oh = tgt[1];
+        }
+
         YuvImage yuv = new YuvImage(nv21, ImageFormat.NV21, ow, oh, null);
         ByteArrayOutputStream bos = new ByteArrayOutputStream(ow * oh / 4);
         yuv.compressToJpeg(new Rect(0, 0, ow, oh), jpegQuality, bos);
         return bos.toByteArray();
+    }
+
+    /** NV21 缩放到 dw x dh：Y 与 UV 都走双线性，尺寸按偶数处理 */
+    private static byte[] scaleNV21(byte[] src, int sw, int sh, int dw, int dh) {
+        byte[] dst = new byte[dw * dh * 3 / 2];
+        float kx = (float) sw / dw, ky = (float) sh / dh;
+        for (int y = 0; y < dh; y++) {
+            float fy = (y + 0.5f) * ky - 0.5f;
+            int y0 = (int) Math.floor(fy);
+            float wy = fy - y0;
+            if (y0 < 0) { y0 = 0; wy = 0; }
+            int y1 = Math.min(y0 + 1, sh - 1);
+            int r0 = y0 * sw, r1 = y1 * sw, rd = y * dw;
+            for (int x = 0; x < dw; x++) {
+                float fx = (x + 0.5f) * kx - 0.5f;
+                int x0 = (int) Math.floor(fx);
+                float wx = fx - x0;
+                if (x0 < 0) { x0 = 0; wx = 0; }
+                int x1 = Math.min(x0 + 1, sw - 1);
+                float v00 = src[r0 + x0] & 0xff, v10 = src[r0 + x1] & 0xff;
+                float v01 = src[r1 + x0] & 0xff, v11 = src[r1 + x1] & 0xff;
+                float top = v00 + (v10 - v00) * wx;
+                float bot = v01 + (v11 - v01) * wx;
+                int v = (int) (top + (bot - top) * wy + 0.5f);
+                dst[rd + x] = (byte) (v > 255 ? 255 : (v < 0 ? 0 : v));
+            }
+        }
+        int suvW = sw / 2, suvH = sh / 2, duvW = dw / 2, duvH = dh / 2;
+        int sBase = sw * sh, dBase = dw * dh;
+        float kux = (float) suvW / duvW, kuy = (float) suvH / duvH;
+        for (int y = 0; y < duvH; y++) {
+            int sy = (int) ((y + 0.5f) * kuy);
+            if (sy >= suvH) sy = suvH - 1;
+            for (int x = 0; x < duvW; x++) {
+                int sx = (int) ((x + 0.5f) * kux);
+                if (sx >= suvW) sx = suvW - 1;
+                int si = sBase + (sy * suvW + sx) * 2;
+                int di = dBase + (y * duvW + x) * 2;
+                dst[di] = src[si];
+                dst[di + 1] = src[si + 1];
+            }
+        }
+        return dst;
     }
 
     private byte[] jpegDirect(Image img) {

@@ -2088,6 +2088,8 @@ public class MainActivity extends Activity {
             }
         }, "双摄同时输出"));
 
+        box.addView(PanelKit.sectionLabel(this, L.t("outAudio")));
+
         box.addView(confirmSwitch(L.t("outMic"), ocfg.micOn(), new ConfirmSet() {
             @Override public void set(boolean on) {
                 new Config(MainActivity.this).setMicOn(on);
@@ -2142,6 +2144,17 @@ public class MainActivity extends Activity {
                     }
                 }));
 
+        /* 输出（编码）分辨率：OBS 的 Output (Scaled) Resolution，真在压缩前缩放 */
+        String[] outItems = {L.t("outResSrc"), "1080p", "720p", "480p", "360p"};
+        String[] outVals = {"src", "1080p", "720p", "480p", "360p"};
+        box.addView(comboRow(L.t("outResOut"), outItems,
+                indexOf(outVals, vcfg.outPreset()), new Combo.OnPick() {
+                    @Override public void onPick(int i) {
+                        new Config(MainActivity.this).setOutPreset(outVals[i]);
+                        DiagLog.log("输出分辨率：" + outVals[i]);
+                    }
+                }));
+
         String[] fpsLabels = new String[OUT_FPS.length];
         for (int i = 0; i < OUT_FPS.length; i++) fpsLabels[i] = OUT_FPS[i] + " fps";
         box.addView(comboRow(L.t("outFps"), fpsLabels,
@@ -2179,6 +2192,38 @@ public class MainActivity extends Activity {
         final float dp = getResources().getDisplayMetrics().density;
         final Config acfg = new Config(this);
 
+        final String[] rateVals = {"48000", "44100", "32000", "24000", "16000"};
+        String[] rateItems = new String[rateVals.length];
+        for (int i = 0; i < rateVals.length; i++) rateItems[i] = rateVals[i] + " Hz";
+        box.addView(comboRow(L.t("aRate"), rateItems,
+                indexOf(rateVals, String.valueOf(acfg.audioRate())), new Combo.OnPick() {
+                    @Override public void onPick(int i) {
+                        new Config(MainActivity.this).setAudioRate(Integer.parseInt(rateVals[i]));
+                        DiagLog.log("音频采样率：" + rateVals[i]);
+                        fillSettingsCat(3);
+                    }
+                }));
+
+        String[] chItems = {L.t("aChStereo"), L.t("aChMono")};
+        final int[] chVals = {2, 1};
+        box.addView(comboRow(L.t("aCh"), chItems,
+                indexOf(chVals, acfg.audioCh()), new Combo.OnPick() {
+                    @Override public void onPick(int i) {
+                        new Config(MainActivity.this).setAudioCh(chVals[i]);
+                        DiagLog.log("音频声道：" + chVals[i]);
+                        fillSettingsCat(3);
+                    }
+                }));
+
+        TextView rateInfo = new TextView(this);
+        int kbps = acfg.audioRate() * acfg.audioCh() * 16 / 1000;
+        rateInfo.setText(kbps + " kbps = " + acfg.audioRate() + " Hz \u00d7 "
+                + acfg.audioCh() + " ch \u00d7 16 bit");
+        rateInfo.setTextColor(Color.parseColor("#9AA0A6"));
+        rateInfo.setTextSize(12);
+        rateInfo.setPadding(0, (int) (dp * 2), 0, (int) (dp * 8));
+        box.addView(rateInfo);
+
         box.addView(confirmSwitch(L.t("aMic"), acfg.micOn(), new ConfirmSet() {
             @Override public void set(boolean on) {
                 new Config(MainActivity.this).setMicOn(on);
@@ -2193,8 +2238,16 @@ public class MainActivity extends Activity {
             }
         }, "语音提示静音"));
 
+        TextView hint = new TextView(this);
+        hint.setText(L.t("aReconnectHint"));
+        hint.setTextColor(Color.parseColor("#9AA0A6"));
+        hint.setTextSize(12);
+        hint.setLineSpacing(3, 1);
+        hint.setPadding(0, 0, 0, (int) (dp * 8));
+        box.addView(hint);
+
         TextView info = new TextView(this);
-        info.setText(L.t("aBusInfo"));
+        info.setText(L.t("aBusInfo") + "  /  \u6e90\u7aef 48 kHz \u00b7 \u7acb\u4f53\u58f0");
         info.setTextColor(Color.parseColor("#9AA0A6"));
         info.setTextSize(12);
         info.setPadding(0, (int) (dp * 10), 0, 0);

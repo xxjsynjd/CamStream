@@ -341,6 +341,14 @@ public final class L {
         M.put("aGuideMute", new String[]{"静音语音提示","Mute voice prompts",null,null,null,null,null,null});
         M.put("aBusInfo", new String[]{"音频总线：48 kHz / 立体声（固定）","Audio bus: 48 kHz / stereo (fixed)",null,null,null,null,null,null});
         M.put("vHint", new String[]{"采集与输出尺寸、帧率、方向。","Capture size, frame rate and orientation.",null,null,null,null,null,null});
+        M.put("outAudio", new String[]{"音频编码","Audio encoding",null,null,null,null,null,null});
+        M.put("aReconnectHint", new String[]{"改动对之后建立的音频连接生效，已连着的（例如 OBS 的音频源）重连一次即可。","Changes apply to new audio connections; reconnect an existing one (e.g. OBS audio source) to pick it up.",null,null,null,null,null,null});
+        M.put("outResOut", new String[]{"输出分辨率（编码尺寸）","Output (scaled) resolution",null,null,null,null,null,null});
+        M.put("outResSrc", new String[]{"跟随采集","Same as capture",null,null,null,null,null,null});
+        M.put("aRate", new String[]{"采样率","Sample rate",null,null,null,null,null,null});
+        M.put("aCh", new String[]{"声道","Channels",null,null,null,null,null,null});
+        M.put("aChStereo", new String[]{"立体声","Stereo",null,null,null,null,null,null});
+        M.put("aChMono", new String[]{"单声道","Mono",null,null,null,null,null,null});
         M.put("srcUnreachable", new String[]{"未取到","not reached",null,null,null,null,null,null});
         M.put("optStatsOnStart", new String[]{"启动时显示一次状态","Open the stats dialog on startup",null,null,null,null,null,null});
         M.put("optHideCapture", new String[]{"截屏/录屏时隐藏本界面（自己也截不了图）","Hide this window from screen capture (screenshots will be blank)",null,null,null,null,null,null});
