@@ -4,7 +4,11 @@
 /home/user/Doubao/chats/38460890066185218/CamStream/tools/certprobe/apk/build/classes/com/xxjsynjd/certprobe/madeby/doubao/designedby/shenshichun/by/termuxssh/Logx.class
 /home/user/Doubao/chats/38460890066185218/CamStream/tools/certprobe/apk/build/classes/com/xxjsynjd/certprobe/madeby/doubao/designedby/shenshichun/by/termuxssh/MainActivity$1.class
 /home/user/Doubao/chats/38460890066185218/CamStream/tools/certprobe/apk/build/classes/com/xxjsynjd/certprobe/madeby/doubao/designedby/shenshichun/by/termuxssh/MainActivity$10.class
+/home/user/Doubao/chats/38460890066185218/CamStream/tools/certprobe/apk/build/classes/com/xxjsynjd/certprobe/madeby/doubao/designedby/shenshichun/by/termuxssh/MainActivity$11$1.class
+/home/user/Doubao/chats/38460890066185218/CamStream/tools/certprobe/apk/build/classes/com/xxjsynjd/certprobe/madeby/doubao/designedby/shenshichun/by/termuxssh/MainActivity$11$2.class
 /home/user/Doubao/chats/38460890066185218/CamStream/tools/certprobe/apk/build/classes/com/xxjsynjd/certprobe/madeby/doubao/designedby/shenshichun/by/termuxssh/MainActivity$11.class
+/home/user/Doubao/chats/38460890066185218/CamStream/tools/certprobe/apk/build/classes/com/xxjsynjd/certprobe/madeby/doubao/designedby/shenshichun/by/termuxssh/MainActivity$12.class
+/home/user/Doubao/chats/38460890066185218/CamStream/tools/certprobe/apk/build/classes/com/xxjsynjd/certprobe/madeby/doubao/designedby/shenshichun/by/termuxssh/MainActivity$13.class
 /home/user/Doubao/chats/38460890066185218/CamStream/tools/certprobe/apk/build/classes/com/xxjsynjd/certprobe/madeby/doubao/designedby/shenshichun/by/termuxssh/MainActivity$2.class
 /home/user/Doubao/chats/38460890066185218/CamStream/tools/certprobe/apk/build/classes/com/xxjsynjd/certprobe/madeby/doubao/designedby/shenshichun/by/termuxssh/MainActivity$3.class
 /home/user/Doubao/chats/38460890066185218/CamStream/tools/certprobe/apk/build/classes/com/xxjsynjd/certprobe/madeby/doubao/designedby/shenshichun/by/termuxssh/MainActivity$4.class
@@ -21,5 +25,9 @@
 /home/user/Doubao/chats/38460890066185218/CamStream/tools/certprobe/apk/build/classes/com/xxjsynjd/certprobe/madeby/doubao/designedby/shenshichun/by/termuxssh/MitmVpnService$Conn.class
 /home/user/Doubao/chats/38460890066185218/CamStream/tools/certprobe/apk/build/classes/com/xxjsynjd/certprobe/madeby/doubao/designedby/shenshichun/by/termuxssh/MitmVpnService.class
 /home/user/Doubao/chats/38460890066185218/CamStream/tools/certprobe/apk/build/classes/com/xxjsynjd/certprobe/madeby/doubao/designedby/shenshichun/by/termuxssh/R.class
+/home/user/Doubao/chats/38460890066185218/CamStream/tools/certprobe/apk/build/classes/com/xxjsynjd/certprobe/madeby/doubao/designedby/shenshichun/by/termuxssh/SelfTest$1.class
+/home/user/Doubao/chats/38460890066185218/CamStream/tools/certprobe/apk/build/classes/com/xxjsynjd/certprobe/madeby/doubao/designedby/shenshichun/by/termuxssh/SelfTest$2.class
+/home/user/Doubao/chats/38460890066185218/CamStream/tools/certprobe/apk/build/classes/com/xxjsynjd/certprobe/madeby/doubao/designedby/shenshichun/by/termuxssh/SelfTest$Result.class
+/home/user/Doubao/chats/38460890066185218/CamStream/tools/certprobe/apk/build/classes/com/xxjsynjd/certprobe/madeby/doubao/designedby/shenshichun/by/termuxssh/SelfTest.class
 /home/user/Doubao/chats/38460890066185218/CamStream/tools/certprobe/apk/build/classes/com/xxjsynjd/certprobe/madeby/doubao/designedby/shenshichun/by/termuxssh/Ssl$1.class
 /home/user/Doubao/chats/38460890066185218/CamStream/tools/certprobe/apk/build/classes/com/xxjsynjd/certprobe/madeby/doubao/designedby/shenshichun/by/termuxssh/Ssl.class

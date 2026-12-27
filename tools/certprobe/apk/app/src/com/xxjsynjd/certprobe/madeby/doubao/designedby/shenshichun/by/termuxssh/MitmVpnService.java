@@ -49,7 +49,8 @@ public class MitmVpnService extends VpnService implements Runnable {
     private int netIp, netMask = 0xffffffff, netPrefix = 32;
 
     // 收包统计：没结果时先看这里，能一眼分清「没包进来」和「包进来了没命中」
-    private long cIn, cHit, cSyn, cTls, cData;
+    static volatile long TLS_OK;
+    private long cIn, cHit, cSyn, cData;
     private long lastStat;
 
     private final Map<Integer, Conn> conns = new HashMap<Integer, Conn>();
@@ -113,7 +114,7 @@ public class MitmVpnService extends VpnService implements Runnable {
                         tick++;
                         Logx.i("运行中 " + (tick * 3) + "s  tun=" + (tun != null ? "开" : "关")
                                 + "  收包=" + cIn + " 命中=" + cHit + " SYN=" + cSyn
-                                + " 数据包=" + cData + " 握手成功=" + cTls
+                                + " 数据包=" + cData + " 握手成功=" + TLS_OK
                                 + " 会话=" + conns.size());
                     }
                 }

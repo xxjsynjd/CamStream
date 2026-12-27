@@ -187,6 +187,13 @@ public class MainActivity extends Activity implements Logx.Sink {
         });
         row2.addView(clr);
 
+        Button self = new Button(this);
+        self.setText("一键自检");
+        self.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { selfTest(); }
+        });
+        row2.addView(self);
+
         Button cp = new Button(this);
         cp.setText("复制");
         cp.setOnClickListener(new View.OnClickListener() {
@@ -481,6 +488,62 @@ public class MainActivity extends Activity implements Logx.Sink {
             boolean ok = r.length > 0 && r[0] == PackageManager.PERMISSION_GRANTED;
             Logx.i(ok ? "存储权限已授予" : "存储权限被拒，CA 会改存到 下载/CertProbe/");
         }
+    }
+
+    private volatile boolean testing;
+
+    /** 一键自检：先确保 VPN 在跑，再让 APP 自己用三种客户端各打一次 */
+    private void selfTest() {
+        if (testing) {
+            Toast.makeText(this, "正在跑，等它出结果", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final String host = ipBox.getText().toString().trim();
+        final int port = port();
+        if (host.length() == 0 || port <= 0) {
+            Toast.makeText(this, "先填目标 IP 和端口", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        testing = true;
+        Logx.i("=== 一键自检开始 " + host + ":" + port + " ===");
+
+        new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    // VPN 没起来就先拉起，等它 establishment
+                    if (MitmVpnService.inst == null) {
+                        Logx.i("VPN 未运行，先自动启动");
+                        final Object lock = new Object();
+                        runOnUiThread(new Runnable() {
+                            @Override public void run() { startVpn(); }
+                        });
+                        for (int i = 0; i < 60 && MitmVpnService.inst == null; i++) {
+                            try { Thread.sleep(250); } catch (Throwable ignored) {}
+                        }
+                        if (MitmVpnService.inst == null) {
+                            Logx.e("VPN 没能起来，自检没法做（先在界面点一次「VPN 劫持」授权）");
+                            testing = false;
+                            return;
+                        }
+                        try { Thread.sleep(800); } catch (Throwable ignored) {}
+                    }
+
+                    long before = MitmVpnService.TLS_OK;
+                    String report = SelfTest.run(MainActivity.this, host, port, before);
+                    Logx.i("=== 自检结果 ===\n" + report);
+                    final String toast = report.replaceAll("(?s).*— 结论 —\n", "");
+                    runOnUiThread(new Runnable() {
+                        @Override public void run() {
+                            Toast.makeText(MainActivity.this, toast, Toast.LENGTH_LONG).show();
+                        }
+                    });
+                } catch (Throwable t) {
+                    Logx.e("自检异常：" + t);
+                } finally {
+                    testing = false;
+                }
+            }
+        }, "selftest").start();
     }
 
     private void exportCa() {
