@@ -73,6 +73,7 @@ public final class TermuxSetup {
             r.note = "注册回调失败：" + t;
             return r;
         }
+        DiagLog.log("TermuxSetup 权限态：" + permState(ctx));
         try {
             Intent res = new Intent(ACTION_RESULT).setPackage(ctx.getPackageName());
             PendingIntent pi = PendingIntent.getBroadcast(ctx,
@@ -99,7 +100,14 @@ public final class TermuxSetup {
                     ctx.startForegroundService(it);
                 } catch (Throwable t2) {
                     DiagLog.log("TermuxSetup startForegroundService 失败：" + t2);
-                    r.note = "起不来 Termux 服务：" + t2;
+                    /* 系统拒绝 ≠ 服务没跑：权限没真正生效时也是这个异常，
+                       分开记，否则又会被归成「allow-external-apps 没开」 */
+                    if (t2 instanceof SecurityException
+                            || String.valueOf(t2).contains("permission")) {
+                        r.note = "缺权限 Termux RUN_COMMAND：" + t2;
+                    } else {
+                        r.note = "起不来 Termux 服务：" + t2;
+                    }
                     return r;
                 }
             }
@@ -144,6 +152,30 @@ public final class TermuxSetup {
     public static final int DIAG_NO_SERVICE = 3;
     public static final int DIAG_NO_REPLY = 4;
 
+    /** 权限到底有没有生效：checkSelfPermission 说通过、系统 startService 还拒，
+        Android 上只能靠 AppOps 层再看一眼（MIUI 之类会把 op 单独设成 ignore） */
+    public static String permState(Context ctx) {
+        StringBuilder sb = new StringBuilder();
+        try {
+            boolean g = ctx.checkSelfPermission(PERM_RUN)
+                    == android.content.pm.PackageManager.PERMISSION_GRANTED;
+            sb.append("checkSelfPermission=").append(g ? "GRANTED" : "DENIED");
+        } catch (Throwable t) {
+            sb.append("checkSelfPermission=err(").append(t).append(")");
+        }
+        try {
+            android.app.AppOpsManager am = (android.app.AppOpsManager)
+                    ctx.getSystemService(Context.APP_OPS_SERVICE);
+            int mode = am.unsafeCheckOpNoThrow(PERM_RUN,
+                    android.os.Process.myUid(), ctx.getPackageName());
+            sb.append(" appops=").append(mode == android.app.AppOpsManager.MODE_ALLOWED
+                    ? "ALLOWED" : ("mode" + mode));
+        } catch (Throwable t) {
+            sb.append(" appops=err");
+        }
+        return sb.toString();
+    }
+
     public static int diagnose(Context ctx) {
         try {
             ctx.getPackageManager().getPackageInfo(TERMUX_PKG, 0);
@@ -162,6 +194,7 @@ public final class TermuxSetup {
                 && r.stdout.contains("ComStream_OK")) {
             return DIAG_OK;
         }
+        if (r.note != null && r.note.contains("缺权限")) return DIAG_NO_PERM;
         if (r.note != null && r.note.contains("起不来")) return DIAG_NO_SERVICE;
         return DIAG_NO_REPLY;
     }

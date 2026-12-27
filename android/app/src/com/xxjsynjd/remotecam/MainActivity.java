@@ -950,9 +950,25 @@ public class MainActivity extends Activity {
             }
         } else if (code == REQ_TERMUX_RUN) {
             if (res.length > 0 && res[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                DiagLog.log("Termux 权限授予回调：" + TermuxSetup.permState(this));
                 doTermuxInit();
             } else {
-                Toast.makeText(this, L.t("termuxNoPerm"), Toast.LENGTH_LONG).show();
+                /* 被拒之后原来只弹个 Toast，用户不知道去哪开；直接给个「去设置」 */
+                DiagLog.log("Termux 权限被拒：" + TermuxSetup.permState(this));
+                new android.app.AlertDialog.Builder(this)
+                        .setTitle(L.t("termuxNoPermTitle"))
+                        .setMessage(L.t("termuxNoPermBody"))
+                        .setPositiveButton(L.t("goSettings"), new android.content.DialogInterface.OnClickListener() {
+                            public void onClick(android.content.DialogInterface d, int w) {
+                                try {
+                                    startActivity(new android.content.Intent(
+                                            android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                            android.net.Uri.parse("package:" + getPackageName())));
+                                } catch (Throwable ignored) {}
+                            }
+                        })
+                        .setNegativeButton(L.t("ok"), null)
+                        .show();
             }
         } else if (code == REQ_TERMUX) {
             if (res.length > 0 && res[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) {
