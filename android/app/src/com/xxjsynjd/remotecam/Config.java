@@ -93,6 +93,12 @@ public class Config {
     /** 输出（编码）分辨率档位：src=跟采集一样，其余按档缩 */
     public String outPreset() { return sp.getString("outpreset", "src"); }
     public void setOutPreset(String p) { sp.edit().putString("outpreset", p).apply(); }
+    /* 缩放滤波器（OBS Video 页 Downscale Filter）：disable/bilinear/bicubic/lanczos/area */
+    public String vFilter() { return sp.getString("vfilter", "bilinear"); }
+    public void setVFilter(String v) { sp.edit().putString("vfilter", v).apply(); }
+    /* 动态码率（OBS Output 页 Dynamic Bitrate）：按实际发送速度自动升降 JPEG 质量 */
+    public boolean dynRate() { return sp.getBoolean("dynrate", false); }
+    public void setDynRate(boolean on) { sp.edit().putBoolean("dynrate", on).apply(); }
 
     /** 音频输出采样率 */
     public int audioRate() { return sp.getInt("arate", 48000); }

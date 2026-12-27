@@ -2032,6 +2032,30 @@ public class MainActivity extends Activity {
                     }
                 }));
 
+        /* 动态码率：OBS Output 页的 Dynamic Bitrate，按实际发送耗时升降 JPEG 质量 */
+        box.addView(confirmSwitch(L.t("optDynRate"), ocfg.dynRate(), new ConfirmSet() {
+            @Override public void set(boolean on) {
+                new Config(MainActivity.this).setDynRate(on);
+                DiagLog.log("动态码率：" + (on ? "开" : "关"));
+            }
+        }, "动态码率"));
+
+        final TextView dynNow = new TextView(this);
+        dynNow.setTextColor(Color.parseColor("#9AA0A6"));
+        dynNow.setTextSize(12);
+        dynNow.setPadding(0, (int) (dp * 2), 0, (int) (dp * 8));
+        box.addView(dynNow);
+        dynNow.post(new Runnable() {
+            @Override public void run() {
+                if (dynNow.getParent() == null) return;   /* 面板已切走，停掉刷新 */
+                int q = -1;
+                CameraServerService svc = CameraServerService.inst();
+                if (svc != null) q = svc.qualityNow(false);
+                dynNow.setText(L.t("dynRateNow") + (q > 0 ? (q + "%") : "—") + "   " + L.t("dynRateHint"));
+                dynNow.postDelayed(this, 1000);
+            }
+        });
+
         /* 编码方式：OBS 的 Encoder，这里 yuv420 走软转、jpeg 直接出 */
         String[] modeLabels = {L.t("outModeYuv"), L.t("outModeJpeg")};
         box.addView(comboRow(L.t("outMode"), modeLabels,
@@ -2152,6 +2176,18 @@ public class MainActivity extends Activity {
                     @Override public void onPick(int i) {
                         new Config(MainActivity.this).setOutPreset(outVals[i]);
                         DiagLog.log("输出分辨率：" + outVals[i]);
+                    }
+                }));
+
+        /* 缩放滤波器：OBS Video 页的 Downscale Filter，真作用于压缩前的缩放 */
+        final String[] vfVals = {"disable", "bilinear", "bicubic", "lanczos", "area"};
+        String[] vfLabels = {L.t("vfDisable"), L.t("vfBilinear"), L.t("vfBicubic"),
+                L.t("vfLanczos"), L.t("vfArea")};
+        box.addView(comboRow(L.t("vFilter"), vfLabels,
+                indexOf(vfVals, vcfg.vFilter()), new Combo.OnPick() {
+                    @Override public void onPick(int i) {
+                        new Config(MainActivity.this).setVFilter(vfVals[i]);
+                        DiagLog.log("缩放滤波器：" + vfVals[i]);
                     }
                 }));
 

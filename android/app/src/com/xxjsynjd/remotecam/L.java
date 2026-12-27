@@ -348,6 +348,15 @@ public final class L {
         M.put("bossKbNo", new String[]{"外接键盘：未检测到（热键不生效）","External keyboard: not detected (hotkey inactive)",null,null,null,null,null,null});
         M.put("bossGrantToast", new String[]{"老板键要「无障碍」权限：请在设置里打开「老板键（全局热键）」，回来即可生效","Boss key needs Accessibility: enable \"Boss key (global hotkey)\" in Settings, then come back",null,null,null,null,null,null});
         M.put("bossFrontHint", new String[]{"没有键盘时：APP 在前台，连按音量下键也能触发。","Without a keyboard: pressing volume-down repeatedly works while this app is in front.",null,null,null,null,null,null});
+        M.put("vFilter", new String[]{"缩放滤波器","Scaling filter",null,null,null,null,null,null});
+        M.put("vfDisable", new String[]{"Disabled（点采样，最锐利）","Disabled (point sample, sharpest)",null,null,null,null,null,null});
+        M.put("vfBilinear", new String[]{"Bilinear（默认）","Bilinear (default)",null,null,null,null,null,null});
+        M.put("vfBicubic", new String[]{"Bicubic（更平滑）","Bicubic (smoother)",null,null,null,null,null,null});
+        M.put("vfLanczos", new String[]{"Lanczos（细节保留最好）","Lanczos (best detail)",null,null,null,null,null,null});
+        M.put("vfArea", new String[]{"Area（缩小时最干净）","Area (cleanest when shrinking)",null,null,null,null,null,null});
+        M.put("optDynRate", new String[]{"动态码率","Dynamic bitrate",null,null,null,null,null,null});
+        M.put("dynRateNow", new String[]{"当前画质：","Current quality: ",null,null,null,null,null,null});
+        M.put("dynRateHint", new String[]{"按实际发送速度自动升降画质：卡了降、顺了升","Quality follows the real send speed: drops when it lags, climbs when it is fine",null,null,null,null,null,null});
         M.put("outAudio", new String[]{"音频编码","Audio encoding",null,null,null,null,null,null});
         M.put("aReconnectHint", new String[]{"改动对之后建立的音频连接生效，已连着的（例如 OBS 的音频源）重连一次即可。","Changes apply to new audio connections; reconnect an existing one (e.g. OBS audio source) to pick it up.",null,null,null,null,null,null});
         M.put("outResOut", new String[]{"输出分辨率（编码尺寸）","Output (scaled) resolution",null,null,null,null,null,null});

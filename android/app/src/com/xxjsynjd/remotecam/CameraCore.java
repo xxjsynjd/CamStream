@@ -80,6 +80,11 @@ public class CameraCore {
     /** 输出（编码）分辨率档位，src=不缩 */
     private String outPreset = "src";
     private int jpegQuality = 80;
+    /* 缩放滤波器与动态码率（1.7.143） */
+    private String vFilter = "bilinear";
+    private boolean dynRate = false;
+    private volatile int dynQ = 80;
+    private int slowRun = 0, fastRun = 0;
     private volatile long minIntervalMs = 66;
     private long lastEmitAt;
 
@@ -205,7 +210,15 @@ public class CameraCore {
 
         // 先落"不需要重建"的参数
         String oldOut = outPreset;
-        try { outPreset = new Config(ctx).outPreset(); } catch (Throwable ignored) { }
+        String oldVF = vFilter;
+        boolean oldDyn = dynRate;
+        try {
+            Config cc = new Config(ctx);
+            outPreset = cc.outPreset();
+            vFilter = cc.vFilter();
+            dynRate = cc.dynRate();
+        } catch (Throwable ignored) { }
+        if (oldDyn != dynRate) { dynQ = jpegQuality; slowRun = 0; fastRun = 0; }
         int oldQuality = jpegQuality;
         jpegQuality = quality;
         jpegQuality = quality;
@@ -513,59 +526,216 @@ public class CameraCore {
 
         int[] tgt = Config.fitSize(outPreset, ow, oh);
         if (tgt[0] != ow || tgt[1] != oh) {
-            nv21 = scaleNV21(nv21, ow, oh, tgt[0], tgt[1]);
+            nv21 = scaleNV21(nv21, ow, oh, tgt[0], tgt[1], vFilter);
             ow = tgt[0];
             oh = tgt[1];
         }
 
         YuvImage yuv = new YuvImage(nv21, ImageFormat.NV21, ow, oh, null);
         ByteArrayOutputStream bos = new ByteArrayOutputStream(ow * oh / 4);
-        yuv.compressToJpeg(new Rect(0, 0, ow, oh), jpegQuality, bos);
+        yuv.compressToJpeg(new Rect(0, 0, ow, oh), dynRate ? dynQ : jpegQuality, bos);
         return bos.toByteArray();
     }
 
-    /** NV21 缩放到 dw x dh：Y 与 UV 都走双线性，尺寸按偶数处理 */
-    private static byte[] scaleNV21(byte[] src, int sw, int sh, int dw, int dh) {
+    /**
+     * NV21 缩放到 dw x dh，Y 与 UV 都走同一套滤波器（对应 OBS 的 Downscale Filter）：
+     * disable=点采样、bilinear=双线性、bicubic=Catmull-Rom、lanczos=Lanczos2、area=区间均值。
+     */
+    private static byte[] scaleNV21(byte[] src, int sw, int sh, int dw, int dh, String filter) {
         byte[] dst = new byte[dw * dh * 3 / 2];
-        float kx = (float) sw / dw, ky = (float) sh / dh;
-        for (int y = 0; y < dh; y++) {
-            float fy = (y + 0.5f) * ky - 0.5f;
-            int y0 = (int) Math.floor(fy);
-            float wy = fy - y0;
-            if (y0 < 0) { y0 = 0; wy = 0; }
-            int y1 = Math.min(y0 + 1, sh - 1);
-            int r0 = y0 * sw, r1 = y1 * sw, rd = y * dw;
-            for (int x = 0; x < dw; x++) {
-                float fx = (x + 0.5f) * kx - 0.5f;
-                int x0 = (int) Math.floor(fx);
-                float wx = fx - x0;
-                if (x0 < 0) { x0 = 0; wx = 0; }
-                int x1 = Math.min(x0 + 1, sw - 1);
-                float v00 = src[r0 + x0] & 0xff, v10 = src[r0 + x1] & 0xff;
-                float v01 = src[r1 + x0] & 0xff, v11 = src[r1 + x1] & 0xff;
-                float top = v00 + (v10 - v00) * wx;
-                float bot = v01 + (v11 - v01) * wx;
-                int v = (int) (top + (bot - top) * wy + 0.5f);
-                dst[rd + x] = (byte) (v > 255 ? 255 : (v < 0 ? 0 : v));
-            }
-        }
+        resizePlane(src, 0, sw, sh, 1, dst, 0, dw, dh, 1, filter);
         int suvW = sw / 2, suvH = sh / 2, duvW = dw / 2, duvH = dh / 2;
-        int sBase = sw * sh, dBase = dw * dh;
-        float kux = (float) suvW / duvW, kuy = (float) suvH / duvH;
-        for (int y = 0; y < duvH; y++) {
-            int sy = (int) ((y + 0.5f) * kuy);
-            if (sy >= suvH) sy = suvH - 1;
-            for (int x = 0; x < duvW; x++) {
-                int sx = (int) ((x + 0.5f) * kux);
-                if (sx >= suvW) sx = suvW - 1;
-                int si = sBase + (sy * suvW + sx) * 2;
-                int di = dBase + (y * duvW + x) * 2;
-                dst[di] = src[si];
-                dst[di + 1] = src[si + 1];
-            }
+        if (duvW < 1 || duvH < 1) return dst;
+        byte[] tmp = new byte[duvW * duvH];
+        for (int c = 0; c < 2; c++) {
+            resizePlane(src, sw * sh + c, suvW, suvH, 2, tmp, 0, duvW, duvH, 1, filter);
+            int di = dw * dh + c;
+            for (int i = 0; i < tmp.length; i++) dst[di + i * 2] = tmp[i];
         }
         return dst;
     }
+
+    private static float sinc(float x) {
+        if (x == 0f) return 1f;
+        double p = Math.PI * x;
+        return (float) (Math.sin(p) / p);
+    }
+
+    private static float tapWeight(String f, float t) {
+        float a = Math.abs(t);
+        if ("bicubic".equals(f)) {
+            if (a < 1f) return ((1.5f * a - 2.5f) * a) * a + 1f;
+            if (a < 2f) return (((-0.5f * a + 2.5f) * a - 4f) * a + 2f);
+            return 0f;
+        }
+        if ("lanczos".equals(f)) {
+            if (a >= 2f) return 0f;
+            return sinc(t) * sinc(t * 0.5f);
+        }
+        return a < 1f ? 1f - a : 0f;
+    }
+
+    /**
+     * 单平面重采样：src 从 sOff 起、按 sStep 取像素、行跨 sw*sStep；先水平再垂直。
+     */
+    private static void resizePlane(byte[] s, int sOff, int sw, int sh, int sStep,
+                                    byte[] d, int dOff, int dw, int dh, int dStep, String filter) {
+        boolean nearest = "disable".equals(filter);
+        boolean area = "area".equals(filter);
+        float kx = (float) sw / dw, ky = (float) sh / dh;
+
+        if (nearest) {
+            for (int y = 0; y < dh; y++) {
+                int sy = Math.min((int) ((y + 0.5f) * ky), sh - 1);
+                int sRow = sOff + sy * sw * sStep;
+                int dRow = dOff + y * dw * dStep;
+                for (int x = 0; x < dw; x++) {
+                    int sx = Math.min((int) ((x + 0.5f) * kx), sw - 1);
+                    d[dRow + x * dStep] = s[sRow + sx * sStep];
+                }
+            }
+            return;
+        }
+
+        /* 水平 pass 的抽头表：dw 组，每组 4 个索引 + 4 个权重（area 走区间均值表） */
+        int[] hI0 = new int[dw], hI1 = new int[dw];
+        float[] hW0 = new float[dw], hW1 = new float[dw], hW2 = new float[dw], hW3 = new float[dw];
+        int[] aFrom = new int[dw], aTo = new int[dw];
+        for (int x = 0; x < dw; x++) {
+            if (area) {
+                int f0 = (int) Math.floor(x * kx);
+                int f1 = (int) Math.ceil((x + 1) * kx);
+                if (f1 <= f0) f1 = f0 + 1;
+                aFrom[x] = Math.max(0, f0);
+                aTo[x] = Math.min(sw, f1);
+            } else {
+                float pos = (x + 0.5f) * kx - 0.5f;
+                int i0 = (int) Math.floor(pos);
+                float sum = 0f, w0, w1, w2, w3;
+                w0 = tapWeight(filter, (i0 - pos));
+                w1 = tapWeight(filter, (i0 + 1 - pos));
+                w2 = tapWeight(filter, (i0 + 2 - pos));
+                w3 = tapWeight(filter, (i0 + 3 - pos));
+                sum = w0 + w1 + w2 + w3;
+                if (sum == 0f) { w1 = 1f; sum = 1f; }
+                hI0[x] = i0; hI1[x] = i0 + 3;
+                hW0[x] = w0 / sum; hW1[x] = w1 / sum; hW2[x] = w2 / sum; hW3[x] = w3 / sum;
+            }
+        }
+
+        byte[] tmp = new byte[dw * sh];
+        for (int y = 0; y < sh; y++) {
+            int sRow = sOff + y * sw * sStep;
+            int tRow = y * dw;
+            for (int x = 0; x < dw; x++) {
+                int v;
+                if (area) {
+                    int from = aFrom[x], to = aTo[x], acc = 0;
+                    for (int i = from; i < to; i++) acc += s[sRow + i * sStep] & 0xff;
+                    v = acc / Math.max(1, to - from);
+                } else {
+                    int i0 = hI0[x];
+                    int i1 = clampIdx(i0, sw), i2 = clampIdx(i0 + 1, sw);
+                    int i3 = clampIdx(i0 + 2, sw), i4 = clampIdx(i0 + 3, sw);
+                    float f = (s[sRow + i1 * sStep] & 0xff) * hW0[x]
+                            + (s[sRow + i2 * sStep] & 0xff) * hW1[x]
+                            + (s[sRow + i3 * sStep] & 0xff) * hW2[x]
+                            + (s[sRow + i4 * sStep] & 0xff) * hW3[x];
+                    v = (int) (f + 0.5f);
+                }
+                tmp[tRow + x] = (byte) (v < 0 ? 0 : (v > 255 ? 255 : v));
+            }
+        }
+
+        /* 垂直 pass：tmp(dw x sh) → d(dw x dh) */
+        int[] vI0 = new int[dh];
+        float[] vW0 = new float[dh], vW1 = new float[dh], vW2 = new float[dh], vW3 = new float[dh];
+        int[] bFrom = new int[dh], bTo = new int[dh];
+        for (int y = 0; y < dh; y++) {
+            if (area) {
+                int f0 = (int) Math.floor(y * ky);
+                int f1 = (int) Math.ceil((y + 1) * ky);
+                if (f1 <= f0) f1 = f0 + 1;
+                bFrom[y] = Math.max(0, f0);
+                bTo[y] = Math.min(sh, f1);
+            } else {
+                float pos = (y + 0.5f) * ky - 0.5f;
+                int i0 = (int) Math.floor(pos);
+                float w0 = tapWeight(filter, i0 - pos);
+                float w1 = tapWeight(filter, i0 + 1 - pos);
+                float w2 = tapWeight(filter, i0 + 2 - pos);
+                float w3 = tapWeight(filter, i0 + 3 - pos);
+                float sum = w0 + w1 + w2 + w3;
+                if (sum == 0f) { w1 = 1f; sum = 1f; }
+                vI0[y] = i0;
+                vW0[y] = w0 / sum; vW1[y] = w1 / sum; vW2[y] = w2 / sum; vW3[y] = w3 / sum;
+            }
+        }
+
+        for (int y = 0; y < dh; y++) {
+            int dRow = dOff + y * dw * dStep;
+            if (area) {
+                int from = bFrom[y], to = bTo[y], n = Math.max(1, to - from);
+                for (int x = 0; x < dw; x++) {
+                    int acc = 0;
+                    for (int j = from; j < to; j++) acc += tmp[j * dw + x] & 0xff;
+                    d[dRow + x * dStep] = (byte) (acc / n);
+                }
+            } else {
+                int r1 = clampIdx(vI0[y], sh) * dw;
+                int r2 = clampIdx(vI0[y] + 1, sh) * dw;
+                int r3 = clampIdx(vI0[y] + 2, sh) * dw;
+                int r4 = clampIdx(vI0[y] + 3, sh) * dw;
+                for (int x = 0; x < dw; x++) {
+                    float f = (tmp[r1 + x] & 0xff) * vW0[y]
+                            + (tmp[r2 + x] & 0xff) * vW1[y]
+                            + (tmp[r3 + x] & 0xff) * vW2[y]
+                            + (tmp[r4 + x] & 0xff) * vW3[y];
+                    int v = (int) (f + 0.5f);
+                    d[dRow + x * dStep] = (byte) (v < 0 ? 0 : (v > 255 ? 255 : v));
+                }
+            }
+        }
+    }
+
+    private static int clampIdx(int i, int n) {
+        return i < 0 ? 0 : (i >= n ? n - 1 : i);
+    }
+
+    /**
+     * 动态码率：HttpServer 每写完一帧调一次，按实际发送耗时升降 JPEG 质量。
+     * 连续 3 帧都超过帧预算的 75% 就降，连续 8 帧都在 35% 以下就升。
+     */
+    public void noteSend(int bytes, long ms) {
+        if (!dynRate) return;
+        long budget = Math.max(20L, minIntervalMs);
+        if (ms * 100 > budget * 75) {
+            slowRun++; fastRun = 0;
+            if (slowRun >= 3) {
+                int q = Math.max(35, dynQ - 6);
+                if (q != dynQ) {
+                    dynQ = q;
+                    DiagLog.log("动态码率：发送偏慢（" + ms + "ms/" + bytes / 1024 + "KB），画质降到 " + q);
+                }
+                slowRun = 0;
+            }
+        } else if (ms * 100 < budget * 35) {
+            fastRun++; slowRun = 0;
+            if (fastRun >= 8) {
+                int q = Math.min(jpegQuality, dynQ + 4);
+                if (q != dynQ) {
+                    dynQ = q;
+                    DiagLog.log("动态码率：网络顺畅，画质回升到 " + q);
+                }
+                fastRun = 0;
+            }
+        } else {
+            slowRun = 0; fastRun = 0;
+        }
+    }
+
+    /** 当前实际在用的 JPEG 质量（动态码率开启时是它，否则就是设置里的画质） */
+    public int qualityNow() { return dynRate ? dynQ : jpegQuality; }
 
     private byte[] jpegDirect(Image img) {
         ByteBuffer buf = img.getPlanes()[0].getBuffer();

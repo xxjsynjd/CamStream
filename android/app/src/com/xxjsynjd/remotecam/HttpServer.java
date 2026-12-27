@@ -36,6 +36,9 @@ public class HttpServer {
 
     public interface Host {
         byte[] latestFrame();
+
+        /** 一帧写完后的实际耗时，供动态码率调画质 */
+        void noteSend(boolean second, int bytes, long ms);
         long frameSeq();
         /** 双采集第二路的帧（没有第二路时为 null） */
         byte[] latestFrame2();
@@ -1353,12 +1356,14 @@ public class HttpServer {
                 continue;
             }
             lastSeq = seq;
+            long t0 = System.currentTimeMillis();
             out.write("--frame\r\n".getBytes("UTF-8"));
             out.write("Content-Type: image/jpeg\r\n".getBytes("UTF-8"));
             out.write(("Content-Length: " + frame.length + "\r\n\r\n").getBytes("UTF-8"));
             out.write(frame);
             out.write("\r\n".getBytes("UTF-8"));
             out.flush();
+            try { host.noteSend(second, frame.length, System.currentTimeMillis() - t0); } catch (Throwable ignored) { }
         }
     }
 

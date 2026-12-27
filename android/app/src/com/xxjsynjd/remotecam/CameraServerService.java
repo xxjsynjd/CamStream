@@ -746,6 +746,18 @@ public class CameraServerService extends Service implements HttpServer.Host {
     public long frameSeq() { return seq; }
 
     @Override
+    public void noteSend(boolean second, int bytes, long ms) {
+        CameraCore c = second ? camera2 : camera;
+        if (c != null) c.noteSend(bytes, ms);
+    }
+
+    /** 当前实际在用画质（动态码率开着时跟着网络变），给设置页显示 */
+    public int qualityNow(boolean second) {
+        CameraCore c = second ? camera2 : camera;
+        return c == null ? -1 : c.qualityNow();
+    }
+
+    @Override
     public Context context() { return this; }
 
     /** 账号库（HttpServer 与 APP 界面共用同一份） */
