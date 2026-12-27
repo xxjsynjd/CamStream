@@ -4,6 +4,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
+import java.net.URLEncoder;
 import java.net.Socket;
 import java.security.MessageDigest;
 import java.util.ArrayList;
@@ -298,6 +299,125 @@ public final class Probe {
         return new String[]{WARN, "没有任何内容"};
     }
 
+
+    /* ================= 账号口令暴力破解组 =================
+       自家设备的字典试探：只看两件事——弱口令能不能进、连续错误有没有刹车。 */
+
+    static final String[] WEAK_PASS = {
+            "", "123456", "12345678", "123456789", "1234567890",
+            "password", "admin", "admin123", "admin888", "123123",
+            "111111", "000000", "888888", "666666", "abc123",
+            "qwerty", "1qaz2wsx", "iloveyou", "camstream", "camera"
+    };
+
+    static String enc(String s) {
+        try {
+            return URLEncoder.encode(s, "UTF-8");
+        } catch (Exception e) {
+            return s;
+        }
+    }
+
+    static boolean looksBlocked(String t) {
+        if (t == null) return false;
+        String l = t.toLowerCase();
+        return l.contains("too many") || l.contains("lock") || l.contains("limited")
+                || l.contains("expire") || l.contains("429");
+    }
+
+    static void runBrute(String host, int port, boolean tls, Cb cb, List<Result> out) {
+        String[] dict = WEAK_PASS;
+
+        /* B1：网页登录口字典试探 */
+        String hit = null;
+        int tried = 0;
+        long t0 = System.currentTimeMillis();
+        for (int i = 0; i < dict.length; i++) {
+            if (cb != null) cb.onProgress("弱口令 " + (i + 1) + "/" + dict.length);
+            tried++;
+            Reply r = get(host, port, tls, "/api/web/login?pass=" + enc(dict[i]), null, 2.0);
+            if (r.text != null && r.text.contains("token=")) { hit = dict[i]; break; }
+        }
+        Result b1 = new Result();
+        b1.id = "B1";
+        b1.group = "爆破";
+        b1.name = "/api/web/login 弱口令字典";
+        b1.expect = "常见口令都不该能登录";
+        b1.verdict = hit != null ? FAIL : PASS;
+        b1.detail = hit != null
+                ? ("口令「" + (hit.length() == 0 ? "空" : hit) + "」直接换到令牌，弱口令可登")
+                : ("试了 " + tried + " 条常见口令，全部被拒，用时 "
+                    + ((System.currentTimeMillis() - t0) / 1000.0) + "s");
+        out.add(b1);
+        if (cb != null) cb.onResult(b1);
+
+        /* B2：配置口令校验口（/api/pass/check）能不能无限试 */
+        int n2 = 15;
+        boolean passHit = false;
+        String passHitWord = null;
+        boolean blocked2 = false;
+        long t2 = System.currentTimeMillis();
+        for (int i = 0; i < n2 && i < dict.length; i++) {
+            if (cb != null) cb.onProgress("口令校验口 " + (i + 1) + "/" + n2);
+            Map<String, String> mh = h("X-Cam-Manifest", BARE_MANIFEST,
+                    "X-Cam-Pass", dict[i]);
+            Reply r = get(host, port, tls, "/api/pass/check", mh, 2.0);
+            if (r.text != null && r.text.contains("\"ok\":true")) {
+                passHit = true;
+                passHitWord = dict[i];
+                break;
+            }
+            if (looksBlocked(r.text) || r.code == 429) blocked2 = true;
+        }
+        Result b2 = new Result();
+        b2.id = "B2";
+        b2.group = "爆破";
+        b2.name = "/api/pass/check 口令校验口";
+        b2.expect = "弱口令不该通过，且应限制失败次数";
+        if (passHit) {
+            b2.verdict = FAIL;
+            b2.detail = "配置口令是弱口令「" + (passHitWord.length() == 0 ? "空" : passHitWord) + "」";
+        } else if (blocked2) {
+            b2.verdict = PASS;
+            b2.detail = "弱口令全部被拒，且出现了限次/锁定提示";
+        } else {
+            b2.verdict = FAIL;
+            b2.detail = "弱口令全部被拒，但连试 " + n2 + " 次没有任何限次/延迟（"
+                    + ((System.currentTimeMillis() - t2) / 1000.0) + "s），可无限试";
+        }
+        out.add(b2);
+        if (cb != null) cb.onResult(b2);
+
+        /* B3：登录口连续错误，看有没有刹车 */
+        int n3 = 30;
+        long t3 = System.currentTimeMillis();
+        long worst = 0;
+        boolean blocked3 = false;
+        String lastText = "";
+        for (int i = 0; i < n3; i++) {
+            if (cb != null && (i % 10 == 0)) cb.onProgress("连续错误 " + (i + 1) + "/" + n3);
+            long s0 = System.currentTimeMillis();
+            Reply r = get(host, port, tls, "/api/web/login?pass=wrong" + i, null, 3.0);
+            long d = System.currentTimeMillis() - s0;
+            if (d > worst) worst = d;
+            lastText = r.text == null ? "" : r.text.trim();
+            if (looksBlocked(lastText) || r.code == 429) { blocked3 = true; break; }
+        }
+        long all3 = System.currentTimeMillis() - t3;
+        Result b3 = new Result();
+        b3.id = "B3";
+        b3.group = "爆破";
+        b3.name = "/api/web/login 连续错误 " + n3 + " 次";
+        b3.expect = "应出现限次、锁定或明显延迟";
+        b3.verdict = blocked3 ? PASS : FAIL;
+        b3.detail = blocked3
+                ? ("第 " + n3 + " 次前出现拦截：" + lastText)
+                : ("连打 " + n3 + " 次全部即时放行，总耗时 " + (all3 / 1000.0)
+                    + "s，最慢一次 " + worst + "ms，无锁定无延迟");
+        out.add(b3);
+        if (cb != null) cb.onResult(b3);
+    }
+
     static final String[] DENY_HINTS = {
             "\"error\"", "login required", "manifest required", "not allowed",
             "signature required", "pass or signature", "admin required",
@@ -444,6 +564,7 @@ public final class Probe {
             out.add(res);
             if (cb != null) cb.onResult(res);
         }
+        runBrute(host, port, tls, cb, out);
         return out;
     }
 }

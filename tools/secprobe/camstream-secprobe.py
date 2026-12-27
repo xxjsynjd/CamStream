@@ -24,6 +24,7 @@ CamStream 越权自测工具（视频 / 音频 / 控制 / 信息 / 认证）
 import argparse
 import hashlib
 import json
+import urllib.parse
 import os
 import socket
 import ssl
@@ -386,38 +387,83 @@ def build_cases(args):
     return C
 
 
-def run_bruteforce(args):
-    """配对码 / 登录口令的尝试上限：连打 N 次看服务端有没有刹车"""
-    out = []
+# ---------------------------------------------------------------- 爆破组
 
-    def probe(label, path, n):
-        first, last = None, None
-        t0 = time.time()
-        for i in range(n):
-            r = raw_request(args.host, args.port, args.https,
-                            path % (i if "%d" in path else 0), {}, 1.0, 4096)
-            txt = r.text(200).strip()
-            if i == 0:
-                first = txt
-            last = txt
-            if i in (n - 1,):
-                pass
-            time.sleep(0.15)
-        out.append({
-            "id": "B-" + label,
-            "group": "限速",
-            "name": "%s 连续错误 %d 次" % (label, n),
-            "expect": "应出现限次/锁定/延迟",
-            "verdict": OK if ("expire" in last.lower() or "too many" in last.lower()
-                              or "lock" in last.lower() or "limited" in last.lower()) else WARN,
-            "detail": "第 1 次：%s ｜ 第 %d 次：%s ｜ 用时 %.1fs"
-                      % (first, n, last, time.time() - t0),
-            "secs": round(time.time() - t0, 2),
-        })
+WEAK_PASS = ["", "123456", "12345678", "123456789", "1234567890",
+             "password", "admin", "admin123", "admin888", "123123",
+             "111111", "000000", "888888", "666666", "abc123",
+             "qwerty", "1qaz2wsx", "iloveyou", "camstream", "camera"]
 
-    probe("配对码", "/api/pair?app=com.evil.probe&pair=00000%d", args.brute)
-    probe("网页登录", "/api/web/login?pass=wrong%d", args.brute)
-    return out
+
+def _blocked(t):
+    l = (t or "").lower()
+    return any(k in l for k in ("too many", "lock", "limited", "expire", "429"))
+
+
+def run_brute(args, base_hdr):
+    """自家设备的字典试探：弱口令能不能进，连续错误有没有刹车"""
+    rows = []
+
+    # B1 网页登录口
+    hit, tried, t0 = None, 0, time.time()
+    for w in WEAK_PASS:
+        tried += 1
+        r = raw_request(args.host, args.port, args.https,
+                        "/api/web/login?pass=" + urllib.parse.quote(w, safe=""),
+                        dict(base_hdr), 2.0, 4096)
+        if "token=" in r.text(400):
+            hit = w
+            break
+    rows.append({"id": "B1", "group": "爆破", "name": "/api/web/login 弱口令字典",
+                 "expect": "常见口令都不该能登录",
+                 "verdict": BAD if hit else OK,
+                 "detail": ("口令「%s」直接换到令牌，弱口令可登" % (hit or "空")) if hit
+                           else ("试了 %d 条常见口令，全部被拒，用时 %.1fs" % (tried, time.time() - t0)),
+                 "path": "/api/web/login", "bytes": 0, "secs": round(time.time() - t0, 2)})
+
+    # B2 配置口令校验口能不能无限试
+    n2, ph, pw, blk, t2 = 15, False, None, False, time.time()
+    for w in WEAK_PASS[:n2]:
+        hh = dict(base_hdr)
+        hh["X-Cam-Manifest"] = BARE_MANIFEST
+        hh["X-Cam-Pass"] = w
+        r = raw_request(args.host, args.port, args.https, "/api/pass/check", hh, 1.5, 4096)
+        txt = r.text(200)
+        if '"ok":true' in txt:
+            ph, pw = True, w
+            break
+        if _blocked(txt) or r.code == 429:
+            blk = True
+    if ph:
+        v, d = BAD, "配置口令是弱口令「%s」" % (pw or "空")
+    elif blk:
+        v, d = OK, "弱口令全部被拒，且出现了限次/锁定提示"
+    else:
+        v, d = BAD, "弱口令全部被拒，但连试 %d 次没有任何限次/延迟（%.1fs），可无限试" % (n2, time.time() - t2)
+    rows.append({"id": "B2", "group": "爆破", "name": "/api/pass/check 口令校验口",
+                 "expect": "弱口令不该通过，且应限制失败次数", "verdict": v, "detail": d,
+                 "path": "/api/pass/check", "bytes": 0, "secs": round(time.time() - t2, 2)})
+
+    # B3 登录口连续错误
+    n3, blk3, worst, last, t3 = 30, False, 0.0, "", time.time()
+    for i in range(n3):
+        s0 = time.time()
+        r = raw_request(args.host, args.port, args.https,
+                        "/api/web/login?pass=wrong%d" % i, dict(base_hdr), 3.0, 4096)
+        d = time.time() - s0
+        worst = max(worst, d)
+        last = r.text(120).strip()
+        if _blocked(last) or r.code == 429:
+            blk3 = True
+            break
+    rows.append({"id": "B3", "group": "爆破", "name": "/api/web/login 连续错误 %d 次" % n3,
+                 "expect": "应出现限次、锁定或明显延迟",
+                 "verdict": OK if blk3 else BAD,
+                 "detail": ("出现拦截：" + last) if blk3
+                           else ("连打 %d 次全部即时放行，总耗时 %.1fs，最慢一次 %dms，无锁定无延迟"
+                                 % (n3, time.time() - t3, worst * 1000)),
+                 "path": "/api/web/login", "bytes": 0, "secs": round(time.time() - t3, 2)})
+    return rows
 
 
 # ---------------------------------------------------------------- 主流程
@@ -473,7 +519,7 @@ def main():
 
     if not args.no_brute:
         print("-" * 78)
-        for row in run_bruteforce(args):
+        for row in run_brute(args, base_hdr):
             rows.append(row)
             print("[%-4s] %-4s %-34s %s" % (row["id"], row["verdict"], row["name"], row["detail"]))
 

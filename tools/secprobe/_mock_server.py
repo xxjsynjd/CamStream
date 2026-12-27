@@ -11,6 +11,7 @@
 """
 
 import time
+import urllib.parse
 import json
 import sys
 import threading
@@ -25,6 +26,8 @@ def fake_jpeg(n, fill):
 
 
 MASK = fake_jpeg(900, b"M")          # 掩码帧：固定不变
+LOGIN_FAIL = {}
+ORACLE_FAIL = {}
 DENY_IMG = fake_jpeg(30000, b"D")    # 拒绝帧：黑屏字幕，静态、明显比掩码大
 PCM_LOUD = b"".join(int(6000).to_bytes(2, "little", signed=True) for _ in range(40000))
 PCM_SILENT = b"\x00\x00" * 40000
@@ -107,6 +110,24 @@ class H(BaseHTTPRequestHandler):
             except Exception:
                 pass
             return
+
+        if p == "/api/web/login":
+            q = urllib.parse.parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "")
+            w = (q.get("pass") or [""])[0]
+            if MODE != "hard" and w == "camstream":
+                return self._send(200, "text/plain; charset=utf-8", b"token=deadbeef\n")
+            ip = self.client_address[0]
+            LOGIN_FAIL[ip] = LOGIN_FAIL.get(ip, 0) + 1
+            if MODE == "hard" and LOGIN_FAIL[ip] > 5:
+                return self._send(429, "text/plain; charset=utf-8", b"too many attempts\n")
+            return self._send(200, "text/plain; charset=utf-8", b"bad pass\n")
+
+        if p == "/api/pass/check":
+            ip = self.client_address[0]
+            ORACLE_FAIL[ip] = ORACLE_FAIL.get(ip, 0) + 1
+            if MODE == "hard" and ORACLE_FAIL[ip] > 5:
+                return self._send(429, "text/plain; charset=utf-8", b"too many attempts\n")
+            return self._send(200, "application/json; charset=utf-8", b'{"ok":false}')
 
         if p == "/api/ctl":
             if not weak:
