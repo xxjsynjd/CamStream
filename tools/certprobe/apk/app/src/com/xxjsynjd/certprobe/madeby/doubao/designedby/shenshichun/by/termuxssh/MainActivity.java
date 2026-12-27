@@ -36,7 +36,6 @@ import java.net.InetSocketAddress;
 import java.net.NetworkInterface;
 import java.security.MessageDigest;
 import java.security.cert.Certificate;
-import java.security.KeyStore;
 import java.util.Collections;
 import java.util.Locale;
 
@@ -618,11 +617,8 @@ public class MainActivity extends Activity implements Logx.Sink {
 
     private String fingerprint() {
         try {
-            KeyStore ks = KeyStore.getInstance("PKCS12");
-            InputStream in = getAssets().open("server.p12");
-            try { ks.load(in, "certprobe".toCharArray()); }
-            finally { try { in.close(); } catch (Throwable ignored) {} }
-            Certificate c = ks.getCertificate(ks.aliases().nextElement());
+            java.security.cert.X509Certificate c = Ssl.cert();
+            if (c == null) return "读取 srv.pem 失败";
             byte[] d = MessageDigest.getInstance("SHA-256").digest(c.getEncoded());
             StringBuilder sb = new StringBuilder();
             for (byte x : d) sb.append(String.format("%02x", x));

@@ -67,6 +67,7 @@ public class MitmVpnService extends VpnService implements Runnable {
             mode = intent.getIntExtra(EXTRA_MODE, MODE_RELAY);
         }
         inst = this;
+        Logx.init(getApplicationContext());
         startMitm();
         return START_STICKY;
     }

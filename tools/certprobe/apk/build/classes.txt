@@ -30,4 +30,5 @@
 /home/user/Doubao/chats/38460890066185218/CamStream/tools/certprobe/apk/build/classes/com/xxjsynjd/certprobe/madeby/doubao/designedby/shenshichun/by/termuxssh/SelfTest$Result.class
 /home/user/Doubao/chats/38460890066185218/CamStream/tools/certprobe/apk/build/classes/com/xxjsynjd/certprobe/madeby/doubao/designedby/shenshichun/by/termuxssh/SelfTest.class
 /home/user/Doubao/chats/38460890066185218/CamStream/tools/certprobe/apk/build/classes/com/xxjsynjd/certprobe/madeby/doubao/designedby/shenshichun/by/termuxssh/Ssl$1.class
+/home/user/Doubao/chats/38460890066185218/CamStream/tools/certprobe/apk/build/classes/com/xxjsynjd/certprobe/madeby/doubao/designedby/shenshichun/by/termuxssh/Ssl$2.class
 /home/user/Doubao/chats/38460890066185218/CamStream/tools/certprobe/apk/build/classes/com/xxjsynjd/certprobe/madeby/doubao/designedby/shenshichun/by/termuxssh/Ssl.class
