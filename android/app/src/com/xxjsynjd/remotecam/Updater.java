@@ -26,6 +26,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
+import java.io.File;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -466,25 +467,152 @@ public final class Updater {
         b.show();
     }
 
-    private static void download(Activity act, String url, String name) {
-        try {
-            DownloadManager dm = (DownloadManager) act.getSystemService(Context.DOWNLOAD_SERVICE);
-            DownloadManager.Request r = new DownloadManager.Request(Uri.parse(url));
-            r.setTitle(name);
-            r.setDescription(L.t("pkgDesc"));
-            r.setMimeType("application/vnd.android.package-archive");
-            r.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
-            r.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name);
-            dm.enqueue(r);
-            Toast.makeText(act, L.t("downloading"), Toast.LENGTH_LONG).show();
-        } catch (Exception e) {
-            Toast.makeText(act, L.t("dlFailPrefix") + msg(e),
-                    Toast.LENGTH_LONG).show();
-            try {
-                act.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
-            } catch (Exception ignored) {
+    /* ——— 下载：自己拉，下完直接拉起系统安装器 ——— */
+
+    private static final String UPD_CH = "upd";
+    /** 下载完成但用户还没允许「安装未知应用」时，等回到应用再补装 */
+    private static File PENDING;
+
+    private static void download(final Activity act, final String url, final String name) {
+        Toast.makeText(act, L.t("downloading"), Toast.LENGTH_SHORT).show();
+        final Handler ui = new Handler(Looper.getMainLooper());
+        new Thread(new Runnable() {
+            public void run() {
+                File dir = ApkProvider.dir(act);
+                File out = new File(dir, name);
+                File part = new File(dir, name + ".part");
+                HttpURLConnection c = null;
+                try {
+                    c = (HttpURLConnection) new URL(url).openConnection();
+                    c.setConnectTimeout(10000);
+                    c.setReadTimeout(30000);
+                    c.setInstanceFollowRedirects(true);
+                    c.setRequestProperty("User-Agent", "CameraStreamingService");
+                    int code = c.getResponseCode();
+                    if (code != 200) throw new Exception("HTTP " + code);
+                    int total = c.getContentLength();
+                    java.io.InputStream in = c.getInputStream();
+                    java.io.FileOutputStream fo = new java.io.FileOutputStream(part);
+                    byte[] buf = new byte[64 * 1024];
+                    long got = 0;
+                    int n, lastPct = -1;
+                    while ((n = in.read(buf)) > 0) {
+                        fo.write(buf, 0, n);
+                        got += n;
+                        if (total > 0) {
+                            int pct = (int) (got * 100 / total);
+                            if (pct / 5 != lastPct / 5) {
+                                lastPct = pct;
+                                Updater.notify(act, pct);
+                            }
+                        }
+                    }
+                    fo.close();
+                    in.close();
+                    if (out.exists() && !out.delete()) throw new Exception("cannot replace " + name);
+                    if (!part.renameTo(out)) throw new Exception("rename failed");
+                    Updater.notify(act, -1);
+                    /* 公共下载目录再留一份，方便自己收着或分给别人 */
+                    try {
+                        File pub = new File(Environment.getExternalStoragePublicDirectory(
+                                Environment.DIRECTORY_DOWNLOADS), name);
+                        java.io.FileInputStream fi = new java.io.FileInputStream(out);
+                        java.io.FileOutputStream po = new java.io.FileOutputStream(pub);
+                        byte[] b2 = new byte[64 * 1024];
+                        int k;
+                        while ((k = fi.read(b2)) > 0) po.write(b2, 0, k);
+                        fi.close();
+                        po.close();
+                    } catch (Exception ignored) {
+                    }
+                    final File apk = out;
+                    ui.post(new Runnable() {
+                        public void run() {
+                            install(act, apk);
+                        }
+                    });
+                } catch (final Exception e) {
+                    Updater.notify(act, -1);
+                    ui.post(new Runnable() {
+                        public void run() {
+                            Toast.makeText(act, L.t("dlFailPrefix") + msg(e),
+                                    Toast.LENGTH_LONG).show();
+                        }
+                    });
+                } finally {
+                    if (c != null) c.disconnect();
+                }
             }
+        }).start();
+    }
+
+    /** 下载进度通知：pct < 0 表示收掉 */
+    private static void notify(Activity act, int pct) {
+        try {
+            android.app.NotificationManager m =
+                    (android.app.NotificationManager) act.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (pct < 0) {
+                m.cancel(7001);
+                return;
+            }
+            if (android.os.Build.VERSION.SDK_INT >= 26 && m.getNotificationChannel(UPD_CH) == null)
+                m.createNotificationChannel(new android.app.NotificationChannel(
+                        UPD_CH, L.t("availTitle"), android.app.NotificationManager.IMPORTANCE_LOW));
+            android.app.Notification.Builder b =
+                    android.os.Build.VERSION.SDK_INT >= 26
+                            ? new android.app.Notification.Builder(act, UPD_CH)
+                            : new android.app.Notification.Builder(act);
+            b.setSmallIcon(android.R.drawable.stat_sys_download)
+                    .setContentTitle(L.t("pkgDesc"))
+                    .setProgress(100, pct, false)
+                    .setOngoing(true);
+            m.notify(7001, b.build());
+        } catch (Exception ignored) {
         }
+    }
+
+    /** 拉起系统安装器；没给「安装未知应用」就先跳设置页 */
+    private static void install(final Activity act, File apk) {
+        if (android.os.Build.VERSION.SDK_INT >= 26
+                && !act.getPackageManager().canRequestPackageInstalls()) {
+            PENDING = apk;
+            Toast.makeText(act, L.t("needInstallPerm"), Toast.LENGTH_LONG).show();
+            try {
+                act.startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:" + act.getPackageName())));
+            } catch (Exception ignored) {
+                try {
+                    act.startActivity(new Intent(
+                            android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES));
+                } catch (Exception ignored2) {
+                }
+            }
+            return;
+        }
+        PENDING = null;
+        try {
+            Uri u = ApkProvider.uriFor(apk.getName());
+            Intent i = new Intent(Intent.ACTION_VIEW);
+            i.setDataAndType(u, "application/vnd.android.package-archive");
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            act.startActivity(i);
+        } catch (Exception e) {
+            Toast.makeText(act, L.t("dlFailPrefix") + msg(e), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    /** MainActivity.onResume 调：从设置页回来后接着装，仍没权限就明说文件在哪 */
+    public static void retryPending(Activity act) {
+        if (PENDING == null || !PENDING.exists()) return;
+        if (android.os.Build.VERSION.SDK_INT >= 26
+                && !act.getPackageManager().canRequestPackageInstalls()) {
+            File f = PENDING;
+            PENDING = null;
+            Toast.makeText(act, String.format(L.t("installPermDenied"), f.getName()),
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+        install(act, PENDING);
     }
 
     private static String msg(Exception e) {
