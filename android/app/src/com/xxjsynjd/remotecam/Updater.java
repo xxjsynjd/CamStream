@@ -25,18 +25,49 @@ import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
- * 更新来源：本项目的 GitHub Release。
- * 拉 latest release 的 tag 与 .apk 资产，比 versionName，新版本用 DownloadManager 拉到公共下载目录。
+ * 更新来源：GitHub / Gitee / 极狐 GitLab / AtomGit 四个发行版平台。
+ * 四个源都拉一遍，取版本号最高的那个；同版本按数组顺序优先。
+ * 选中源没有 .apk 资产时，先用其它同版本源的资产，最后回落到 Gitee 的固定下载路径。
  */
 public final class Updater {
 
-    private static final String API =
-            "https://api.github.com/repos/xxjsynjd/CamStream/releases/latest";
+    /** 源名 | 出站校验用域名 | 版本接口 | 仓库页 | 接口形态（gh / v5 / gl） */
+    private static final String[][] SRC = {
+            {"GitHub", "api.github.com",
+                    "https://api.github.com/repos/xxjsynjd/CamStream/releases/latest",
+                    "https://github.com/xxjsynjd/CamStream", "gh"},
+            {"Gitee", "gitee.com",
+                    "https://gitee.com/api/v5/repos/xxjsynjd01/camstream/releases/latest",
+                    "https://gitee.com/xxjsynjd01/camstream", "v5"},
+            {"极狐GitLab", "jihulab.com",
+                    "https://jihulab.com/api/v4/projects/xxjsynjd%2Fcamstream/releases",
+                    "https://jihulab.com/xxjsynjd/camstream", "gl"},
+            {"AtomGit", "gitcode.com",
+                    "https://gitcode.com/api/v5/repos/xxjsynjd01/camstream/releases/latest",
+                    "https://gitcode.com/xxjsynjd01/camstream", "v5"},
+    };
+
+    /** Gitee 组织仓库的固定下载路径，任何源缺资产都往这里回退 */
+    private static final String GITEE_DL =
+            "https://gitee.com/xxjsynjd01/camstream/releases/download/%s/CameraStreamingService-%s.apk";
+
     private static final String REPO_URL = "https://github.com/xxjsynjd/CamStream";
 
     private Updater() {
+    }
+
+    /** 单个源查出来的结果 */
+    private static final class Rel {
+        String src;
+        String tag;
+        String html;
+        String apk;
+        String apkName;
+        String body;
     }
 
     public static String currentVersion(Context c) {
@@ -54,62 +85,98 @@ public final class Updater {
 
         new Thread(new Runnable() {
             public void run() {
-                String tag = null, html = REPO_URL, apk = null, apkName = null, err = null, body = null;
-                try {
-                    Object[] r = viaApi();
-                    if (r != null) {
-                        tag = (String) r[0];
-                        html = (String) r[1];
-                        apk = (String) r[2];
-                        apkName = (String) r[3];
-                        body = (String) r[4];
-                    } else {
-                        Object[] w = viaWeb();
-                        tag = (String) w[0];
-                        apk = (String) w[1];
-                        apkName = "CameraStreamingService.apk";
-                        html = REPO_URL + "/releases/tag/" + tag;
+                String err = null;
+                List<Rel> ok = new ArrayList<Rel>();
+                for (int i = 0; i < SRC.length; i++) {
+                    try {
+                        Rel r = query(i);
+                        if (r != null && r.tag != null && r.tag.length() > 0) ok.add(r);
+                    } catch (Exception ignored) {
+                        /* 单个源失败不影响其它源 */
                     }
-                } catch (Exception e) {
+                }
+                Rel best = null;
+                if (ok.isEmpty()) {
+                    /* 四源接口全挂：退回 GitHub 的 302 兜底，不受未认证限流影响 */
                     try {
                         Object[] w = viaWeb();
-                        tag = (String) w[0];
-                        apk = (String) w[1];
-                        apkName = "CameraStreamingService.apk";
-                        html = REPO_URL + "/releases/tag/" + tag;
+                        best = new Rel();
+                        best.src = "GitHub";
+                        best.tag = (String) w[0];
+                        best.apk = (String) w[1];
+                        best.apkName = "CameraStreamingService.apk";
+                        best.html = REPO_URL + "/releases/tag/" + best.tag;
                     } catch (Exception e2) {
                         err = L.t("checkFailPrefix") + msg(e2);
                     }
+                } else {
+                    for (Rel r : ok) {
+                        if (best == null || cmp(r.tag, best.tag) > 0) best = r;
+                    }
                 }
-                if (tag == null || tag.length() == 0) {
-                    if (err == null)
-                        err = L.t("noRelease");
+                if (best == null || best.tag == null || best.tag.length() == 0) {
+                    if (err == null) err = L.t("noRelease");
+                } else {
+                    if (best.apk == null) {
+                        /* 同版本的其它源若有 .apk，直接借过来 */
+                        for (Rel r : ok) {
+                            if (r.apk != null && cmp(r.tag, best.tag) == 0) {
+                                best.apk = r.apk;
+                                best.apkName = r.apkName;
+                                break;
+                            }
+                        }
+                    }
+                    if (best.apk == null) {
+                        String v = ver(best.tag);
+                        best.apk = String.format(GITEE_DL, best.tag, v);
+                        best.apkName = "CameraStreamingService-" + v + ".apk";
+                    }
+                    if (best.html == null || best.html.length() == 0) {
+                        best.html = SRC[0][3] + "/releases/tag/" + best.tag;
+                    }
                 }
 
-                final String ft = tag, fh = html, fa = apk, fn = apkName, fe = err, fb = body;
+                final Rel fb = best;
+                final String fe = err;
+                final String fsum = summary(ok);
                 ui.post(new Runnable() {
                     public void run() {
-                        if (fe != null) {
-                            Toast.makeText(act, fe, Toast.LENGTH_LONG).show();
+                        if (fe != null || fb == null) {
+                            Toast.makeText(act, fe == null ? L.t("noRelease") : fe,
+                                    Toast.LENGTH_LONG).show();
                             return;
                         }
                         String cur = currentVersion(act);
-                        if (cmp(cur, ft) >= 0) {
+                        if (cmp(cur, fb.tag) >= 0) {
                             Toast.makeText(act, L.t("upToDatePrefix") + cur, Toast.LENGTH_SHORT).show();
                             return;
                         }
-                        showNew(act, cur, ft, fh, fa, fn, fb);
+                        showNew(act, cur, fb.tag, fb.html, fb.apk, fb.apkName,
+                                fb.body, fb.src, fsum);
                     }
                 });
             }
         }).start();
     }
 
-    /** GitHub API：拿 tag / 说明 / 资产。限流或失败返回 null，交给 viaWeb 兜底 */
-    private static Object[] viaApi() throws Exception {
-        if (Rules.evaluate(Rules.OUT, "api.github.com", 443, "") == Rules.DENY)
+    /** 四源各自查到的版本，一行一个，塞进更新对话框让人看清哪个源落后了 */
+    private static String summary(List<Rel> ok) {
+        if (ok == null || ok.isEmpty()) return "";
+        StringBuilder sb = new StringBuilder();
+        for (Rel r : ok) {
+            if (sb.length() > 0) sb.append("  ");
+            sb.append(r.src).append(' ').append(r.tag);
+        }
+        return sb.toString();
+    }
+
+    /** 按源形态解析接口，返回带 tag 的结果；取不到返回 null */
+    private static Rel query(int i) throws Exception {
+        String host = SRC[i][1];
+        if (Rules.evaluate(Rules.OUT, host, 443, "") == Rules.DENY)
             throw new Exception(L.t("rulesOutBlocked"));
-        HttpURLConnection c = (HttpURLConnection) new URL(API).openConnection();
+        HttpURLConnection c = (HttpURLConnection) new URL(SRC[i][2]).openConnection();
         c.setConnectTimeout(8000);
         c.setReadTimeout(10000);
         c.setRequestProperty("Accept", "application/vnd.github+json");
@@ -121,25 +188,96 @@ public final class Updater {
         String ln;
         while ((ln = r.readLine()) != null) sb.append(ln);
         r.close();
+
+        String kind = SRC[i][4];
+        Rel rel = new Rel();
+        rel.src = SRC[i][0];
+
+        if ("gl".equals(kind)) {
+            /* GitLab 是数组，取 released_at 最新的那条 */
+            JSONArray arr = new JSONArray(sb.toString());
+            JSONObject o = null;
+            String newest = "";
+            for (int k = 0; k < arr.length(); k++) {
+                JSONObject it = arr.getJSONObject(k);
+                String at = it.optString("released_at", it.optString("created_at", ""));
+                if (o == null || at.compareTo(newest) > 0) {
+                    o = it;
+                    newest = at;
+                }
+            }
+            if (o == null) return null;
+            rel.tag = o.optString("tag_name", "");
+            String name = o.optString("name", "");
+            String desc = o.optString("description", "");
+            rel.body = (name.length() > 0 && !name.equals(rel.tag) ? name + "\n" : "") + desc;
+            JSONObject links = o.optJSONObject("_links");
+            rel.html = links == null ? "" : links.optString("self", "");
+            if (rel.html.length() == 0)
+                rel.html = SRC[i][3] + "/-/releases/" + rel.tag;
+            JSONObject assets = o.optJSONObject("assets");
+            JSONArray ls = assets == null ? null : assets.optJSONArray("links");
+            if (ls != null) {
+                for (int k = 0; k < ls.length(); k++) {
+                    JSONObject a = ls.getJSONObject(k);
+                    String u = a.optString("url", "");
+                    String n = a.optString("name", "");
+                    if (u.toLowerCase().endsWith(".apk")) {
+                        rel.apk = u;
+                        rel.apkName = n.length() > 0 ? n : nameOf(u);
+                        break;
+                    }
+                }
+            }
+            return rel.tag.length() == 0 ? null : rel;
+        }
+
+        /* GitHub 与 Gitee/AtomGit(v5) 都是对象 */
         JSONObject o = new JSONObject(sb.toString());
-        String tag = o.optString("tag_name", "");
-        if (tag.length() == 0) return null;
-        String html = o.optString("html_url", REPO_URL);
-        String body = o.optString("body", "");
-        String apk = null, apkName = null;
+        rel.tag = o.optString("tag_name", "");
+        if (rel.tag.length() == 0) return null;
+        rel.body = o.optString("body", o.optString("description", ""));
+        rel.html = o.optString("html_url", "");
+        if (rel.html == null || rel.html.length() == 0 || "null".equals(rel.html))
+            rel.html = SRC[i][3] + "/releases/tag/" + rel.tag;
         JSONArray as = o.optJSONArray("assets");
         if (as != null) {
-            for (int i = 0; i < as.length(); i++) {
-                JSONObject a = as.getJSONObject(i);
+            String want = ver(rel.tag);
+            int best = -1;
+            for (int k = 0; k < as.length(); k++) {
+                JSONObject a = as.getJSONObject(k);
                 String n = a.optString("name", "");
-                if (n.toLowerCase().endsWith(".apk")) {
-                    apk = a.optString("browser_download_url", "");
-                    apkName = n;
-                    break;
+                String t = a.optString("type", "");
+                if ("source".equals(t)) continue;
+                if (!n.toLowerCase().endsWith(".apk")) continue;
+                String u = a.optString("browser_download_url", "");
+                if (u.length() == 0) continue;
+                String low = n.toLowerCase();
+                /* 评分：既是本软件命名又带当前版本号的最优，历史版本号靠后 */
+                int sc = 1;
+                if (low.indexOf("camerastreamingservice") >= 0) sc += 2;
+                if (want.length() > 0 && n.indexOf(want) >= 0) sc += 4;
+                if (sc > best) {
+                    best = sc;
+                    rel.apk = u;
+                    rel.apkName = n;
                 }
             }
         }
-        return new Object[]{tag, html, apk, apkName, body};
+        return rel;
+    }
+
+    private static String nameOf(String url) {
+        int i = url.lastIndexOf('/');
+        return i >= 0 ? url.substring(i + 1) : url;
+    }
+
+    /** v1.7.118 / 1.7.118 → 1.7.118 */
+    private static String ver(String tag) {
+        if (tag == null) return "";
+        String s = tag.trim();
+        if (s.length() > 1 && (s.charAt(0) == 'v' || s.charAt(0) == 'V')) s = s.substring(1);
+        return s;
     }
 
     /**
@@ -167,10 +305,14 @@ public final class Updater {
 
     private static void showNew(final Activity act, String cur, String tag,
                                 final String html, final String apk, final String apkName,
-                                String notes) {
+                                String notes, String src, String sum) {
         StringBuilder m = new StringBuilder();
         m.append(L.t("currentPrefix") + cur).append("\n");
         m.append(L.t("latestPrefix")).append(tag).append("\n");
+        if (src != null && src.length() > 0)
+            m.append(L.t("srcPrefix") + src).append("\n");
+        if (sum != null && sum.length() > 0)
+            m.append(L.t("srcAllPrefix") + sum).append("\n");
         if (notes != null && notes.length() > 0) {
             /* 不再截断到 400 字：整段塞进可滚动区域，长 Release notes 也能看完 */
             m.append("\n").append(notes.trim()).append("\n");
