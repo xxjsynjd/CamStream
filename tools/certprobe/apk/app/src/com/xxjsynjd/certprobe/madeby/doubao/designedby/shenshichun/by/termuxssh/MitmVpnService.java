@@ -479,16 +479,29 @@ public class MitmVpnService extends VpnService implements Runnable {
                         javax.net.ssl.SSLContext sc = Ssl.client();
                         if (sc == null) { upDead = true; return; }
 
-                        // 必须先在「裸 socket」上 protect：SSLSocket 直接 protect 在部分
-                        // ROM 上返回 false，一旦失败这条上游会绕回自己的 tun，无限放大
-                        java.net.Socket raw = new java.net.Socket();
-                        if (!svc.protect(raw)) {
-                            Logx.e("protect 失败：上游会回环，放弃这条连接");
-                            try { raw.close(); } catch (Throwable ignored) {}
+                        // 关键：必须用 SocketChannel。
+                        // new Socket() 在 connect 之前 fd 是 -1，protect() 拿到 -1 必然返回
+                        // false——上一版就是栽在这。SocketChannel.open() 立刻分配真实 fd。
+                        java.nio.channels.SocketChannel ch = java.nio.channels.SocketChannel.open();
+                        java.net.Socket raw = ch.socket();
+                        if (!bypassTun(svc, raw)) {
+                            Logx.e("绕不开 tun（protect/bindSocket 都失败），这条上游会回环，放弃");
+                            try { ch.close(); } catch (Throwable ignored) {}
                             upDead = true;
                             return;
                         }
-                        raw.connect(new java.net.InetSocketAddress(int2ip(dstIp), dstPort), 4000);
+                        java.net.InetSocketAddress addr =
+                                new java.net.InetSocketAddress(int2ip(dstIp), dstPort);
+                        ch.configureBlocking(false);
+                        ch.connect(addr);
+                        long deadline = System.currentTimeMillis() + 4000;
+                        while (!ch.finishConnect()) {
+                            if (System.currentTimeMillis() > deadline) {
+                                throw new java.net.SocketTimeoutException("连上游超时 " + dst);
+                            }
+                            Thread.sleep(40);
+                        }
+                        ch.configureBlocking(true);
                         javax.net.ssl.SSLSocket s = (javax.net.ssl.SSLSocket)
                                 sc.getSocketFactory().createSocket(
                                         raw, int2ip(dstIp), dstPort, true);
@@ -613,6 +626,33 @@ public class MitmVpnService extends VpnService implements Runnable {
                 Logx.e("回响应失败：" + t);
             }
         }
+    }
+
+    /** 让一个 socket 绕过自己的 tun：protect 不行就按网络绑定 */
+    static boolean bypassTun(MitmVpnService svc, java.net.Socket raw) {
+        try {
+            if (svc.protect(raw)) return true;
+        } catch (Throwable t) {
+            Logx.w("protect 抛异常：" + t);
+        }
+        try {
+            android.net.ConnectivityManager cm = (android.net.ConnectivityManager)
+                    svc.getSystemService(android.content.Context.CONNECTIVITY_SERVICE);
+            if (cm != null) {
+                for (android.net.Network n : cm.getAllNetworks()) {
+                    android.net.NetworkCapabilities nc = cm.getNetworkCapabilities(n);
+                    if (nc == null) continue;
+                    if (nc.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)) continue;
+                    if (!nc.hasCapability(
+                            android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)) continue;
+                    n.bindSocket(raw);
+                    return true;
+                }
+            }
+        } catch (Throwable t) {
+            Logx.w("bindSocket 失败：" + t);
+        }
+        return false;
     }
 
     /* ------------------------------------------------------------------ 工具 */
