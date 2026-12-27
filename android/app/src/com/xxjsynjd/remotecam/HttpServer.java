@@ -178,6 +178,42 @@ public class HttpServer {
         plainSocket = null;
     }
 
+    /**
+     * 取流 / 取声共用的设备授权闸门（和 /video 同一套判据）：
+     * 站点规则 ALLOW 直接放、DENY 直接拒，其余交给 AuthPrompt 问用户（弹授权框）。
+     * 关键点：清单（X-Cam-Manifest）是客户端自己写的一段 XML，谁都能造，绝不能单独当凭据。
+     */
+    private boolean deviceAllowed(Socket s, String ip, String ua, String appId) {
+        if (isLoopback(ip)) return true;
+        int rule = Rules.evaluate(Rules.IN, ip, s.getLocalPort(), ua);
+        if (rule == Rules.DENY) return false;
+        if (rule == Rules.ALLOW) return true;
+        return AuthPrompt.decide(host.context(), ip, ua, appId) == Acl.ALLOW;
+    }
+
+    private boolean isLoopback(String ip) {
+        return "127.0.0.1".equals(ip) || "::1".equals(ip) || "0:0:0:0:0:0:0:1".equals(ip)
+                || (ip != null && ip.startsWith("127."));
+    }
+
+    /**
+     * 写操作与敏感信息的门槛：本机回环、网页令牌、配置口令、已配对客户端的签名，四选一。
+     * 以前这些接口有的裸奔（/api/ctl、/api/stop、/api/log），有的只看可伪造的清单，现在统一收口。
+     */
+    private boolean operatorAuthorized(String ip, String webTok, String camPass,
+                                       String appId, String path, String sig) {
+        if (isLoopback(ip)) return true;
+        if (WebAuth.check(webTok)) return true;
+        if (host.checkCamPass(camPass)) return true;
+        String tag = AppId.tag(appId);
+        return PairStore.paired(tag) && SigCheck.verify(tag, path, sig) == SigCheck.OK;
+    }
+
+    private void denyJson(Socket s, String why) throws Exception {
+        send(s, "application/json; charset=utf-8",
+                ("{\"error\":\"" + why + "\"}").getBytes("UTF-8"), true);
+    }
+
     private void handle(Socket s) {
         clients.incrementAndGet();
         try {
@@ -454,6 +490,12 @@ public class HttpServer {
                             "{\"error\":\"manifest required\"}".getBytes("UTF-8"), true);
                     return;
                 }
+                /* 清单可以伪造，所以音频必须再过一遍设备授权：和 /video 同一条线 */
+                if (!deviceAllowed(s, ip, ua, appId)) {
+                    DiagLog.log("音频流被拒（设备未授权）：" + ip + " " + ua);
+                    denyJson(s, "device not authorized");
+                    return;
+                }
                 OutputStream aout = s.getOutputStream();
                 aout.write(("HTTP/1.0 200 OK\r\n"
                         + "Content-Type: audio/L16;rate=" + Pcm.RATE + ";channels=" + Pcm.CH + "\r\n"
@@ -465,12 +507,25 @@ public class HttpServer {
                 DiagLog.log("音频流结束 -> " + ip);
                 return;
             } else if ("/api/mic".equals(route)) {
-                /* 手机麦克风：和 /api/audio 同性质（只读实时音频，私网直连放行） */
+                /* 手机麦克风：实时隐私，和 /video 同级——要清单/令牌，还要过设备授权。
+                   以前这里一条凭据都不查，局域网里谁都能听，现已收口 */
                 Mic m = Mic.get();
                 if (!m.running()) {
                     DiagLog.log("麦克风流被拒（开关未开）：" + ip);
                     send(s, "application/json; charset=utf-8",
                             "{\"error\":\"mic off\"}".getBytes("UTF-8"), true);
+                    return;
+                }
+                boolean mRead = CamManifest.declared(manif, null) || WebAuth.check(webTok)
+                        || isLoopback(ip);
+                if (!mRead) {
+                    DiagLog.log("麦克风流被拒（没清单/令牌）：" + ip + " " + ua);
+                    denyJson(s, "manifest required");
+                    return;
+                }
+                if (!deviceAllowed(s, ip, ua, appId)) {
+                    DiagLog.log("麦克风流被拒（设备未授权）：" + ip + " " + ua);
+                    denyJson(s, "device not authorized");
                     return;
                 }
                 OutputStream mout = s.getOutputStream();
@@ -811,6 +866,12 @@ public class HttpServer {
                     send(s, "image/jpeg", fj, true);
                 }
             } else if ("/api/ctl".equals(route)) {
+                /* 相机控制是写操作：冻结、缩放、拍照、起停录像。以前完全裸奔，现在要凭据 */
+                if (!operatorAuthorized(ip, webTok, camPass, appId, path, sigHeader)) {
+                    DiagLog.log("相机控制被拒（无凭据）：" + ip + " " + ua);
+                    denyJson(s, "pass or signature required");
+                    return;
+                }
                 String op = param(query, "op");
                 String arg = param(query, "v");
                 if (arg == null) arg = param(query, "value");
@@ -955,16 +1016,29 @@ public class HttpServer {
                         CameraDevices.concurrentJson(host.context()).getBytes("UTF-8"), true);
             } else if ("/api/stop".equals(route)) {
                 // 供 camctl stopservice 用：让服务自己走 stopEverything + stopSelf
+                if (!operatorAuthorized(ip, webTok, camPass, appId, path, sigHeader)) {
+                    DiagLog.log("停服务被拒（无凭据）：" + ip + " " + ua);
+                    denyJson(s, "pass or signature required");
+                    return;
+                }
                 boolean want = host.requestStop();
                 send(s, "text/plain; charset=utf-8",
                         (want ? "stopping" : "not running").getBytes("UTF-8"), true);
-            } else if ("/api/log".equals(route)) {
-                send(s, "text/plain; charset=utf-8",
-                        host.logTail(24000).getBytes("UTF-8"), true);
-            } else if ("/api/log/stream".equals(route)) {
-                streamLog(s, false);
-            } else if ("/api/log/sse".equals(route)) {
-                streamLog(s, true);
+            } else if ("/api/log".equals(route)
+                    || "/api/log/stream".equals(route)
+                    || "/api/log/sse".equals(route)) {
+                /* 日志里有 IP、UA、账号名、口令尝试记录、文件路径：属于敏感信息，要凭据 */
+                if (!operatorAuthorized(ip, webTok, camPass, appId, path, sigHeader)) {
+                    DiagLog.log("读日志被拒（无凭据）：" + ip + " " + ua);
+                    denyJson(s, "pass or signature required");
+                    return;
+                }
+                if ("/api/log".equals(route)) {
+                    send(s, "text/plain; charset=utf-8",
+                            host.logTail(24000).getBytes("UTF-8"), true);
+                } else {
+                    streamLog(s, "/api/log/sse".equals(route));
+                }
             } else if ("/api/guard/request".equals(route)) {
                 /* 重置前的系统锁屏验证：要清单 + 已配对签名 / 网页 token */
                 if (!CamManifest.declared(manif, null) && !WebAuth.check(webTok)) {
