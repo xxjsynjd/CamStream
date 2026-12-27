@@ -73,6 +73,10 @@ public class Config {
     public void setMaxFps(int f) { sp.edit().putInt("maxfps", f).apply(); }
 
     /** 设备标识：显示名（网页抬头、APP 标题、OBS 源名、状态 JSON 的 name） */
+    /** 界面语言索引：-1 跟随系统，0..7 对应 L.CODES */
+    public int lang() { return sp.getInt("lang", -1); }
+    public void setLang(int i) { sp.edit().putInt("lang", i).apply(); }
+
     public String devName() {
         String n = sp.getString("devname", "");
         return (n == null || n.trim().length() == 0) ? "Camera Streaming Service" : n.trim();

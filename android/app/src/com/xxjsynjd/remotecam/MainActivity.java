@@ -100,6 +100,7 @@ public class MainActivity extends Activity {
         ObsQss.applySaved(this);       /* 上次加载过的 OBS 样式表，先套上再建界面 */
 
         cfg = new Config(this);
+        L.setLang(cfg.lang());          /* 设置页里手动选过的语言，界面重建时套上 */
         DiagLog.init(this);
         DiagLog.log("界面打开 / ui open");
 
@@ -1567,7 +1568,7 @@ public class MainActivity extends Activity {
         body.addView(rail, new LinearLayout.LayoutParams((int) (dp * 128),
                 LinearLayout.LayoutParams.MATCH_PARENT));
 
-        final String[] cats = { L.t("storage"), L.t("about") };
+        final String[] cats = { L.t("general"), L.t("storage"), L.t("about") };
         settingsTabs = new TextView[cats.length];
         for (int i = 0; i < cats.length; i++) {
             TextView tv = new TextView(this);
@@ -1615,8 +1616,94 @@ public class MainActivity extends Activity {
             settingsTabs[i].setBackground(PanelKit.itemBg(on, dp, PanelKit.GREY6));
             settingsTabs[i].setTextColor(on ? PanelKit.TEXT : PanelKit.TEXT_MUTED);
         }
-        if (idx == 0) fillStoragePane(settingsContent);
+        if (idx == 0) fillGeneralPane(settingsContent);
+        else if (idx == 1) fillStoragePane(settingsContent);
         else fillAboutPane(settingsContent);
+    }
+
+    /** 通用（照 OBS 的 General）：语言、界面样式 */
+    private static final String[] LANG_NAMES = {
+            "\u4e2d\u6587", "English", "\u0420\u0443\u0441\u0441\u043a\u0438\u0439",
+            "Fran\u00e7ais", "\u65e5\u672c\u8a9e", "Deutsch", "Espa\u00f1ol", "Portugu\u00eas"};
+
+    private String langLabel(int v) {
+        return v < 0 ? L.t("langSystem")
+                : (v < LANG_NAMES.length ? LANG_NAMES[v] : L.t("langSystem"));
+    }
+
+    private void fillGeneralPane(LinearLayout box) {
+        final float dp = getResources().getDisplayMetrics().density;
+        int pad = (int) (dp * 16);
+        final Config gcfg = new Config(this);
+        box.addView(PanelKit.sectionLabel(this, L.t("general")));
+
+        TextView langRow = new TextView(this);
+        langRow.setText(L.t("language") + "\n" + langLabel(gcfg.lang()));
+        langRow.setTextColor(PanelKit.TEXT);
+        langRow.setTextSize(13);
+        langRow.setLineSpacing(4, 1);
+        langRow.setPadding(0, (int) (dp * 8), 0, pad);
+        langRow.setClickable(true);
+        langRow.setBackground(PanelKit.roundBg(PanelKit.GREY6, 0, dp, 4));
+        langRow.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { pickLanguage(v); }
+        });
+        box.addView(langRow);
+
+        box.addView(PanelKit.sectionLabel(this, L.t("uiStyle")));
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setPadding(0, (int) (dp * 8), 0, 0);
+
+        Button load = new Button(this);
+        load.setText(L.t("qssLoad"));
+        PanelKit.obsButton(load, dp);
+        load.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { pickQss(); }
+        });
+        row.addView(load);
+
+        Button clr = new Button(this);
+        clr.setText(L.t("qssClear"));
+        PanelKit.obsButton(clr, dp);
+        clr.setEnabled(ObsQss.active(this));
+        clr.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                ObsQss.clear(MainActivity.this);
+                Toast.makeText(MainActivity.this, L.t("qssReset"), Toast.LENGTH_SHORT).show();
+                recreate();
+            }
+        });
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        clp.leftMargin = (int) (dp * 8);
+        row.addView(clr, clp);
+        box.addView(row);
+    }
+
+    /** 语言选择：OBS 的 Language 下拉，含「跟随系统」。换了要重建界面（OBS 也是重启才成套） */
+    private void pickLanguage(View anchor) {
+        final Config gcfg = new Config(this);
+        final int cur = gcfg.lang();
+        java.util.List<MixerPopup.Item> items = new java.util.ArrayList<MixerPopup.Item>();
+        items.add(new MixerPopup.Item(0, L.t("langSystem"), true, false, cur < 0));
+        for (int i = 0; i < L.CODES.length; i++) {
+            items.add(new MixerPopup.Item(i + 1, LANG_NAMES[i], true, false, cur == i));
+        }
+        int[] loc = new int[2];
+        anchor.getLocationOnScreen(loc);
+        MixerPopup.show(this, anchor, loc[0], loc[1] + anchor.getHeight(), items,
+                new MixerPopup.OnPick() {
+                    @Override public void onPick(int id) {
+                        int v = (id == 0) ? -1 : (id - 1);
+                        if (v == gcfg.lang()) return;
+                        gcfg.setLang(v);
+                        L.setLang(v);
+                        DiagLog.log("界面语言：" + (v < 0 ? "跟随系统" : L.CODES[v]));
+                        recreate();
+                    }
+                }, null);
     }
 
     /** 存储：清理装过的安装包 */

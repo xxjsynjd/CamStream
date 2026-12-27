@@ -328,6 +328,10 @@ public final class L {
         M.put("termuxInstallPrompt", new String[]{"请在系统安装界面点「安装」，装完会自动继续初始化","Tap Install in the system installer — initialization continues automatically",null,null,null,null,null,null});
         M.put("termuxAllowInstall", new String[]{"需要先允许本应用安装应用，请打开开关后回来再点一次","Allow this app to install packages first, then come back and tap again",null,null,null,null,null,null});
         M.put("termuxWorking", new String[]{"正在和 Termux 通信…","Talking to Termux…",null,null,null,null,null,null});
+        M.put("general", new String[]{"通用","General",null,null,null,null,null,null});
+        M.put("language", new String[]{"语言","Language",null,null,null,null,null,null});
+        M.put("langSystem", new String[]{"跟随系统","Follow system",null,null,null,null,null,null});
+        M.put("uiStyle", new String[]{"界面样式","Interface style",null,null,null,null,null,null});
         M.put("about", new String[]{"关于","About",null,null,null,null,null,null});
         M.put("aboutVer", new String[]{"版本 %1$s（versionCode %2$d）","Version %1$s (versionCode %2$d)",null,null,null,null,null,null});
         M.put("aboutPkg", new String[]{"包名 %1$s","Package %1$s",null,null,null,null,null,null});
@@ -456,8 +460,16 @@ public final class L {
     private L() {
     }
 
-    /** 当前语言索引，按系统语言判断 */
+    /** 手动指定的语言（-1 = 跟随系统），由设置页写完 Config 后调 setLang */
+    private static int forced = -1;
+
+    public static void setLang(int i) {
+        forced = (i >= 0 && i < CODES.length) ? i : -1;
+    }
+
+    /** 当前语言索引：手动指定优先，否则按系统语言判断 */
     public static int lang() {
+        if (forced >= 0) return forced;
         Locale l = Locale.getDefault();
         if (l == null) return EN;
         String c = l.getLanguage();
