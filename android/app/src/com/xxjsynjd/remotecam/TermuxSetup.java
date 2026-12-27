@@ -25,6 +25,9 @@ import java.util.concurrent.TimeUnit;
 public final class TermuxSetup {
 
     private static final String ACTION_RESULT = "com.xxjsynjd.remotecam.TERMUX_RUN_RESULT";
+    /** Termux 定义的 dangerous 权限：声明 + 运行时授予才允许送命令 */
+    public static final String PERM_RUN = "com.termux.permission.RUN_COMMAND";
+
     private static final String TERMUX_PKG = "com.termux";
     private static final String TERMUX_SVC = "com.termux.app.RunCommandService";
     private static final String RUN_ACTION = "com.termux.RUN_COMMAND";

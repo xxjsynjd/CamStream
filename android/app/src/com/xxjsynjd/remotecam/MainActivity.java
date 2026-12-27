@@ -18,6 +18,8 @@ import android.widget.Toast;
 public class MainActivity extends Activity {
 
     private static final int REQ_TERMUX = 0x7E01;
+    /* 依赖初始化这条路以前不请求 RUN_COMMAND，Termux 一律拒，用户却只看到「去开 allow-external-apps」 */
+    private static final int REQ_TERMUX_RUN = 0x7E02;
     static final String EXTRA_TERMUX_READY = "termux_ready";
 
     private TextView status;
@@ -946,6 +948,12 @@ public class MainActivity extends Activity {
             } else {
                 Toast.makeText(this, L.t("noPerm"), Toast.LENGTH_LONG).show();
             }
+        } else if (code == REQ_TERMUX_RUN) {
+            if (res.length > 0 && res[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                doTermuxInit();
+            } else {
+                Toast.makeText(this, L.t("termuxNoPerm"), Toast.LENGTH_LONG).show();
+            }
         } else if (code == REQ_TERMUX) {
             if (res.length > 0 && res[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) {
                 String err = TermuxFs.openConsole(this);
@@ -1847,6 +1855,19 @@ public class MainActivity extends Activity {
 
     /** 通道探测 + 刷 camctl + 写 allow-external-apps，全程自动 */
     private void doTermuxInit() {
+        /* Termux 的 RUN_COMMAND 是 dangerous 级权限，Manifest 声明还不够，
+           必须运行时由系统弹框授予。不先要就发 Intent，Termux 一律拒绝，
+           而失败提示又会误导成「allow-external-apps 没开」 */
+        if (Build.VERSION.SDK_INT >= 23
+                && checkSelfPermission(TermuxSetup.PERM_RUN)
+                        != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            try {
+                requestPermissions(new String[]{TermuxSetup.PERM_RUN}, REQ_TERMUX_RUN);
+            } catch (Throwable t) {
+                termuxFallback(L.t("termuxNoPerm"), true);
+            }
+            return;
+        }
         /* 先把「该选哪个镜像源、为什么选它」念出来：这条命令一跑，后面所有 pkg/curl 都吃这个源 */
         Speak.say(this, L.t("speakRepo") + " " + L.t("speakCredit"));
         Notify.progress(this, L.t("ntProgStep1"), -1);
