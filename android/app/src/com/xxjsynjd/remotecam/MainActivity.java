@@ -128,6 +128,7 @@ public class MainActivity extends Activity {
 
         TextView title = new TextView(this);
         title.setText(new Config(this).devName());
+        titleView = title;
         title.setTextColor(PanelKit.TEXT);
         title.setTextSize(26);
         headRow.addView(title, new LinearLayout.LayoutParams(0,
@@ -1051,7 +1052,11 @@ public class MainActivity extends Activity {
         /* 剩下的系统控件（按钮 / 勾选框 / 输入框）一次性换成 OBS 的样式 */
         PanelKit.themeAll(root, getResources().getDisplayMetrics().density);
         setContentView(sv);
+        if (cfg.keepAwake()) {
+            getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        }
         autoCheckOnStart();
+        autoStartIfNeeded();
     }
 
     private void stopCamService() {
@@ -1075,6 +1080,14 @@ public class MainActivity extends Activity {
                         try { Updater.check(MainActivity.this, true); } catch (Throwable ignored) { }
                     }
                 }, 4000);
+    }
+
+    /** 打开 APP 就自动开始推流（相机权限没给就不硬来，等用户自己点） */
+    private void autoStartIfNeeded() {
+        if (!cfg.autoStart() || CameraServerService.running) return;
+        if (!CameraServerService.hasCameraPermission(this)) return;
+        DiagLog.log("按设置自动开始推流");
+        startCamService();
     }
 
     private void startCamService() {
@@ -1553,10 +1566,13 @@ public class MainActivity extends Activity {
         items.add(new MixerPopup.Item(3, L.t("settings")));
         items.add(new MixerPopup.Item(1, L.t("qssLoad")));
         if (ObsQss.active(this)) items.add(new MixerPopup.Item(2, L.t("qssClear")));
+        items.add(new MixerPopup.Item(4, L.t("quit")));
         MixerPopup.show(this, anchor, loc[0] + anchor.getWidth() - 150 * dp,
                 loc[1] + anchor.getHeight(), items, new MixerPopup.OnPick() {
                     @Override public void onPick(int id) {
-                        if (id == 3) {
+                        if (id == 4) {
+                            confirmAndExit();
+                        } else if (id == 3) {
                             showSettings();
                         } else if (id == 1) {
                             pickQss();
@@ -1571,6 +1587,7 @@ public class MainActivity extends Activity {
     }
 
     /* ⋮ → 设置：左边类别列表、右边具体项目（OBS 那套左右分栏） */
+    private TextView titleView;
     private LinearLayout settingsContent;
     private TextView[] settingsTabs;
     private int settingsCat;
@@ -1749,6 +1766,36 @@ public class MainActivity extends Activity {
         row.addView(clr, clp);
         box.addView(row);
 
+        /* ---- 设备名称：标题栏那一行 ---- */
+        LinearLayout nameRow = new LinearLayout(this);
+        nameRow.setOrientation(LinearLayout.HORIZONTAL);
+        nameRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        nameRow.setPadding(0, (int) (dp * 8), 0, (int) (dp * 8));
+        TextView nameLab = new TextView(this);
+        nameLab.setText(L.t("optDevName"));
+        nameLab.setTextColor(PanelKit.TEXT);
+        nameLab.setTextSize(13);
+        nameRow.addView(nameLab, new LinearLayout.LayoutParams((int) (dp * 96),
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+        final android.widget.EditText nameEd = new android.widget.EditText(this);
+        nameEd.setSingleLine(true);
+        nameEd.setText(gcfg.devName());
+        nameEd.setHint(L.t("devNameHint"));
+        nameEd.setTextSize(13);
+        nameEd.setTextColor(PanelKit.TEXT);
+        nameEd.setOnFocusChangeListener(new View.OnFocusChangeListener() {
+            @Override public void onFocusChange(View v, boolean has) {
+                if (has) return;
+                String nm = nameEd.getText().toString().trim();
+                new Config(MainActivity.this).setDevName(nm);
+                if (titleView != null) titleView.setText(nm);
+                DiagLog.log("设备名称：" + nm);
+            }
+        });
+        nameRow.addView(nameEd, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        box.addView(nameRow);
+
         /* ---- 启动：OBS General 里那条自动检查更新 ---- */
         box.addView(PanelKit.sectionLabel(this, L.t("startup")));
         android.widget.CheckBox auto = new android.widget.CheckBox(this);
@@ -1764,6 +1811,14 @@ public class MainActivity extends Activity {
         });
         box.addView(auto);
 
+        android.widget.CheckBox autoStart = confirmSwitch(L.t("optAutoStart"),
+                gcfg.autoStart(), new ConfirmSet() {
+                    @Override public void set(boolean on) {
+                        new Config(MainActivity.this).setAutoStart(on);
+                    }
+                }, "打开就自动推流");
+        box.addView(autoStart);
+
         /* ---- 确认提示：OBS 那几条 warn before … ---- */
         box.addView(PanelKit.sectionLabel(this, L.t("notices")));
         box.addView(confirmSwitch(L.t("optConfirmExit"), gcfg.confirmExit(), new ConfirmSet() {
@@ -1775,6 +1830,25 @@ public class MainActivity extends Activity {
         box.addView(confirmSwitch(L.t("optConfirmStop"), gcfg.confirmStop(), new ConfirmSet() {
             @Override public void set(boolean on) { new Config(MainActivity.this).setConfirmStop(on); }
         }, "停播前确认"));
+        box.addView(confirmSwitch(L.t("optBgOnBack"), gcfg.bgOnBack(), new ConfirmSet() {
+            @Override public void set(boolean on) {
+                new Config(MainActivity.this).setBgOnBack(on);
+            }
+        }, "返回键退到后台"));
+        box.addView(confirmSwitch(L.t("optKeepAwake"), gcfg.keepAwake(), new ConfirmSet() {
+            @Override public void set(boolean on) {
+                new Config(MainActivity.this).setKeepAwake(on);
+                try {
+                    if (on) {
+                        getWindow().addFlags(
+                                android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                    } else {
+                        getWindow().clearFlags(
+                                android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                    }
+                } catch (Throwable ignored) { }
+            }
+        }, "保持屏幕常亮"));
     }
 
     /** 确认类开关的回写口子（三个勾选框共用一套样式） */
@@ -2882,21 +2956,32 @@ public class MainActivity extends Activity {
         if (renamingId != null) { cancelRename(); return; }
         /* 设置页先回主界面，别一按返回就把 APP 关了 */
         if (inSettings) { inSettings = false; recreate(); return; }
-        if (new Config(this).confirmExit()) {
-            new ObsDialog(this)
-                    .setTitle(L.t("exitAskTitle"))
-                    .setMessage(L.t("exitAskBody"))
-                    .setPositiveButton(L.t("ok"), new android.content.DialogInterface.OnClickListener() {
-                        @Override public void onClick(android.content.DialogInterface d, int w) { finish(); }
-                    })
-                    .setNegativeButton(L.t("cancel"), null)
-                    .show();
-            return;
-        }
+        if (new Config(this).bgOnBack()) { moveTaskToBack(true); return; }
+        if (new Config(this).confirmExit()) { askExit(); return; }
         super.onBackPressed();
     }
 
     private boolean inSettings;
+
+    /** ⋮ 菜单里的退出：按配置问一句，确定才真退 */
+    private void confirmAndExit() {
+        if (!new Config(this).confirmExit()) { finish(); return; }
+        askExit();
+    }
+
+    /** 只弹那句话，不决定退不退 */
+    private void askExit() {
+        new ObsDialog(this)
+                .setTitle(L.t("exitAskTitle"))
+                .setMessage(L.t("exitAskBody"))
+                .setPositiveButton(L.t("ok"), new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int w) {
+                                                finish();
+                    }
+                })
+                .setNegativeButton(L.t("cancel"), null)
+                .show();
+    }
 
     private void syncViews() {
         PlaylistStore ps = PlaylistStore.get(this);

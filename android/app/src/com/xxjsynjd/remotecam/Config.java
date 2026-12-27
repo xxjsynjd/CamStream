@@ -86,6 +86,18 @@ public class Config {
     public boolean confirmStop() { return sp.getBoolean("cfm_stop", false); }
     public void setConfirmStop(boolean on) { sp.edit().putBoolean("cfm_stop", on).apply(); }
 
+    /** 打开 APP 就自动开始推流 */
+    public boolean autoStart() { return sp.getBoolean("autostart", false); }
+    public void setAutoStart(boolean on) { sp.edit().putBoolean("autostart", on).apply(); }
+
+    /** 按返回键只退到后台，服务照跑（OBS 的 minimize to tray） */
+    public boolean bgOnBack() { return sp.getBoolean("bg_on_back", false); }
+    public void setBgOnBack(boolean on) { sp.edit().putBoolean("bg_on_back", on).apply(); }
+
+    /** 界面开着时保持屏幕常亮 */
+    public boolean keepAwake() { return sp.getBoolean("keep_awake", false); }
+    public void setKeepAwake(boolean on) { sp.edit().putBoolean("keep_awake", on).apply(); }
+
     /** 界面语言索引：-1 跟随系统，0..7 对应 L.CODES */
     public int lang() { return sp.getInt("lang", -1); }
     public void setLang(int i) { sp.edit().putInt("lang", i).apply(); }

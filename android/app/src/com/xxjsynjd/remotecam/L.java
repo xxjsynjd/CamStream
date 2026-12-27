@@ -328,6 +328,12 @@ public final class L {
         M.put("termuxInstallPrompt", new String[]{"请在系统安装界面点「安装」，装完会自动继续初始化","Tap Install in the system installer — initialization continues automatically",null,null,null,null,null,null});
         M.put("termuxAllowInstall", new String[]{"需要先允许本应用安装应用，请打开开关后回来再点一次","Allow this app to install packages first, then come back and tap again",null,null,null,null,null,null});
         M.put("termuxWorking", new String[]{"正在和 Termux 通信…","Talking to Termux…",null,null,null,null,null,null});
+        M.put("quit", new String[]{"退出应用","Quit",null,null,null,null,null,null});
+        M.put("optDevName", new String[]{"设备名称","Device name",null,null,null,null,null,null});
+        M.put("devNameHint", new String[]{"显示在标题栏，留空就用默认名","Shown in the title bar; leave empty for the default",null,null,null,null,null,null});
+        M.put("optAutoStart", new String[]{"打开应用就自动开始推流","Start streaming when the app opens",null,null,null,null,null,null});
+        M.put("optBgOnBack", new String[]{"按返回键只退到后台（服务不停）","Back key only sends the app to background",null,null,null,null,null,null});
+        M.put("optKeepAwake", new String[]{"界面打开时保持屏幕常亮","Keep the screen on while the UI is open",null,null,null,null,null,null});
         M.put("startup", new String[]{"启动","Startup",null,null,null,null,null,null});
         M.put("notices", new String[]{"确认提示","Confirmations",null,null,null,null,null,null});
         M.put("optAutoCheck", new String[]{"启动时自动检查更新（没新版不打扰）","Check for updates on startup (silent unless there is one)",null,null,null,null,null,null});
