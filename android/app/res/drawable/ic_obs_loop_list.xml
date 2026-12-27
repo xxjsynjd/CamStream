@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 列表循环：上下两条线各回头一次，接到一头再从头来 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="16dp" android:height="16dp"
+    android:viewportWidth="16" android:viewportHeight="16">
+    <path android:fillColor="#00000000" android:strokeColor="#FEFEFE"
+        android:strokeWidth="1.4" android:strokeLineCap="round"
+        android:pathData="M2.8,5.6 L10.2,5.6 Q12.4,5.6 12.4,7.8 L12.4,8.4" />
+    <path android:fillColor="#FEFEFE"
+        android:pathData="M12.4,9.8 L11.3,7.8 L13.5,7.8 Z" />
+    <path android:fillColor="#00000000" android:strokeColor="#FEFEFE"
+        android:strokeWidth="1.4" android:strokeLineCap="round"
+        android:pathData="M13.2,10.4 L5.8,10.4 Q3.6,10.4 3.6,8.2 L3.6,7.6" />
+    <path android:fillColor="#FEFEFE"
+        android:pathData="M3.6,6.2 L2.5,8.2 L4.7,8.2 Z" />
+</vector>

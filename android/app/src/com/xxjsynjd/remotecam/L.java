@@ -389,6 +389,11 @@ public final class L {
         M.put("importedItems", new String[]{"已导入 %d 项","Imported %d item(s)","Импортировано %d","%d élément(s) importé(s)","%d 件を読み込みました","%d importiert","Importados %d","%d importado(s)"});
         M.put("plTitle", new String[]{"媒体播放器（%s）","Media player (%s)","Медиаплеер (%s)","Lecteur média (%s)","メディアプレーヤー（%s）","Mediaplayer (%s)","Reproductor (%s)","Reprodutor (%s)"});
         M.put("plTitleCount", new String[]{"媒体播放器（%s，共 %d 首）","Media player (%s, %d track(s))","Медиаплеер (%s, %d трек.)","Lecteur média (%s, %d piste(s))","メディアプレーヤー（%s、全 %d 曲）","Mediaplayer (%s, %d Titel)","Reproductor (%s, %d pista(s))","Reprodutor (%s, %d faixa(s))"});
+        M.put("plSearchHint", new String[]{"搜索歌曲（输中文直接筛）","Search tracks","Поиск треков","Rechercher un titre","曲を検索","Titel suchen","Buscar pistas","Procurar faixas"});
+        M.put("loopSeq", new String[]{"顺序播放","Play in order","По порядку","Lecture dans l'ordre","順番に再生","Der Reihe nach","En orden","Em ordem"});
+        M.put("loopList", new String[]{"列表循环","Loop playlist","Цикл плейлиста","Boucler la liste","リストをリピート","Liste wiederholen","Repetir lista","Repetir lista"});
+        M.put("loopOne", new String[]{"单曲循环","Loop one","Повтор одного","Répéter un titre","1曲リピート","Einen Titel wiederholen","Repetir una","Repetir uma"});
+        M.put("loopShuff", new String[]{"随机播放","Shuffle","Случайно","Aléatoire","シャッフル","Zufällig","Aleatorio","Aleatório"});
         M.put("libCount", new String[]{"曲库：%d 首","Library: %d track(s)","Библиотека: %d трек.","Bibliothèque : %d piste(s)","ライブラリ：%d 曲","Bibliothek: %d Titel","Biblioteca: %d pista(s)","Biblioteca: %d faixa(s)"});
         M.put("listTitle", new String[]{"播放列表（%d 首 · 集合：%s）","Playlist (%d track(s) · set: %s)","Плейлист (%d трек. · набор: %s)","Liste (%d piste(s) · ensemble : %s)","プレイリスト（%d 曲・セット：%s）","Playlist (%d Titel · Set: %s)","Lista (%d pista(s) · conjunto: %s)","Lista (%d faixa(s) · conjunto: %s)"});
         M.put("importedFmt", new String[]{"已导入 %d 首并开始播放","Imported %d track(s) and started","Импортировано %d трек., воспроизведение","%d piste(s) importée(s), lecture lancée","%d 曲を読み込み、再生を開始しました","%d Titel importiert, Wiedergabe gestartet","%d pista(s) importada(s), reproduciendo","%d faixa(s) importada(s), tocando"});

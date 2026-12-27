@@ -43,6 +43,7 @@ public class MainActivity extends Activity {
     private final java.util.Map<Integer, TextView> gainLabs =
             new java.util.HashMap<Integer, TextView>();
     private android.widget.ImageView playBtn;
+    private android.widget.ImageView loopBtn;   /* 循环模式：点一下换一档，图标跟当前档位走 */
     private final android.os.Handler ticker = new android.os.Handler(android.os.Looper.getMainLooper());
     private boolean tickOn;
     private boolean userSeeking;
@@ -356,6 +357,34 @@ public class MainActivity extends Activity {
         listTitle.setCompoundDrawablePadding((int) (tdp * 6));
         listPage.addView(listTitle);
 
+        /* 搜索框：四百多首靠上下翻太费手，这里打几个字直接筛。
+           手机输入法能直接打中文，所以只做子串匹配，不折腾拼音索引 */
+        final android.widget.EditText plSearch = new android.widget.EditText(this);
+        plSearch.setSingleLine(true);
+        plSearch.setTextSize(14);
+        plSearch.setHint(L.t("plSearchHint"));
+        plSearch.setTextColor(PanelKit.TEXT);
+        plSearch.setHintTextColor(Color.parseColor("#6B7280"));
+        android.graphics.drawable.GradientDrawable sBg =
+                new android.graphics.drawable.GradientDrawable();
+        sBg.setColor(Color.parseColor("#22262E"));
+        sBg.setCornerRadius(tdp * 4);
+        sBg.setStroke(Math.max(1, (int) (tdp * 1)), PanelKit.GREY6);
+        plSearch.setBackground(sBg);
+        int sph = (int) (tdp * 10);
+        plSearch.setPadding(sph, sph / 2, sph, sph / 2);
+        plSearch.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void afterTextChanged(android.text.Editable s) {
+                playAdapter.setFilter(s == null ? "" : s.toString());
+            }
+        });
+        LinearLayout.LayoutParams searchLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        searchLp.bottomMargin = (int) (tdp * 6);
+        listPage.addView(plSearch, searchLp);
 
         playList = new android.widget.ListView(this);
         playList.setBackgroundColor(Color.parseColor("#181B21"));
@@ -365,7 +394,9 @@ public class MainActivity extends Activity {
         playList.setOnItemClickListener(new android.widget.AdapterView.OnItemClickListener() {
             @Override
             public void onItemClick(android.widget.AdapterView<?> av, android.view.View v, int i, long id) {
-                cur().play(i);
+                /* 过滤之后界面上第 i 行不一定是队列里的第 i 首，得换算回真实下标 */
+                int real = playAdapter.realIndex(i);
+                if (real >= 0) cur().play(real);
             }
         });
         /* 嵌在 ScrollView 里：手指按在列表上时把父级的滚动拦截关掉，
@@ -623,6 +654,19 @@ public class MainActivity extends Activity {
                     @Override public void onClick(View v) { cur().next(); }
                 }, tdp);
         plRow.addView(nextBtn, new LinearLayout.LayoutParams(0, (int) (tdp * 44), 1f));
+
+        /* 循环模式：顺序 → 列表循环 → 单曲循环 → 随机，点一下换一档。
+           以前只有「循环」一个勾，切一次要进两层菜单，放着听着正好的歌去改设置有打断感 */
+        loopBtn = libIconBtn(R.drawable.ic_obs_loop_list, L.t("loopList"),
+                new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        int m = cur().cycleMode();
+                        applyLoopIcon();
+                        Toast.makeText(MainActivity.this, L.t(Player.modeKey(m)),
+                                Toast.LENGTH_SHORT).show();
+                    }
+                }, tdp);
+        plRow.addView(loopBtn, new LinearLayout.LayoutParams(0, (int) (tdp * 44), 1f));
         root.addView(plRow);
 
         /* 顶部那根全局音量滑块已经拿掉了：音量现在归每个音源自己的推子（见 audioColumn），
@@ -2202,6 +2246,22 @@ public class MainActivity extends Activity {
         return iv;
     }
 
+    /** 循环键图标跟档位走：顺序 / 列表 / 单曲 / 随机 四种形状，都带圆角 */
+    private void applyLoopIcon() {
+        if (loopBtn == null) return;
+        Player p = cur();
+        int m = p == null ? Player.MODE_LIST : p.mode();
+        int res;
+        switch (m) {
+            case Player.MODE_SEQ: res = R.drawable.ic_obs_loop_seq; break;
+            case Player.MODE_ONE: res = R.drawable.ic_obs_loop_one; break;
+            case Player.MODE_SHUFF: res = R.drawable.ic_obs_loop_shuff; break;
+            default: res = R.drawable.ic_obs_loop_list; break;
+        }
+        loopBtn.setImageResource(res);
+        loopBtn.setContentDescription(L.t(Player.modeKey(m)));
+    }
+
     /** 播放键图标跟播放状态走：播放中显示双竖条，其余显示三角 */
     private void applyPlayIcon() {
         if (playBtn == null) return;
@@ -2238,6 +2298,8 @@ public class MainActivity extends Activity {
 
         /* 播放按钮文案 */
         applyPlayIcon();
+        /* 循环档位：切场景/切实例之后可能不是同一个 Player 的档位，跟着刷一次 */
+        applyLoopIcon();
 
         /* 三个页面：第一页列表与标题由 refreshPlayList 一起刷 */
         refreshPlayList();
@@ -3826,7 +3888,12 @@ public class MainActivity extends Activity {
      * 所以上一条反馈L.t("listNoName")其实字一直在，只是黑字配黑底。
      */
     private class PlaylistAdapter extends android.widget.BaseAdapter {
+        /** 完整队列（未过滤）：过滤只影响显示，播放下标永远按这份算 */
+        private final java.util.ArrayList<String> all = new java.util.ArrayList<String>();
         private final java.util.ArrayList<String> rows = new java.util.ArrayList<String>();
+        /** rows 里第 k 行对应原队列的哪一首——过滤后下标会错位，点行要靠它换算回去 */
+        private final java.util.ArrayList<Integer> mapIdx = new java.util.ArrayList<Integer>();
+        private String filter = "";
         private int cur = -1;
         private final int padH = (int) (MainActivity.this.getResources()
                 .getDisplayMetrics().density * 12);
@@ -3834,10 +3901,35 @@ public class MainActivity extends Activity {
                 .getDisplayMetrics().density * 9);
 
         void setRows(java.util.List<String> r, int current) {
-            rows.clear();
-            rows.addAll(r);
+            all.clear();
+            all.addAll(r);
             cur = current;
+            applyFilter();
+        }
+
+        /** 搜索框每敲一个字都走这里：只按中文名/文件名子串匹配，不做拼音索引 */
+        void setFilter(String f) {
+            filter = f == null ? "" : f.trim().toLowerCase(java.util.Locale.ROOT);
+            applyFilter();
+        }
+
+        private void applyFilter() {
+            rows.clear();
+            mapIdx.clear();
+            for (int i = 0; i < all.size(); i++) {
+                String s = all.get(i);
+                if (filter.length() > 0 && (s == null
+                        || s.toLowerCase(java.util.Locale.ROOT).indexOf(filter) < 0)) continue;
+                rows.add(s);
+                mapIdx.add(Integer.valueOf(i));
+            }
             notifyDataSetChanged();
+        }
+
+        /** 界面上第 shown 行在真实队列里的下标；越界返回 -1 */
+        int realIndex(int shown) {
+            if (shown < 0 || shown >= mapIdx.size()) return -1;
+            return mapIdx.get(shown).intValue();
         }
 
         void setCurrent(int i) {
@@ -3846,7 +3938,7 @@ public class MainActivity extends Activity {
 
         @Override public int getCount() { return rows.size(); }
         @Override public Object getItem(int i) { return rows.get(i); }
-        @Override public long getItemId(int i) { return i; }
+        @Override public long getItemId(int i) { return realIndex(i); }
 
         @Override public android.view.View getView(int i, android.view.View conv,
                                                    android.view.ViewGroup parent) {
@@ -3861,7 +3953,8 @@ public class MainActivity extends Activity {
                 tv.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
             }
             tv.setText(rows.get(i));
-            boolean on = (i == cur);
+            /* 高亮比的是真实下标：过滤后当前这首若还在列表里，照样高亮 */
+            boolean on = (realIndex(i) == cur);
             tv.setTextColor(on ? Color.parseColor("#F0B429") : PanelKit.TEXT);
             tv.setBackgroundColor(on ? PanelKit.SELECT : PanelKit.rowBg(i));
             return tv;

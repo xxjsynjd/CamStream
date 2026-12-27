@@ -51,8 +51,17 @@ public class Player {
     private volatile boolean playing;
     private volatile String dir = "";
 
+    /* 循环模式：OBS 的媒体源只有「循环」一个勾，只有开/关两档，
+       放到底要么停要么回头。这里扩成四档，播放条上一个按钮点一下换一档 */
+    public static final int MODE_SEQ = 0;    /* 顺序：放到底就停 */
+    public static final int MODE_LIST = 1;   /* 列表循环：到底回到第一首 */
+    public static final int MODE_ONE = 2;    /* 单曲循环：当前这首反复 */
+    public static final int MODE_SHUFF = 3;  /* 随机：放完随便跳一首（不跳回当前） */
+
     /* 媒体源的属性（OBS 右键 → 属性）：循环、优先硬解、用第几轨 */
     private volatile boolean loopList = true;
+    /** 四档循环模式；mode 是权威，loopList 只是给旧接口和场景属性兼容用的投影 */
+    private volatile int mode = MODE_LIST;
     private volatile boolean preferHw = true;
     private volatile int audioTrack;
     /** OBS 媒体源的「自定义 FFmpeg 选项」：勾了「使用下列 FFmpeg 选项」就交给内置 ffmpeg 真执行 */
@@ -108,6 +117,9 @@ public class Player {
     }
 
     public void applySourceProps(boolean loop, boolean hw, int track, boolean ffmpegOn) {
+        /* 场景属性里的「循环」只有开/关两种语义，映射到列表循环/顺序两档。
+           用户手动切到单曲或随机时不回冲——否则切个场景就把他的手选改回去了 */
+        if (mode == MODE_SEQ || mode == MODE_LIST) mode = loop ? MODE_LIST : MODE_SEQ;
         loopList = loop;
         preferHw = hw;
         audioTrack = Math.max(0, track);
@@ -115,6 +127,30 @@ public class Player {
     }
 
     public boolean loopList() { return loopList; }
+
+    public int mode() { return mode; }
+
+    public void setMode(int m) {
+        if (m < MODE_SEQ || m > MODE_SHUFF) return;
+        mode = m;
+        loopList = (m != MODE_SEQ);
+    }
+
+    /** 点一下换下一档，返回换完之后的那档，给 Toast 播报用 */
+    public int cycleMode() {
+        setMode((mode + 1) % 4);
+        return mode;
+    }
+
+    /** 档位对应的文案键（L.t 用），顺序/列表/单曲/随机 */
+    public static String modeKey(int m) {
+        switch (m) {
+            case MODE_SEQ: return "loopSeq";
+            case MODE_ONE: return "loopOne";
+            case MODE_SHUFF: return "loopShuff";
+            default: return "loopList";
+        }
+    }
 
     public void setFfmpegOptions(String s) { ffmpegOpts = s == null ? "" : s; }
 
@@ -241,10 +277,25 @@ public class Player {
                                 /* 只有它还占着 pcm 才连播，防止被切歌后旧实例的
                                    回调把新歌再推一跳（会变成连环跳） */
                                 if (pcm != ref[0]) return;
-                                if (!loopList && idx >= tracks.size() - 1) {
-                                    /* 循环关着：放到最后一首就停在这儿，别偷偷绕回第一首 */
+                                int m = mode;
+                                if (m == MODE_ONE) {
+                                    /* 单曲循环：这一首放完原样重来 */
+                                    Player.this.play(idx);
+                                    return;
+                                }
+                                if (m == MODE_SHUFF) {
+                                    /* 随机：别跳回当前这首，只有一首时才重播它自己 */
+                                    int n = tracks.size();
+                                    if (n <= 1) { Player.this.play(idx); return; }
+                                    int pick = idx;
+                                    while (pick == idx) pick = (int) (Math.random() * n);
+                                    Player.this.play(pick);
+                                    return;
+                                }
+                                if (m == MODE_SEQ && idx >= tracks.size() - 1) {
+                                    /* 顺序模式：放到最后一首就停在这儿，别偷偷绕回第一首 */
                                     release();
-                                    DiagLog.log("播放列表到底了（循环未开），已停止");
+                                    DiagLog.log("播放列表到底了（顺序模式），已停止");
                                     return;
                                 }
                                 Player.this.next();
@@ -454,6 +505,8 @@ public class Player {
           .append("\",\"count\":").append(count())
           .append(",\"idx\":").append(idx)
           .append(",\"loop\":").append(loopList)
+          .append(",\"mode\":").append(mode)
+          .append(",\"modeKey\":\"").append(modeKey(mode)).append('"')
           .append(",\"hw\":").append(preferHw)
           .append(",\"track\":").append(audioTrack)
           .append(",\"ffmpeg\":\"").append(json(ffmpegOpts)).append('"')

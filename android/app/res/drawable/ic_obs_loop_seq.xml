@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 顺序播放：一条线走到头就停（末端一道竖杠当终点） -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="16dp" android:height="16dp"
+    android:viewportWidth="16" android:viewportHeight="16">
+    <path android:fillColor="#00000000" android:strokeColor="#FEFEFE"
+        android:strokeWidth="1.4" android:strokeLineCap="round"
+        android:pathData="M2.6,8 L10.2,8" />
+    <path android:fillColor="#FEFEFE"
+        android:pathData="M11.6,8 L8.8,6.1 L8.8,9.9 Z" />
+    <path android:fillColor="#00000000" android:strokeColor="#FEFEFE"
+        android:strokeWidth="1.4" android:strokeLineCap="round"
+        android:pathData="M13.2,5.4 L13.2,10.6" />
+</vector>
