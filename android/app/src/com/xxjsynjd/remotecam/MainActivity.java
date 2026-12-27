@@ -3033,8 +3033,9 @@ public class MainActivity extends Activity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        row.setBackground(PanelKit.roundBg(sel ? PanelKit.GREY4 : PanelKit.GREY6,
-                sel ? PanelKit.GREY4 : PanelKit.GREY6, dp, 3));
+        /* 照 OBS 的 QListWidget::item：选中是 --primary 底 + 1px --primary_light 描边，
+           未选中跟列表底同色、无描边，不再用灰块表示选中 */
+        row.setBackground(PanelKit.itemBg(sel, dp, PanelKit.GREY6));
         row.setPadding((int) (dp * 10), (int) (dp * 8), (int) (dp * 10), (int) (dp * 8));
         LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
