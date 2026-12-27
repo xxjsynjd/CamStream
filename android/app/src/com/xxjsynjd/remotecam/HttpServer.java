@@ -447,11 +447,21 @@ public class HttpServer {
                     send(s, "text/plain", "app id required".getBytes("UTF-8"), true);
                     return;
                 }
+                String prk = "pair|" + ip;
+                long prWait = Throttle.blockedMs(prk);
+                if (prWait > 0) {
+                    DiagLog.log("配对被限速：" + ip + " 还需 " + (prWait / 1000) + "s");
+                    send(s, "text/plain", ("too many attempts, retry in "
+                            + (prWait / 1000 + 1) + "s").getBytes("UTF-8"), true);
+                    return;
+                }
                 if (!CamPair.verify(param(query, "pair"))) {
+                    Throttle.fail(prk);
                     DiagLog.log("配对被拒（配对码错误/失效）：" + ip);
                     send(s, "text/plain", "pair code required or expired".getBytes("UTF-8"), true);
                     return;
                 }
+                Throttle.ok(prk);
                 try {
                     byte[] k = PairStore.issue(app);
                     String body = "app=" + esc(AppId.tag(app)) + "\nkey="
@@ -646,12 +656,23 @@ public class HttpServer {
                             "local network only\n".getBytes("UTF-8"), true);
                     return;
                 }
+                String lk = "login|" + ip;
+                long lWait = Throttle.blockedMs(lk);
+                if (lWait > 0) {
+                    DiagLog.log("控制台登录被限速：" + ip + " 还需 " + (lWait / 1000) + "s");
+                    send(s, "text/plain; charset=utf-8",
+                            ("too many attempts, retry in " + (lWait / 1000 + 1) + "s\n")
+                                    .getBytes("UTF-8"), true);
+                    return;
+                }
                 String lp = param(query, "pass");
                 if (!host.checkConsolePass(lp)) {
+                    Throttle.fail(lk);
                     DiagLog.log("控制台登录失败（密码不对）：" + ip);
                     send(s, "text/plain; charset=utf-8", "bad pass\n".getBytes("UTF-8"), true);
                     return;
                 }
+                Throttle.ok(lk);
                 String ltok = WebAuth.issue();
                 DiagLog.log("控制台登录成功：" + ip);
                 send(s, "text/plain; charset=utf-8",
@@ -677,7 +698,17 @@ public class HttpServer {
                             "{\"error\":\"manifest required\"}".getBytes("UTF-8"), true);
                     return;
                 }
+                String pk = "pass|" + ip;
+                long pWait = Throttle.blockedMs(pk);
+                if (pWait > 0) {
+                    DiagLog.log("口令校验被限速：" + ip + " 还需 " + (pWait / 1000) + "s");
+                    send(s, "application/json; charset=utf-8",
+                            ("{\"error\":\"too many attempts\",\"retry\":"
+                                    + (pWait / 1000 + 1) + "}").getBytes("UTF-8"), true);
+                    return;
+                }
                 boolean pok = host.checkCamPass(camPass);
+                if (pok) Throttle.ok(pk); else Throttle.fail(pk);
                 send(s, "application/json; charset=utf-8",
                         ("{\"ok\":" + pok + "}").getBytes("UTF-8"), true);
             } else if ("/api/save".equals(route) || "/api/reload".equals(route)) {
@@ -890,13 +921,25 @@ public class HttpServer {
                             "{\"error\":\"user and pass required\"}".getBytes("UTF-8"), true);
                     return;
                 }
+                String ak = "acct|" + ip;
+                long aWait = Throttle.blockedMs(ak);
+                if (aWait > 0) {
+                    DiagLog.log("账号登录被限速：" + lu + " 来自 " + ip
+                            + " 还需 " + (aWait / 1000) + "s");
+                    send(s, "application/json; charset=utf-8",
+                            ("{\"error\":\"too many attempts\",\"retry\":"
+                                    + (aWait / 1000 + 1) + "}").getBytes("UTF-8"), true);
+                    return;
+                }
                 String tk = users == null ? null : users.login(lu.trim(), lp);
                 if (tk == null) {
+                    Throttle.fail(ak);
                     DiagLog.log("登录失败：" + lu + " 来自 " + ip);
                     send(s, "application/json; charset=utf-8",
                             "{\"error\":\"bad user or password\"}".getBytes("UTF-8"), true);
                     return;
                 }
+                Throttle.ok(ak);
                 /* 登录即切换到该账号自己的摄像头配置（有差异才重启采集） */
                 try {
                     host.applyUserProfile(lu.trim());
