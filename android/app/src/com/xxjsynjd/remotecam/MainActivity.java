@@ -2248,9 +2248,28 @@ public class MainActivity extends Activity {
         withTermux(new Runnable() {
             @Override public void run() {
                 String err = TermuxFs.openConsole(MainActivity.this);
-                if (err != null) termuxFallback(L.t("termuxConsoleCopy"), true);
+                if (err != null) { termuxFallback(L.t("termuxConsoleCopy"), true); return; }
+                /* 命令已经进了 Termux 的新会话，但人还停在 CamStream 这一屏 —— 得把 Termux 本体拉到前台，
+                   否则新会话在后台跑，界面上什么都没发生。给 Termux 600ms 把会话挂起来再切过去 */
+                new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(new Runnable() {
+                    @Override public void run() { bringTermuxToFront(); }
+                }, 600);
             }
         });
+    }
+
+    /** 把 Termux 拉到手前：已经在栈里的实例用 REORDER_TO_FRONT 提上来（保住它自己的会话），没有再新建 */
+    private void bringTermuxToFront() {
+        try {
+            Intent i = getPackageManager().getLaunchIntentForPackage("com.termux");
+            if (i == null) { DiagLog.log("Termux 拉前台：拿不到启动 Intent"); return; }
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            i.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+            startActivity(i);
+            DiagLog.log("Termux 控制台：已把 Termux 拉到前台");
+        } catch (Throwable t) {
+            DiagLog.log("Termux 控制台 拉前台失败：" + t);
+        }
     }
 
     /** 兜底：把 camctl config 放剪贴板、提示一句，并把 Termux 本体拉到前台，让人至少能粘上去跑 */
