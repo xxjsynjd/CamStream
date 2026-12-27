@@ -113,7 +113,12 @@ final class LocalTls {
                 relay(s, buf, n);
             } catch (Throwable t) {
                 String m = String.valueOf(t.getMessage());
-                Logx.w("TLS 端处理失败：" + t.getClass().getSimpleName() + " " + m);
+                if (t instanceof javax.net.ssl.SSLHandshakeException
+                        && m != null && m.indexOf("CERTIFICATE_UNKNOWN") >= 0) {
+                    Logx.w("✘ 客户端拒绝了这张证书（它不信任）—— 校验生效的正证");
+                } else {
+                    Logx.w("TLS 端处理失败：" + t.getClass().getSimpleName() + " " + m);
+                }
             } finally {
                 try { s.close(); } catch (Throwable ignored) {}
             }
@@ -129,6 +134,7 @@ final class LocalTls {
             out.write(body);
             out.flush();
             Logx.i("已回假响应（" + body.length + " 字节）");
+            try { Thread.sleep(60); } catch (Throwable ignored) {}
         }
 
         /** 真转发：再用一条真 TLS 连上真服务器，双向搬 */
@@ -136,33 +142,52 @@ final class LocalTls {
             SSLContext sc = Ssl.client();
             if (sc == null) { fake(s); return; }
 
-            SocketChannel ch = SocketChannel.open();
-            Socket raw = ch.socket();
-            if (!MitmVpnService.bypassTun(svc, raw)) {
-                Logx.e("绕不开 tun，上游会回环，降级为假响应");
-                try { ch.close(); } catch (Throwable ignored) {}
-                fake(s);
-                return;
-            }
-            ch.configureBlocking(false);
-            ch.connect(new InetSocketAddress(upHost, upPort));
-            long deadline = System.currentTimeMillis() + 4000;
-            while (!ch.finishConnect()) {
-                if (System.currentTimeMillis() > deadline) {
-                    Logx.e("连上游 " + upHost + ":" + upPort + " 超时，降级为假响应");
+            SocketChannel ch = null;
+            SSLSocket up = null;
+            try {
+                ch = SocketChannel.open();
+                Socket raw = ch.socket();
+                if (!MitmVpnService.bypassTun(svc, raw)) {
+                    Logx.e("绕不开 tun，上游会回环，降级为假响应");
                     try { ch.close(); } catch (Throwable ignored) {}
                     fake(s);
                     return;
                 }
-                Thread.sleep(40);
-            }
-            ch.configureBlocking(true);
+                ch.configureBlocking(false);
+                try {
+                    ch.connect(new InetSocketAddress(upHost, upPort));
+                } catch (Throwable ignored) {
+                    // 非阻塞 connect 的连接失败在 finishConnect 里才抛，这里兜一次
+                }
+                long deadline = System.currentTimeMillis() + 4000;
+                boolean connected = false;
+                while (System.currentTimeMillis() <= deadline) {
+                    if (ch.finishConnect()) { connected = true; break; }
+                    if (!ch.isConnectionPending()) break;   // 已被对端 RST
+                    Thread.sleep(40);
+                }
+                if (!connected) {
+                    Logx.e("连不上上游 " + upHost + ":" + upPort + "，降级为假响应");
+                    try { ch.close(); } catch (Throwable ignored) {}
+                    fake(s);
+                    return;
+                }
+                ch.configureBlocking(true);
 
-            SSLSocket up = (SSLSocket) sc.getSocketFactory()
-                    .createSocket(raw, upHost, upPort, true);
-            up.startHandshake();
-            Logx.ok("✔ 上游已接通 " + upHost + ":" + upPort + "（"
-                    + up.getSession().getProtocol() + "）");
+                up = (SSLSocket) sc.getSocketFactory()
+                        .createSocket(raw, upHost, upPort, true);
+                up.startHandshake();
+                Logx.ok("✔ 上游已接通 " + upHost + ":" + upPort + "（"
+                        + up.getSession().getProtocol() + "）");
+            } catch (Throwable t) {
+                // 上游没开 / 端口不对 / 上游证书不对——都退回假响应，
+                // 不能让异常冒到最外层，那样客户端只会收到一条空连接
+                Logx.e("上游 " + upHost + ":" + upPort + " 不可用（"
+                        + t.getClass().getSimpleName() + "），回假响应");
+                try { if (up != null) up.close(); else if (ch != null) ch.close(); } catch (Throwable ignored) {}
+                fake(s);
+                return;
+            }
 
             OutputStream upOut = up.getOutputStream();
             upOut.write(first, 0, n);       // 请求原样送过去
