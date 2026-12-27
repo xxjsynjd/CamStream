@@ -328,8 +328,8 @@ public final class L {
         M.put("termuxInstallPrompt", new String[]{"请在系统安装界面点「安装」，装完会自动继续初始化","Tap Install in the system installer — initialization continues automatically",null,null,null,null,null,null});
         M.put("termuxAllowInstall", new String[]{"需要先允许本应用安装应用，请打开开关后回来再点一次","Allow this app to install packages first, then come back and tap again",null,null,null,null,null,null});
         M.put("termuxWorking", new String[]{"正在和 Termux 通信…","Talking to Termux…",null,null,null,null,null,null});
-        M.put("termuxUpdateDone", new String[]{"camctl 已更新","camctl updated",null,null,null,null,null,null});
-        M.put("termuxSetupDone", new String[]{"Termux 环境已初始化","Termux environment initialized",null,null,null,null,null,null});
+        M.put("termuxUpdateDone", new String[]{"已在 Termux 新会话里执行更新 —— 看到 CAMCTL_OK 就是成功","Update started in a new Termux session — CAMCTL_OK means it worked",null,null,null,null,null,null});
+        M.put("termuxSetupDone", new String[]{"已在 Termux 新会话里初始化 —— 看到 ENV_DONE 就是成功","Init started in a new Termux session — ENV_DONE means it worked",null,null,null,null,null,null});
         M.put("termuxFailed", new String[]{"操作没成功","Operation failed",null,null,null,null,null,null});
         M.put("termuxNeedTermux", new String[]{"没检测到 Termux：adb 安装命令已复制到剪贴板，同时打开官方下载页","Termux not found: the adb install command is on the clipboard and the official download page is opening",null,null,null,null,null,null});
         M.put("termuxManualTitle", new String[]{"需要先打开 Allow External Apps","Allow External Apps has to be enabled first",null,null,null,null,null,null});

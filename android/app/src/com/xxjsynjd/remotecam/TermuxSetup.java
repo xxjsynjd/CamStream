@@ -135,6 +135,55 @@ public final class TermuxSetup {
     }
 
 
+    /**
+     * 前台新会话执行 —— 和「打开控制台」完全同一组参数（BACKGROUND=false、SESSION_ACTION=2），
+     * 不等回执。这条是所有设备上都验证过能跑的那条路；结果留在 Termux 终端里给人看。
+     */
+    public static R runVisible(Context ctx, String script, String stdinB64) {
+        R r = new R();
+        if (!installedPkg(ctx)) { r.note = "没装 Termux"; return r; }
+        try {
+            if (Build.VERSION.SDK_INT >= 23 && ctx.checkSelfPermission(PERM_RUN)
+                    != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                r.note = "缺权限 Termux RUN_COMMAND：系统未授予该权限";
+                DiagLog.log("Termux 前台会话跳过：" + r.note);
+                return r;
+            }
+        } catch (Throwable ignored) {}
+        Intent it = new Intent(RUN_ACTION);
+        it.setClassName(TERMUX_PKG, TERMUX_SVC);
+        it.putExtra("com.termux.RUN_COMMAND_PATH", BIN + "/bash");
+        it.putExtra("com.termux.RUN_COMMAND_ARGUMENTS", new String[]{"-lc", script});
+        it.putExtra("com.termux.RUN_COMMAND_WORKDIR", "/data/data/com.termux/files/home");
+        it.putExtra("com.termux.RUN_COMMAND_BACKGROUND", false);
+        it.putExtra("com.termux.RUN_COMMAND_SESSION_ACTION", "2");
+        if (stdinB64 != null && !stdinB64.isEmpty()) {
+            it.putExtra("com.termux.RUN_COMMAND_STDIN", stdinB64);
+        }
+        try {
+            ctx.startService(it);
+        } catch (Throwable t1) {
+            DiagLog.log("Termux 前台会话 startService 失败：" + t1);
+            try {
+                ctx.startForegroundService(it);
+            } catch (Throwable t2) {
+                DiagLog.log("Termux 前台会话 startForegroundService 失败：" + t2);
+                r.note = "起不来 Termux 服务：" + t2;
+                return r;
+            }
+        }
+        DiagLog.log("Termux 前台会话已发（不等回执），脚本前 30 字＝"
+                + script.substring(0, Math.min(30, script.length())));
+        r.reached = true;
+        r.exitCode = 0;   /* 结果不在这里判，脚本会在终端里打 CAMCTL_OK / ENV_DONE */
+        return r;
+    }
+
+    static boolean installedPkg(Context c) {
+        try { c.getPackageManager().getPackageInfo(TERMUX_PKG, 0); return true; }
+        catch (Throwable t) { return false; }
+    }
+
     /** 发一次 RUN_COMMAND；返回回执 Bundle，超时或服务拒绝返回 null（错误写进 r.note） */
     private static Bundle send(Context ctx, String script, String stdinB64,
                                boolean bg, String sessionAction, PendingIntent pi,
@@ -211,12 +260,13 @@ public final class TermuxSetup {
         return sb.toString();
     }
 
+    /**
+     * 只做本地判断（装没装、权限有没有），不再发包探活。
+     * 以前这里靠回执判断，回执在部分 ROM 上永远收不到，于是每次都被判成
+     * 「通道坏了」，进而弹「请去开 allow-external-apps」——这才是那几条错误引导的来源。
+     */
     public static int diagnose(Context ctx) {
-        try {
-            ctx.getPackageManager().getPackageInfo(TERMUX_PKG, 0);
-        } catch (Throwable t) {
-            return DIAG_NOT_INSTALLED;
-        }
+        if (!installedPkg(ctx)) return DIAG_NOT_INSTALLED;
         try {
             if (Build.VERSION.SDK_INT >= 23
                     && ctx.checkSelfPermission(PERM_RUN)
@@ -224,27 +274,42 @@ public final class TermuxSetup {
                 return DIAG_NO_PERM;
             }
         } catch (Throwable ignored) {}
-        R r = run(ctx, "echo ComStream_OK", null, 6000);
-        if (r.reached && r.exitCode == 0 && r.stdout != null
-                && r.stdout.contains("ComStream_OK")) {
-            return DIAG_OK;
-        }
-        if (r.note != null && r.note.contains("缺权限")) return DIAG_NO_PERM;
-        if (r.note != null && r.note.contains("起不来")) return DIAG_NO_SERVICE;
-        return DIAG_NO_REPLY;
+        return DIAG_OK;
     }
 
-    /** 探一下通道是否可用（拿到结果就算通） */
+    /** 通道可用性只看本地条件（安装 + 权限），不发包、不等回执 */
     public static boolean channelOk(Context ctx) {
-        R r = run(ctx, "echo ComStream_OK", null, 6000);
-        return r.reached && r.stdout.contains("ComStream_OK");
+        return diagnose(ctx) == DIAG_OK;
     }
 
-    /** 把 APK 里带的 camctl 覆盖安装到 $PREFIX/bin/camctl */
+    /**
+     * 把 APK 里带的 camctl 覆盖安装到 $PREFIX/bin/camctl。
+     *
+     * 两条投递路都留着，由脚本自己挑，APP 不再等回执（部分 ROM 上 Termux 的结果广播到不了，
+     * 等回执只会把「已经跑完」误报成通道坏了）：
+     *   ① 先把二进制落到 /sdcard/CamStream/camctl-aarch64.new，脚本优先从这儿 cp；
+     *   ② 落不了盘（没给存储权限）就用 RUN_COMMAND_STDIN 走管道。
+     */
     public static R updateCamctl(Context ctx, long timeoutMs) {
-        String b64;
+        String sock = "/sdcard/CamStream/camctl-aarch64.new";
+        boolean staged = false;
+        String b64 = null;
         try {
             byte[] bin = readAsset(ctx, "camctl-aarch64");
+            try {
+                java.io.File dir = new java.io.File("/sdcard/CamStream");
+                if (!dir.exists()) dir.mkdirs();
+                java.io.FileOutputStream fo = new java.io.FileOutputStream(sock + ".part");
+                fo.write(bin);
+                fo.close();
+                java.io.File part = new java.io.File(sock + ".part");
+                java.io.File dst = new java.io.File(sock);
+                if (dst.exists()) dst.delete();
+                staged = part.renameTo(dst);
+            } catch (Throwable t) {
+                DiagLog.log("camctl 落盘失败，改走 stdin：" + t);
+            }
+            /* 两条路同时备好：脚本先试 /sdcard 那份，读不到就吃管道里的这份 */
             b64 = Base64.encodeToString(bin, Base64.NO_WRAP);
         } catch (Throwable t) {
             R r = new R();
@@ -252,19 +317,18 @@ public final class TermuxSetup {
             return r;
         }
         String script =
-                "set -e\n"
+                "NEW=\"$PREFIX/bin/.camctl.new\"\n"
               + "mkdir -p \"$PREFIX/bin\"\n"
-              + "base64 -d > \"$PREFIX/bin/.camctl.new\"\n"
-              + "sz=$(wc -c < \"$PREFIX/bin/.camctl.new\")\n"
-              + "if [ \"$sz\" -lt 51200 ]; then rm -f \"$PREFIX/bin/.camctl.new\";"
-              + " echo CAMCTL_BAD_SIZE:$sz; exit 2; fi\n"
-              + "if ! head -c 4 \"$PREFIX/bin/.camctl.new\" | grep -q ELF; then"
-              + " rm -f \"$PREFIX/bin/.camctl.new\"; echo CAMCTL_NOT_ELF; exit 3; fi\n"
-              + "chmod 755 \"$PREFIX/bin/.camctl.new\"\n"
-              + "mv -f \"$PREFIX/bin/.camctl.new\" \"$PREFIX/bin/camctl\"\n"
-              + "echo CAMCTL_INSTALLED\n"
-              + "\"$PREFIX/bin/camctl\" help 2>&1 | head -2\n";
-        return run(ctx, script, b64, timeoutMs);
+              + "sz=0\n"
+              + "if [ -f '" + sock + "' ]; then cp -f '" + sock + "' \"$NEW\"; sz=$(wc -c < \"$NEW\"); fi\n"
+              + "if [ \"$sz\" -lt 51200 ]; then base64 -d > \"$NEW\" 2>/dev/null; sz=$(wc -c < \"$NEW\"); fi\n"
+              + "if [ \"$sz\" -lt 51200 ]; then rm -f \"$NEW\";"
+              + " echo \"CAMCTL_FAIL size=$sz（既读不到 /sdcard 也没收到管道数据）\";"
+              + " else chmod 755 \"$NEW\"; mv -f \"$NEW\" \"$PREFIX/bin/camctl\";"
+              + " echo \"CAMCTL_OK size=$sz\"; \"$PREFIX/bin/camctl\" help 2>&1 | head -2; fi\n"
+              + "echo\necho '[CamStream] 上面就是结果：看到 CAMCTL_OK 即成功，可关闭这个会话'\n"
+              + "exec \"$PREFIX/bin/bash\"\n";
+        return runVisible(ctx, script, b64);
     }
 
     /** 初始化 Termux 环境：打开 allow-external-apps，刷新 camctl，检查 curl */
@@ -281,8 +345,10 @@ public final class TermuxSetup {
               + "echo PROP_OK\n"
               + "command -v curl >/dev/null 2>&1 && echo CURL_OK || echo CURL_MISSING\n"
               + "command -v base64 >/dev/null 2>&1 && echo BASE64_OK || echo BASE64_MISSING\n"
-              + "echo ENV_DONE\n";
-        return run(ctx, script, null, timeoutMs);
+              + "echo ENV_DONE\n"
+              + "echo\necho '[CamStream] 环境初始化完成，可关闭这个会话'\n"
+              + "exec \"$PREFIX/bin/bash\"\n";
+        return runVisible(ctx, script, null);
     }
 
     static byte[] readAsset(Context ctx, String name) throws Exception {
