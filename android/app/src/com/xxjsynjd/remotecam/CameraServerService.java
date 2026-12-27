@@ -11,6 +11,8 @@ import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.IBinder;
 import android.os.PowerManager;
+import android.view.View;
+import android.widget.RemoteViews;
 import android.util.Log;
 
 
@@ -27,6 +29,7 @@ public class CameraServerService extends Service implements HttpServer.Host {
     private android.os.Handler memH;
     private boolean standby;
     private boolean standbyFgFailed;
+    private boolean lastPlayingNotif;
 
     private static final String TAG = "CamStream";
     private static final String CHANNEL = "camstream";
@@ -127,6 +130,16 @@ public class CameraServerService extends Service implements HttpServer.Host {
             stopEverything();
             stopSelf();
             return START_NOT_STICKY;
+        }
+        if ("mute".equals(act)) {
+            /* 通知里的单轨静音开关：不改解码，只掐这一路的声音 */
+            int src = intent == null ? AudioBus.PLAYER : intent.getIntExtra("src", AudioBus.PLAYER);
+            AudioBus bus = AudioBus.get();
+            boolean now = !bus.isMuted(src);
+            bus.setMuted(src, now);
+            DiagLog.log("通知静音切换：" + AudioBus.nameOf(src) + " muted=" + now);
+            updateNotif();
+            return START_STICKY;
         }
         // 无头拉起（camctl startservice / am start-foreground-service）走这里：
         // 没有相机权限就先占位通知再退出，避免在无人看着的时候反复报错
@@ -606,6 +619,14 @@ public class CameraServerService extends Service implements HttpServer.Host {
                         break;
                     }
                     if (!running || stopping) continue;
+                    try {
+                        Player pn = Player.peek();
+                        boolean np = pn != null && pn.isPlayingNow();
+                        if (np != lastPlayingNotif) {
+                            lastPlayingNotif = np;
+                            updateNotif();
+                        }
+                    } catch (Throwable ignored) {}
                     boolean nonCam = "dvd".equals(cfg.source()) || "app".equals(cfg.source());
                     if (!nonCam && camera.isUserStopped()) continue;
                     long last;
@@ -1275,6 +1296,74 @@ public class CameraServerService extends Service implements HttpServer.Host {
         }
     }
 
+    /** 正在放音乐时，把展开态换成多轨面板（每路一行，右边单独静音） */
+    private void applyTrackLayout(Notification.Builder b) {
+        try {
+            Player pl = Player.peek();
+            if (pl == null || !pl.isPlayingNow()) return;
+            int[] srcs = collectTracks();
+            if (srcs.length == 0) return;
+            AudioBus bus = AudioBus.get();
+            RemoteViews rv = new RemoteViews(getPackageName(), R.layout.notif_tracks);
+            rv.setTextViewText(R.id.tracks_head, "多轨播放 · 每路单独静音");
+            int[] rowIds = { R.id.row0, R.id.row1, R.id.row2 };
+            int[] nameIds = { R.id.name0, R.id.name1, R.id.name2 };
+            int[] btnIds = { R.id.btn0, R.id.btn1, R.id.btn2 };
+            for (int i = 0; i < rowIds.length; i++) {
+                if (i >= srcs.length) {
+                    rv.setViewVisibility(rowIds[i], View.GONE);
+                    continue;
+                }
+                final int src = srcs[i];
+                rv.setViewVisibility(rowIds[i], View.VISIBLE);
+                rv.setTextViewText(nameIds[i], AudioBus.nameOf(src));
+                rv.setTextViewText(btnIds[i], bus.isMuted(src) ? "开声" : "静音");
+                Intent mi = new Intent(this, CameraServerService.class);
+                mi.setAction("mute");
+                mi.putExtra("src", src);
+                int f = Build.VERSION.SDK_INT >= 23
+                        ? PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+                        : PendingIntent.FLAG_UPDATE_CURRENT;
+                rv.setOnClickPendingIntent(btnIds[i],
+                        PendingIntent.getService(this, 200 + src, mi, f));
+            }
+            b.setCustomBigContentView(rv);
+        } catch (Throwable t) {
+            DiagLog.log("多轨通知构建失败（退回普通通知）：" + t);
+        }
+    }
+
+    /** 该列哪几路：麦克风（开着才列）+ 播放器 + 被起过名字的媒体源，最多 3 行 */
+    private int[] collectTracks() {
+        java.util.ArrayList<Integer> out = new java.util.ArrayList<Integer>();
+        try {
+            if (cfg.micOn()) out.add(Integer.valueOf(AudioBus.MIC));
+            out.add(Integer.valueOf(AudioBus.PLAYER));
+            for (int s = 2; s < AudioBus.SRC_COUNT && out.size() < 3; s++) {
+                String n = AudioBus.nameOf(s);
+                /* nameOf 对没起名的源给的是「播放器 N」，起过名的才是自己的名字 */
+                if (n != null && n.length() > 0 && !n.equals("播放器 " + s)) out.add(Integer.valueOf(s));
+            }
+        } catch (Throwable ignored) {}
+        int[] a = new int[out.size()];
+        for (int i = 0; i < a.length; i++) a[i] = out.get(i).intValue();
+        return a;
+    }
+
+    /** 重画常驻通知（播放态变化、静音切换后都要走这里） */
+    private void updateNotif() {
+        if (!running) return;
+        try {
+            android.app.NotificationManager nm =
+                    (android.app.NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            nm.notify(NOTI_ID, buildNotification(
+                    "已启动 · https://" + HttpServer.localIp() + ":" + cfg.port()));
+        } catch (Throwable t) {
+            DiagLog.log("刷新通知失败：" + t);
+        }
+    }
+
     private Notification buildNotification(String text) {
         Intent open = new Intent(this, MainActivity.class);
         int flags = Build.VERSION.SDK_INT >= 23
@@ -1295,6 +1384,16 @@ public class CameraServerService extends Service implements HttpServer.Host {
         if (Build.VERSION.SDK_INT >= 21) {
             b.setPriority(Notification.PRIORITY_LOW);
         }
+        applyTrackLayout(b);
+        /* 通知里直接停服务：不用回 APP、不用开终端敲 camctl stop */
+        Intent stopI = new Intent(this, CameraServerService.class);
+        stopI.setAction("stop");
+        PendingIntent stopPi = PendingIntent.getService(this, 9102, stopI,
+                flags | PendingIntent.FLAG_UPDATE_CURRENT);
+        Notification.Action act = new Notification.Action.Builder(
+                android.graphics.drawable.Icon.createWithResource(this, android.R.drawable.ic_menu_close_clear_cancel),
+                "停止服务", stopPi).build();
+        b.addAction(act);
         return b.build();
     }
 
