@@ -332,7 +332,7 @@ public final class L {
         M.put("video", new String[]{"视频","Video",null,null,null,null,null,null});
         M.put("audio", new String[]{"声音","Audio",null,null,null,null,null,null});
         M.put("bossKey", new String[]{"老板键","Boss key",null,null,null,null,null,null});
-        M.put("bossHint", new String[]{"连按音量下键，立即停止推流并把界面退到后台。开启后音量下键不再调音量。","Press volume-down repeatedly to stop streaming and hide the app instantly. While enabled, volume-down no longer changes volume.",null,null,null,null,null,null});
+        M.put("bossHint", new String[]{"OBS 那套全局热键：接上外接键盘后，在任意界面按组合键都会立即停止推流并回到桌面。需要先开启「无障碍」权限。","OBS-style global hotkey: with an external keyboard attached, the shortcut works on any screen and instantly stops streaming and returns to the home screen. Requires the Accessibility permission.",null,null,null,null,null,null});
         M.put("optBossOn", new String[]{"启用老板键","Enable boss key",null,null,null,null,null,null});
         M.put("bossPress", new String[]{"连按次数","Press count",null,null,null,null,null,null});
         M.put("vRotation", new String[]{"旋转","Rotation",null,null,null,null,null,null});
@@ -341,6 +341,13 @@ public final class L {
         M.put("aGuideMute", new String[]{"静音语音提示","Mute voice prompts",null,null,null,null,null,null});
         M.put("aBusInfo", new String[]{"音频总线：48 kHz / 立体声（固定）","Audio bus: 48 kHz / stereo (fixed)",null,null,null,null,null,null});
         M.put("vHint", new String[]{"采集与输出尺寸、帧率、方向。","Capture size, frame rate and orientation.",null,null,null,null,null,null});
+        M.put("bossHotkey", new String[]{"全局热键","Global hotkey",null,null,null,null,null,null});
+        M.put("bossAccOk", new String[]{"无障碍权限：已开启","Accessibility: enabled",null,null,null,null,null,null});
+        M.put("bossAccNo", new String[]{"无障碍权限：未开启","Accessibility: not enabled",null,null,null,null,null,null});
+        M.put("bossKbOk", new String[]{"外接键盘：已检测到","External keyboard: detected",null,null,null,null,null,null});
+        M.put("bossKbNo", new String[]{"外接键盘：未检测到（热键不生效）","External keyboard: not detected (hotkey inactive)",null,null,null,null,null,null});
+        M.put("bossGrantToast", new String[]{"老板键要「无障碍」权限：请在设置里打开「老板键（全局热键）」，回来即可生效","Boss key needs Accessibility: enable \"Boss key (global hotkey)\" in Settings, then come back",null,null,null,null,null,null});
+        M.put("bossFrontHint", new String[]{"没有键盘时：APP 在前台，连按音量下键也能触发。","Without a keyboard: pressing volume-down repeatedly works while this app is in front.",null,null,null,null,null,null});
         M.put("outAudio", new String[]{"音频编码","Audio encoding",null,null,null,null,null,null});
         M.put("aReconnectHint", new String[]{"改动对之后建立的音频连接生效，已连着的（例如 OBS 的音频源）重连一次即可。","Changes apply to new audio connections; reconnect an existing one (e.g. OBS audio source) to pick it up.",null,null,null,null,null,null});
         M.put("outResOut", new String[]{"输出分辨率（编码尺寸）","Output (scaled) resolution",null,null,null,null,null,null});

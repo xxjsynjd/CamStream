@@ -2,4 +2,6 @@
 <resources>
     <!-- 应用名称：必须与华为应用市场后台填写的「应用名称」完全一致 -->
     <string name="app_name">Camera Streaming Service</string>
+    <string name="boss_acc_label">老板键（全局热键）</string>
+    <string name="boss_acc_desc">连接外接键盘时，按组合键立即停止推流并回到桌面。本服务只读键盘事件，不会读取屏幕内容。</string>
 </resources>

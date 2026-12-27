@@ -2276,8 +2276,71 @@ public class MainActivity extends Activity {
             @Override public void set(boolean on) {
                 new Config(MainActivity.this).setBossOn(on);
                 DiagLog.log("老板键：" + (on ? "开" : "关"));
+                /* 开的时候没授权无障碍：Toast 提示 + 直接带去授权页 */
+                if (on && !BossService.connected()) {
+                    Toast.makeText(MainActivity.this, L.t("bossGrantToast"),
+                            Toast.LENGTH_LONG).show();
+                    try {
+                        startActivity(new Intent(
+                                android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS));
+                    } catch (Throwable ignored) {
+                    }
+                }
             }
         }, "老板键"));
+
+        /* 全局热键（OBS 的 Hotkeys 那套，靠无障碍过滤按键） */
+        String[] hkItems = new String[BossKey.CODES.length];
+        for (int i = 0; i < hkItems.length; i++) hkItems[i] = BossKey.label(BossKey.CODES[i]);
+        box.addView(comboRow(L.t("bossHotkey"), hkItems,
+                indexOf(BossKey.CODES, bcfg.bossHotkey()), new Combo.OnPick() {
+                    @Override public void onPick(int i) {
+                        new Config(MainActivity.this).setBossHotkey(BossKey.CODES[i]);
+                        DiagLog.log("老板键热键：" + BossKey.CODES[i]);
+                    }
+                }));
+
+        /* 两条状态：授权有没有、键盘在不在 */
+        TextView acc = new TextView(this);
+        acc.setText(BossService.connected() ? L.t("bossAccOk") : L.t("bossAccNo"));
+        acc.setTextColor(BossService.connected() ? Color.parseColor("#7BC67E") : Color.parseColor("#E0A030"));
+        acc.setTextSize(12);
+        acc.setPadding(0, (int) (dp * 6), 0, (int) (dp * 2));
+        box.addView(acc);
+
+        TextView kb = new TextView(this);
+        boolean hasKb;
+        try {
+            android.hardware.input.InputManager im =
+                    (android.hardware.input.InputManager) getSystemService(INPUT_SERVICE);
+            hasKb = false;
+            if (im != null) {
+                for (int id : im.getInputDeviceIds()) {
+                    android.view.InputDevice d = im.getInputDevice(id);
+                    if (d == null) continue;
+                    if ((d.getSources() & android.view.InputDevice.SOURCE_KEYBOARD) == 0) continue;
+                    if (d.getKeyboardType() == android.view.InputDevice.KEYBOARD_TYPE_NONE) continue;
+                    if (Build.VERSION.SDK_INT >= 29) {
+                        if (d.isExternal()) { hasKb = true; break; }
+                    } else if (id > 0) { hasKb = true; break; }
+                }
+            }
+        } catch (Throwable t) {
+            hasKb = false;
+        }
+        kb.setText(hasKb ? L.t("bossKbOk") : L.t("bossKbNo"));
+        kb.setTextColor(hasKb ? Color.parseColor("#7BC67E") : Color.parseColor("#9AA0A6"));
+        kb.setTextSize(12);
+        kb.setPadding(0, 0, 0, (int) (dp * 8));
+        box.addView(kb);
+
+        TextView front = new TextView(this);
+        front.setText(L.t("bossFrontHint"));
+        front.setTextColor(Color.parseColor("#9AA0A6"));
+        front.setTextSize(12);
+        front.setLineSpacing(3, 1);
+        front.setPadding(0, 0, 0, (int) (dp * 6));
+        box.addView(front);
 
         String[] pressLabels = new String[BOSS_PRESS.length];
         for (int i = 0; i < BOSS_PRESS.length; i++) pressLabels[i] = BOSS_PRESS[i] + " \u6b21";
