@@ -36,7 +36,7 @@
 
 #include "page_html.h"   /* unsigned char page_html[]; unsigned int page_html_len; */
 
-#define VERSION "1.6.95"
+#define VERSION "1.6.96"
 
 static int g_app_port = 12569;
 /* 本机 camctl 要连的那台设备：默认本机回环，可用 config --local 指到另一台手机/平板 */
@@ -3507,9 +3507,19 @@ static int cmd_service_start(void)
 	if (rc == 124) {
 		of("%s\n", WNC("广播已发出，但 am 8 秒没返回（这台 ROM 把广播挂住了），不算失败，继续等采集。"));
 	} else if (rc != 0 || strstr(out, "Error") || strstr(out, "Exception")) {
-		of("%s\n", ERC("无界面广播拉起失败，am 输出："));
+		/* 广播这条路被 ROM 挡了就走无头入口：Termux 跨 UID 起不了别人的
+		   Service，但 am start 一个 Activity 可以，Activity 在自己进程里再起服务。
+		   APP 完全没启动过（冷启动）时这两条路是仅有的唤醒来路。 */
+		of("%s\n", WNC("广播拉起没成，改用无头入口再试："));
 		of("%s\n", DMC(out));
-		return 1;
+		int rc2 = am_headless("start", out, sizeof out);
+		if (rc2 == 124) {
+			of("%s\n", DMC("无头入口已发出，am 同样没返回，继续等采集。"));
+		} else if (rc2 != 0 || strstr(out, "Error") || strstr(out, "Exception")) {
+			of("%s\n", ERC("无头入口也失败，am 输出："));
+			of("%s\n", DMC(out));
+			return 1;
+		}
 	}
 	of("%s\n", DMC("已下发启动指令，等采集就绪…"));
 	for (int i = 0; i < 20; i++) {
@@ -3531,7 +3541,8 @@ static int cmd_service_start(void)
 		}
 	}
 	of("%s\n", WNC("指令已下发，但采集没起来。"));
-	of("%s\n", DMC("  多半是没相机权限或传感器被占用；camctl log 看原因"));
+	of("%s\n", DMC("  常见原因：还没配口令（服务会自退保护）、没相机权限、相机被别的程序占着"));
+	of("%s\n", DMC("  想知道卡在哪一步：camctl log"));
 	return 1;
 }
 
