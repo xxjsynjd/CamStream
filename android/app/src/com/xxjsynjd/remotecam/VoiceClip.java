@@ -47,11 +47,35 @@ public final class VoiceClip {
         }
     }
 
-    /** 有片段就播，没有返回 false，让调用方退回 TTS */
+    /** 有片段就播（按系统语言挑中文/英文版），都没有返回 false，让调用方退回 TTS */
     public static boolean playOrFallback(Context ctx, String name, String ttsText) {
-        if (play(ctx, name)) return true;
+        if (play(ctx, pick(ctx, name))) return true;
         Speak.say(ctx, ttsText);
         return false;
+    }
+
+    /** 中文系统优先 <name>_zh，英文及其他语言用 <name>；对应文件不存在就回落到默认那份 */
+    static String pick(Context ctx, String name) {
+        try {
+            String lang = java.util.Locale.getDefault().getLanguage();
+            if (lang != null && lang.toLowerCase(java.util.Locale.ROOT).startsWith("zh")
+                    && exists(ctx, name + "_zh")) {
+                return name + "_zh";
+            }
+        } catch (Throwable ignored) {}
+        return name;
+    }
+
+    static boolean exists(Context ctx, String name) {
+        AssetFileDescriptor afd = null;
+        try {
+            afd = ctx.getAssets().openFd("voice/" + name + ".mp3");
+            return true;
+        } catch (Throwable t) {
+            return false;
+        } finally {
+            try { if (afd != null) afd.close(); } catch (Throwable ignored) {}
+        }
     }
 
     public static boolean isPlaying() {
