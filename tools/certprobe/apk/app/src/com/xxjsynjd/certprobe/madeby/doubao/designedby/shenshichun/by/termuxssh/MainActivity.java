@@ -1,11 +1,12 @@
 package com.xxjsynjd.certprobe.madeby.doubao.designedby.shenshichun.by.termuxssh;
 
 import android.app.Activity;
-import android.content.Context;
+import android.content.Intent;
+import android.content.res.AssetFileDescriptor;
 import android.graphics.Color;
+import android.graphics.Typeface;
+import android.net.VpnService;
 import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
 import android.text.method.ScrollingMovementMethod;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -25,61 +26,52 @@ import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.NetworkInterface;
-import java.net.ServerSocket;
-import java.net.Socket;
-import java.security.KeyStore;
 import java.security.MessageDigest;
 import java.security.cert.Certificate;
-import java.text.SimpleDateFormat;
+import java.security.KeyStore;
 import java.util.Collections;
-import java.util.Date;
 import java.util.Locale;
 
-import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLServerSocket;
 import javax.net.ssl.SSLSocket;
 
 /**
- * CertProbe —— CamStream 抗中间人自测端。
+ * 两种测法：
  *
- * 它做的事很单一：在本机起一个「假的 HTTPS 服务端」，用的是自签 CA 签出来的证书，
- * 然后看客户端会不会接受。
+ *  1. 假服务端（不用 VPN）：本机起一个自签证书的 HTTPS 服务，看客户端敢不敢连。
+ *     适合客户端就在本机跑（camctl、浏览器）。
  *
- *   · 客户端把请求发过来了 → 它没校验服务端证书，pinning 形同虚设
- *   · 客户端握手阶段就断开（unknown_ca / bad certificate）→ 它校验了证书
- *
- * 证书里的 SAN 同时包含 127.0.0.1、192.168.0.100、localhost、camstream.local，
- * 所以不论客户端连回环、连局域网 IP、还是走域名，证书名都对得上，
- * 报错只可能来自「不信任这张 CA」或「指纹不匹配」，不会因为名字不符而误判。
+ *  2. VPN 劫持：把去往「目标 IP:端口」的流量拉进 tun，自己当服务端跟客户端握手。
+ *     适合客户端在别的设备上——本机只是被冒充的服务端。
  */
-public class MainActivity extends Activity {
+public class MainActivity extends Activity implements Logx.Sink {
 
-    private static final String PKCS12 = "server.p12";
-    private static final String PKCS12_PASS = "certprobe";
+    private static final int REQ_VPN = 0x7A01;
 
-    private final Handler ui = new Handler(Looper.getMainLooper());
-    private final StringBuilder logBuf = new StringBuilder();
-
-    private TextView status;
     private TextView logView;
-    private EditText portBox;
-    private Button toggle;
+    private EditText ipBox, portBox;
+    private Button btnLocal, btnVpn, btnStop;
+    private TextView status;
 
-    private volatile boolean running;
-    private ServerSocket server;
-    private Thread acceptThread;
-    private String certSha256 = "";
-    private int accepted, rejected, requests;
+    private ServerThread local;
 
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        Logx.init(this);
         setContentView(buildUi());
-        certSha256 = computeCertFingerprint();
-        append("证书指纹（SHA-256）\n" + certSha256);
-        append("对照真服务的指纹（camctl fingerpoint 或 APP 里显示的那串），不一样才说明这台在冒充。");
+        Logx.addSink(this);
+        Logx.dump();
+        Logx.i("证书指纹（SHA-256）\n" + fingerprint());
         refreshStatus();
+    }
+
+    @Override
+    protected void onDestroy() {
+        Logx.removeSink(this);
+        if (local != null) local.halt();
+        super.onDestroy();
     }
 
     /* ------------------------------------------------------------------ UI */
@@ -95,101 +87,101 @@ public class MainActivity extends Activity {
         title.setText("CertProbe · 证书注入测试端");
         title.setTextColor(Color.parseColor("#e8eaed"));
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19);
-        title.setGravity(Gravity.START);
         root.addView(title);
 
         TextView hint = new TextView(this);
-        hint.setText("本机起一个用自签证书的假服务端。客户端若把请求发过来，说明它没校验服务端证书；"
-                + "若在握手阶段就断开，说明它校验了。\n"
-                + "测完把 CA（ca.pem）装进系统信任链，可以再测一遍「信任了 CA 之后 pinning 还挡不挡得住」。");
+        hint.setText("假服务端：本机起自签 HTTPS，看客户端敢不敢连。\n"
+                + "VPN 劫持：把去目标 IP 的流量拉进 tun，自己当服务端握手。\n"
+                + "客户端把请求发过来 = 没校验证书；握手就断 = 校验生效。");
         hint.setTextColor(Color.parseColor("#9aa0a6"));
         hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         hint.setPadding(0, dp(6), 0, dp(10));
         root.addView(hint);
 
+        ipBox = addRow(root, "目标 IP", "192.168.0.100");
+        portBox = addRow(root, "端口", "12569");
+
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(6), 0, dp(6));
 
-        TextView lbl = new TextView(this);
-        lbl.setText("端口");
-        lbl.setTextColor(Color.parseColor("#e8eaed"));
-        row.addView(lbl);
-
-        portBox = new EditText(this);
-        portBox.setText("12569");
-        portBox.setTextColor(Color.parseColor("#e8eaed"));
-        portBox.setHintTextColor(Color.parseColor("#5f6368"));
-        portBox.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        lp.leftMargin = dp(8);
-        row.addView(portBox, lp);
-
-        toggle = new Button(this);
-        toggle.setText("开始监听");
-        toggle.setOnClickListener(new View.OnClickListener() {
+        btnLocal = new Button(this);
+        btnLocal.setText("假服务端");
+        btnLocal.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
-                if (running) stopServer();
-                else startServer();
+                if (local != null) { local.halt(); local = null; btnLocal.setText("假服务端"); }
+                else startLocal();
             }
         });
-        row.addView(toggle);
+        row.addView(btnLocal);
+
+        btnVpn = new Button(this);
+        btnVpn.setText("VPN 劫持");
+        btnVpn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { startVpn(); }
+        });
+        row.addView(btnVpn);
+
+        btnStop = new Button(this);
+        btnStop.setText("全部停止");
+        btnStop.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                if (local != null) { local.halt(); local = null; btnLocal.setText("假服务端"); }
+                stopService(new Intent(MainActivity.this, MitmVpnService.class));
+                Logx.i("已全部停止");
+                refreshStatus();
+            }
+        });
+        row.addView(btnStop);
         root.addView(row);
 
         LinearLayout row2 = new LinearLayout(this);
         row2.setOrientation(LinearLayout.HORIZONTAL);
-        row2.setPadding(0, dp(8), 0, dp(8));
 
-        Button export = new Button(this);
-        export.setText("导出 CA");
-        export.setOnClickListener(new View.OnClickListener() {
+        Button ca = new Button(this);
+        ca.setText("导出 CA");
+        ca.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { exportCa(); }
         });
-        row2.addView(export);
+        row2.addView(ca);
 
-        Button clear = new Button(this);
-        clear.setText("清空日志");
-        clear.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                logBuf.setLength(0);
-                logView.setText("");
-                accepted = rejected = requests = 0;
-                refreshStatus();
-            }
+        Button clr = new Button(this);
+        clr.setText("清日志");
+        clr.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { logView.setText(""); }
         });
-        row2.addView(clear);
+        row2.addView(clr);
 
-        Button copy = new Button(this);
-        copy.setText("复制日志");
-        copy.setOnClickListener(new View.OnClickListener() {
+        Button cp = new Button(this);
+        cp.setText("复制");
+        cp.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 try {
                     android.content.ClipboardManager cm = (android.content.ClipboardManager)
-                            getSystemService(Context.CLIPBOARD_SERVICE);
-                    cm.setPrimaryClip(android.content.ClipData.newPlainText("certprobe", logBuf.toString()));
-                    Toast.makeText(MainActivity.this, "已复制 " + logBuf.length() + " 字符",
-                            Toast.LENGTH_SHORT).show();
+                            getSystemService(CLIPBOARD_SERVICE);
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("certprobe",
+                            logView.getText().toString()));
+                    Toast.makeText(MainActivity.this, "已复制", Toast.LENGTH_SHORT).show();
                 } catch (Throwable t) {
-                    Toast.makeText(MainActivity.this, "复制失败：" + t, Toast.LENGTH_SHORT).show();
+                    Toast.makeText(MainActivity.this, "复制失败", Toast.LENGTH_SHORT).show();
                 }
             }
         });
-        row2.addView(copy);
+        row2.addView(cp);
         root.addView(row2);
 
         status = new TextView(this);
         status.setTextColor(Color.parseColor("#c8d0da"));
         status.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        status.setPadding(0, 0, 0, dp(8));
         root.addView(status);
 
         ScrollView sv = new ScrollView(this);
         logView = new TextView(this);
         logView.setTextColor(Color.parseColor("#a8c7fa"));
         logView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        logView.setTypeface(android.graphics.Typeface.MONOSPACE);
+        logView.setTypeface(Typeface.MONOSPACE);
         logView.setMovementMethod(new ScrollingMovementMethod());
+        logView.setPadding(0, dp(6), 0, 0);
         sv.addView(logView);
         root.addView(sv, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
@@ -197,156 +189,158 @@ public class MainActivity extends Activity {
         return root;
     }
 
+    private EditText addRow(LinearLayout root, String label, String def) {
+        LinearLayout r = new LinearLayout(this);
+        r.setOrientation(LinearLayout.HORIZONTAL);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        TextView t = new TextView(this);
+        t.setText(label);
+        t.setTextColor(Color.parseColor("#e8eaed"));
+        t.setWidth(dp(70));
+        r.addView(t);
+        EditText e = new EditText(this);
+        e.setText(def);
+        e.setTextColor(Color.parseColor("#e8eaed"));
+        e.setInputType(android.text.InputType.TYPE_CLASS_TEXT);
+        r.addView(e, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        root.addView(r);
+        return e;
+    }
+
     private int dp(int v) {
         return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v,
                 getResources().getDisplayMetrics());
     }
 
-    /* -------------------------------------------------------------- server */
+    /* ------------------------------------------------------------- 假服务端 */
 
-    private void startServer() {
-        int port;
+    private void startLocal() {
+        int port = port();
+        if (port <= 0) return;
+        local = new ServerThread(port);
+        local.start();
+        btnLocal.setText("停止假服务端");
+    }
+
+    private int port() {
         try {
-            port = Integer.parseInt(portBox.getText().toString().trim());
+            return Integer.parseInt(portBox.getText().toString().trim());
         } catch (Throwable t) {
             Toast.makeText(this, "端口不对", Toast.LENGTH_SHORT).show();
+            return -1;
+        }
+    }
+
+    private class ServerThread extends Thread {
+        private final int port;
+        private SSLServerSocket ss;
+        private volatile boolean run = true;
+
+        ServerThread(int port) { this.port = port; }
+
+        @Override public void run() {
+            try {
+                SSLContext sc = Ssl.factory();
+                if (sc == null) { Logx.e("证书装配失败：" + Ssl.error()); return; }
+                ss = (SSLServerSocket) sc.getServerSocketFactory().createServerSocket();
+                ss.setReuseAddress(true);
+                ss.bind(new InetSocketAddress(port), 16);
+                Logx.i("假服务端监听 " + port);
+                while (run) {
+                    final SSLSocket s = (SSLSocket) ss.accept();
+                    Thread t = new Thread(new Runnable() {
+                        @Override public void run() { serve(s); }
+                    });
+                    t.setDaemon(true);
+                    t.start();
+                }
+            } catch (Throwable t) {
+                if (run) Logx.e("假服务端出错：" + t);
+            }
+        }
+
+        private void serve(SSLSocket s) {
+            String from = String.valueOf(s.getInetAddress());
+            try {
+                s.setSoTimeout(6000);
+                s.startHandshake();
+                Logx.ok("[" + from + "] 握手成功（" + s.getSession().getProtocol()
+                        + "）→ 接受了这张证书");
+                InputStream in = s.getInputStream();
+                byte[] buf = new byte[4096];
+                int n = in.read(buf);
+                if (n > 0) {
+                    String head = new String(buf, 0, n, "UTF-8");
+                    Logx.ok("[" + from + "] 收到：" + head.split("\r\n")[0]);
+                    String json = "{\"ok\":true,\"name\":\"CertProbe-LOCAL\",\"probe\":true}";
+                    byte[] body = json.getBytes("UTF-8");
+                    OutputStream out = s.getOutputStream();
+                    out.write(("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                            + "Content-Length: " + body.length + "\r\nConnection: close\r\n\r\n")
+                            .getBytes("UTF-8"));
+                    out.write(body);
+                    out.flush();
+                }
+            } catch (Throwable t) {
+                String m = String.valueOf(t.getMessage());
+                String low = m.toLowerCase(Locale.ROOT);
+                String verdict = (low.contains("unknown_ca") || low.contains("certificate")
+                        || low.contains("alert")) ? "客户端拒绝了这张证书（校验生效）" : "握手未完成";
+                Logx.w("[" + from + "] 握手失败 → " + verdict + "\n    "
+                        + t.getClass().getSimpleName() + ": " + m);
+            } finally {
+                try { s.close(); } catch (Throwable ignored) {}
+            }
+        }
+
+        void halt() {
+            run = false;
+            try { if (ss != null) ss.close(); } catch (Throwable ignored) {}
+            Logx.i("假服务端已停");
+        }
+    }
+
+    /* --------------------------------------------------------------- VPN */
+
+    private void startVpn() {
+        String ip = ipBox.getText().toString().trim();
+        if (ip.length() == 0) {
+            Toast.makeText(this, "先填目标 IP", Toast.LENGTH_SHORT).show();
             return;
         }
-        try {
-            SSLContext sc = buildSslContext();
-            final SSLServerSocket ss = (SSLServerSocket)
-                    sc.getServerSocketFactory().createServerSocket();
-            ss.setReuseAddress(true);
-            ss.bind(new InetSocketAddress(port), 16);
-            server = ss;
-            running = true;
-            toggle.setText("停止监听");
-            append("开始监听 " + port + "  （本机 " + localIp() + "）");
-            refreshStatus();
+        int port = port();
+        if (port <= 0) return;
 
-            acceptThread = new Thread(new Runnable() {
-                @Override public void run() {
-                    while (running) {
-                        Socket s = null;
-                        try {
-                            s = ss.accept();
-                            final Socket client = s;
-                            Thread t = new Thread(new Runnable() {
-                                @Override public void run() { handle(client); }
-                            });
-                            t.setDaemon(true);
-                            t.start();
-                        } catch (Throwable e) {
-                            if (running) append("accept 出错：" + e);
-                            break;
-                        }
-                    }
-                }
-            });
-            acceptThread.setDaemon(true);
-            acceptThread.start();
-        } catch (Throwable t) {
-            append("启动失败：" + t);
-            Toast.makeText(this, "启动失败：" + t, Toast.LENGTH_LONG).show();
+        Intent prep = VpnService.prepare(this);
+        if (prep != null) {
+            startActivityForResult(prep, REQ_VPN);
+            return;
         }
+        launchVpn(ip, port);
     }
 
-    private void stopServer() {
-        running = false;
-        try { if (server != null) server.close(); } catch (Throwable ignored) {}
-        server = null;
-        toggle.setText("开始监听");
-        append("已停止监听");
-        refreshStatus();
-    }
-
-    private SSLContext buildSslContext() throws Exception {
-        KeyStore ks = KeyStore.getInstance("PKCS12");
-        InputStream in = getAssets().open(PKCS12);
-        try {
-            ks.load(in, PKCS12_PASS.toCharArray());
-        } finally {
-            try { in.close(); } catch (Throwable ignored) {}
-        }
-        KeyManagerFactory kmf = KeyManagerFactory.getInstance(
-                KeyManagerFactory.getDefaultAlgorithm());
-        kmf.init(ks, PKCS12_PASS.toCharArray());
-        SSLContext sc = SSLContext.getInstance("TLS");
-        sc.init(kmf.getKeyManagers(), null, null);
-        return sc;
-    }
-
-    /** 一个连接的全过程：握手成功说明客户端信了这张证书 */
-    private void handle(Socket raw) {
-        String from = String.valueOf(raw.getInetAddress());
-        String proto = "?";
-        try {
-            raw.setSoTimeout(6000);
-            if (raw instanceof SSLSocket) {
-                SSLSocket s = (SSLSocket) raw;
-                s.startHandshake();          // 客户端拒绝证书时这里是会抛的
-                proto = s.getSession().getProtocol();
-                accepted++;
-                append("[" + from + "] 握手成功（" + proto + "）→ 客户端接受了这张证书");
-                refreshStatus();
-                readAndReply(s, from, proto);
+    @Override
+    protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (req == REQ_VPN) {
+            if (res == RESULT_OK) {
+                launchVpn(ipBox.getText().toString().trim(), port());
             } else {
-                readAndReply(raw, from, proto);
+                Logx.e("用户拒绝了 VPN 授权");
             }
-        } catch (Throwable e) {
-            rejected++;
-            String msg = String.valueOf(e.getMessage());
-            String verdict = msg.toLowerCase(Locale.ROOT).contains("unknown_ca")
-                    || msg.toLowerCase(Locale.ROOT).contains("bad_certificate")
-                    || msg.toLowerCase(Locale.ROOT).contains("certificate")
-                    ? "客户端拒绝了这张证书（校验生效）"
-                    : "握手未完成";
-            append("[" + from + "] 握手失败 → " + verdict + "\n    " + e.getClass().getSimpleName()
-                    + ": " + msg);
-            refreshStatus();
-        } finally {
-            try { raw.close(); } catch (Throwable ignored) {}
         }
     }
 
-    private void readAndReply(Socket s, String from, String proto) {
-        try {
-            InputStream in = s.getInputStream();
-            byte[] buf = new byte[4096];
-            int n = in.read(buf);
-            if (n <= 0) {
-                append("[" + from + "] 握手通过但没发请求就断开（客户端可能只做了连通性探测）");
-                return;
-            }
-            requests++;
-            String head = new String(buf, 0, n, "UTF-8");
-            String first = head.split("\r\n")[0];
-            String ua = "";
-            for (String line : head.split("\r\n")) {
-                if (line.toLowerCase(Locale.ROOT).startsWith("user-agent:")) ua = line.trim();
-            }
-            append("[" + from + "] " + proto + " 收到请求 → " + first
-                    + (ua.isEmpty() ? "" : "\n    " + ua));
-            append("    判定：请求已经到达伪造服务端，这条链路上没有证书校验");
-            refreshStatus();
-
-            String json = "{\"ok\":true,\"name\":\"CertProbe-FORGED\",\"ip\":\"10.9.9.9\","
-                    + "\"port\":12569,\"version\":\"forged\",\"probe\":true}";
-            byte[] body = json.getBytes("UTF-8");
-            OutputStream out = s.getOutputStream();
-            String resp = "HTTP/1.1 200 OK\r\n"
-                    + "Content-Type: application/json\r\n"
-                    + "Content-Length: " + body.length + "\r\n"
-                    + "Connection: close\r\n\r\n";
-            out.write(resp.getBytes("UTF-8"));
-            out.write(body);
-            out.flush();
-        } catch (Throwable e) {
-            append("[" + from + "] 读请求出错：" + e);
-        }
+    private void launchVpn(String ip, int port) {
+        Intent i = new Intent(this, MitmVpnService.class);
+        i.putExtra(MitmVpnService.EXTRA_IP, ip);
+        i.putExtra(MitmVpnService.EXTRA_PORT, port);
+        startService(i);
+        Logx.i("已请求 VPN 劫持 " + ip + ":" + port + "，日志在下面继续");
     }
 
-    /* ------------------------------------------------------------- helpers */
+    /* ------------------------------------------------------------- 杂项 */
 
     private void exportCa() {
         try {
@@ -360,23 +354,21 @@ public class MainActivity extends Activity {
             while ((n = in.read(b)) > 0) fo.write(b, 0, n);
             fo.close();
             in.close();
-            append("CA 已导出：" + out.getAbsolutePath());
-            Toast.makeText(this, "CA 已导出到 " + out.getAbsolutePath(), Toast.LENGTH_LONG).show();
+            Logx.ok("CA 已导出：" + out.getAbsolutePath());
+            Toast.makeText(this, "已导出到 " + out.getAbsolutePath(), Toast.LENGTH_LONG).show();
         } catch (Throwable t) {
-            append("导出 CA 失败：" + t);
-            Toast.makeText(this, "导出失败：" + t, Toast.LENGTH_LONG).show();
+            Logx.e("导出 CA 失败：" + t);
         }
     }
 
-    private String computeCertFingerprint() {
+    private String fingerprint() {
         try {
             KeyStore ks = KeyStore.getInstance("PKCS12");
-            InputStream in = getAssets().open(PKCS12);
-            try { ks.load(in, PKCS12_PASS.toCharArray()); }
+            InputStream in = getAssets().open("server.p12");
+            try { ks.load(in, "certprobe".toCharArray()); }
             finally { try { in.close(); } catch (Throwable ignored) {} }
             Certificate c = ks.getCertificate(ks.aliases().nextElement());
-            MessageDigest md = MessageDigest.getInstance("SHA-256");
-            byte[] d = md.digest(c.getEncoded());
+            byte[] d = MessageDigest.getInstance("SHA-256").digest(c.getEncoded());
             StringBuilder sb = new StringBuilder();
             for (byte x : d) sb.append(String.format("%02x", x));
             return sb.toString();
@@ -399,28 +391,19 @@ public class MainActivity extends Activity {
     }
 
     private void refreshStatus() {
-        ui.post(new Runnable() {
-            @Override public void run() {
-                status.setText("监听：" + (running ? "开" : "关")
-                        + "   接受 " + accepted + "   拒绝 " + rejected + "   请求 " + requests);
-            }
-        });
-    }
-
-    private void append(final String line) {
-        ui.post(new Runnable() {
-            @Override public void run() {
-                String ts = new SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date());
-                logBuf.append(ts).append("  ").append(line).append('\n');
-                if (logBuf.length() > 40000) logBuf.delete(0, logBuf.length() - 40000);
-                logView.setText(logBuf);
-            }
-        });
+        status.setText("本机 " + localIp() + "   VPN "
+                + (MitmVpnService.inst != null ? "运行中" : "未启动"));
     }
 
     @Override
-    protected void onDestroy() {
-        stopServer();
-        super.onDestroy();
+    public void onLine(final String line) {
+        runOnUiThread(new Runnable() {
+            @Override public void run() {
+                logView.append(line + "\n");
+                int cut = logView.getText().length() - 20000;
+                if (cut > 0) logView.setText(logView.getText().subSequence(cut,
+                        logView.getText().length()));
+            }
+        });
     }
 }

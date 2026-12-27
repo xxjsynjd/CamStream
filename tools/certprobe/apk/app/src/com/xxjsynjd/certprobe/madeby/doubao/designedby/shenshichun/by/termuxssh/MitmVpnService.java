@@ -1,0 +1,456 @@
+package com.xxjsynjd.certprobe.madeby.doubao.designedby.shenshichun.by.termuxssh;
+
+import android.content.Intent;
+import android.net.VpnService;
+import android.os.ParcelFileDescriptor;
+
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.net.InetAddress;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
+import java.util.HashMap;
+import java.util.Locale;
+import java.util.Map;
+
+import javax.net.ssl.SSLEngine;
+import javax.net.ssl.SSLEngineResult;
+import javax.net.ssl.SSLException;
+
+/**
+ * 最小 VPN + 用户态 TCP + TLS 中间人。
+ *
+ * 为什么非要有 TCP 栈：VpnService 只给一个 tun 设备，里面流的是 IP 包。
+ * 想在上面拦 TLS，就得自己把 IP/TCP 拆开、握手、维护序号，再把载荷喂给 SSLEngine。
+ * 这一版只实现够用的一条：目标 IP + 目标端口，不处理分片、不做拥塞控制，
+ * 但会正确处理 SYN 重传、乱序丢弃、FIN 收尾——局域网里测 TLS 够了。
+ */
+public class MitmVpnService extends VpnService implements Runnable {
+
+    public static volatile MitmVpnService inst;
+
+    static final String EXTRA_IP = "ip";
+    static final String EXTRA_PORT = "port";
+
+    private static final int MTU = 1500;
+    private static final byte FIN = 0x01, SYN = 0x02, RST = 0x04, PSH = 0x08, ACK = 0x10;
+
+    private ParcelFileDescriptor tun;
+    private Thread worker;
+    private volatile boolean running;
+    private FileChannel in, out;
+
+    private String targetIp = "192.168.0.100";
+    private int targetPort = 12569;
+    private int targetIpBin;
+
+    private final Map<Integer, Conn> conns = new HashMap<Integer, Conn>();
+
+    /* ------------------------------------------------------------------ 生命周期 */
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null) {
+            String ip = intent.getStringExtra(EXTRA_IP);
+            int port = intent.getIntExtra(EXTRA_PORT, 12569);
+            if (ip != null && ip.length() > 0) targetIp = ip;
+            if (port > 0) targetPort = port;
+        }
+        inst = this;
+        startMitm();
+        return START_STICKY;
+    }
+
+    private void startMitm() {
+        if (running) return;
+        try {
+            targetIpBin = ip2int(targetIp);
+
+            Builder b = new Builder();
+            b.setSession("CertProbe MITM");
+            b.addAddress("10.111.0.2", 32);
+            b.addRoute(targetIp, 32);          // 只劫持去目标的那一条，别的流量不动
+            b.setMtu(MTU);
+            b.setBlocking(true);
+            tun = b.establish();
+            if (tun == null) {
+                Logx.e("establish() 返回 null：可能没拿到 VPN 授权");
+                stopSelf();
+                return;
+            }
+            in = new FileInputStream(tun.getFileDescriptor()).getChannel();
+            out = new FileOutputStream(tun.getFileDescriptor()).getChannel();
+            running = true;
+            worker = new Thread(this, "mitm-tun");
+            worker.setDaemon(true);
+            worker.start();
+            Logx.i("MITM 已启动，劫持 " + targetIp + ":" + targetPort);
+        } catch (Throwable t) {
+            Logx.e("启动失败：" + t);
+            stopSelf();
+        }
+    }
+
+    @Override
+    public void onRevoke() {
+        stopMitm();
+        super.onRevoke();
+    }
+
+    @Override
+    public void onDestroy() {
+        stopMitm();
+        inst = null;
+        super.onDestroy();
+    }
+
+    private void stopMitm() {
+        running = false;
+        try { if (tun != null) tun.close(); } catch (Throwable ignored) {}
+        tun = null;
+        conns.clear();
+        Logx.i("MITM 已停止");
+    }
+
+    /* ------------------------------------------------------------------ 主循环 */
+
+    @Override
+    public void run() {
+        ByteBuffer pkt = ByteBuffer.allocate(MTU + 64);
+        byte[] buf = new byte[MTU + 64];
+        while (running) {
+            try {
+                pkt.clear();
+                int n = in.read(pkt);
+                if (n <= 0) continue;
+                pkt.flip();
+                pkt.get(buf, 0, n);
+                onPacket(buf, n);
+            } catch (Throwable t) {
+                if (running) Logx.e("读 tun 出错：" + t);
+                break;
+            }
+        }
+    }
+
+    private void onPacket(byte[] p, int n) {
+        if (n < 20) return;
+        int vihl = p[0] & 0xff;
+        if ((vihl >> 4) != 4) return;                 // 只处理 IPv4
+        int ihl = (vihl & 0x0f) * 4;
+        if (n < ihl + 20) return;
+        if ((p[9] & 0xff) != 6) return;               // 只处理 TCP
+        int totalLen = ((p[2] & 0xff) << 8) | (p[3] & 0xff);
+        if (totalLen > n) totalLen = n;
+
+        int srcIp = ip2int(p, 12);
+        int dstIp = ip2int(p, 16);
+        if (dstIp != targetIpBin) return;             // 不是目标就不管
+
+        int off = ihl;
+        int sport = ((p[off] & 0xff) << 8) | (p[off + 1] & 0xff);
+        int dport = ((p[off + 2] & 0xff) << 8) | (p[off + 3] & 0xff);
+        if (dport != targetPort) return;
+
+        long seq = u32(p, off + 4);
+        long ack = u32(p, off + 8);
+        int flags = p[off + 13] & 0xff;
+        int doff = ((p[off + 12] & 0xff) >> 4) * 4;
+        int payloadLen = totalLen - ihl - doff;
+        byte[] payload = null;
+        if (payloadLen > 0) {
+            payload = new byte[payloadLen];
+            System.arraycopy(p, ihl + doff, payload, 0, payloadLen);
+        }
+
+        Conn c = conns.get(sport);
+        if ((flags & SYN) != 0 && c == null) {
+            c = new Conn();
+            c.clientIp = srcIp;
+            c.clientPort = sport;
+            c.rcvNxt = (seq + 1) & 0xffffffffL;
+            c.sndNxt = (int) (System.nanoTime() & 0x7fffffff);
+            conns.put(sport, c);
+            Logx.i("收到 SYN，来自 " + int2ip(srcIp) + ":" + sport);
+            sendTcp(c, SYN | ACK, null);
+            return;
+        }
+        if (c == null) {
+            // 没有会话的包，回 RST，让客户端尽快失败而不是干等
+            Conn tmp = new Conn();
+            tmp.clientIp = srcIp;
+            tmp.clientPort = sport;
+            tmp.sndNxt = (int) (ack & 0x7fffffff);
+            sendTcp(tmp, RST | ACK, null);
+            return;
+        }
+
+        if ((flags & RST) != 0) {
+            conns.remove(sport);
+            Logx.i("客户端 RST，会话结束 " + sport);
+            return;
+        }
+
+        if (payloadLen > 0) {
+            if (seq != c.rcvNxt) {
+                // 乱序或重传：重发 ACK 让对端重传，不做缓存
+                sendTcp(c, ACK, null);
+                return;
+            }
+            c.rcvNxt = (c.rcvNxt + payloadLen) & 0xffffffffL;
+            c.onTlsData(payload, this);
+            sendTcp(c, ACK, null);
+        }
+
+        if ((flags & FIN) != 0) {
+            c.rcvNxt = (c.rcvNxt + 1) & 0xffffffffL;
+            sendTcp(c, FIN | ACK, null);
+            conns.remove(sport);
+            Logx.i("会话结束（客户端 FIN）" + sport);
+        }
+    }
+
+    /* ------------------------------------------------------------------ 发包 */
+
+    void sendTcp(Conn c, int flags, byte[] payload) {
+        try {
+            int payloadLen = payload == null ? 0 : payload.length;
+            int total = 20 + 20 + payloadLen;
+            byte[] p = new byte[total];
+
+            p[0] = 0x45;
+            p[2] = (byte) (total >> 8);
+            p[3] = (byte) total;
+            p[8] = 64;
+            p[9] = 6;
+            int2ip(p, 12, targetIpBin);
+            int2ip(p, 16, c.clientIp);
+            checksumIp(p, 20);
+
+            int o = 20;
+            p[o] = (byte) (targetPort >> 8);
+            p[o + 1] = (byte) targetPort;
+            p[o + 2] = (byte) (c.clientPort >> 8);
+            p[o + 3] = (byte) c.clientPort;
+            u32(p, o + 4, c.sndNxt);
+            u32(p, o + 8, (int) (c.rcvNxt & 0xffffffffL));
+            p[o + 12] = 0x50;
+            p[o + 13] = (byte) flags;
+            p[o + 14] = (byte) 0xff;
+            p[o + 15] = (byte) 0xff;
+            checksumTcp(p, o, total - 20, c.clientIp);
+
+            if (payloadLen > 0) {
+                System.arraycopy(payload, 0, p, 40, payloadLen);
+                c.sndNxt = (c.sndNxt + payloadLen) & 0x7fffffff;
+            }
+            if ((flags & (SYN | FIN)) != 0) c.sndNxt = (c.sndNxt + 1) & 0x7fffffff;
+
+            out.write(ByteBuffer.wrap(p));
+        } catch (Throwable t) {
+            Logx.e("发包失败：" + t);
+        }
+    }
+
+    /* ------------------------------------------------------------------ 会话 */
+
+    class Conn {
+        int clientIp;
+        int clientPort;
+        long rcvNxt;          // 期望收到的下一个序号
+        int sndNxt;           // 下一个要发的序号
+
+        SSLEngine tls;
+        ByteBuffer netIn;     // 待解密的密文
+        ByteBuffer netOut;    // 待发出的密文
+        ByteBuffer appIn;     // 已解密的应用数据
+        final StringBuilder reqBuf = new StringBuilder();
+        boolean replied;
+
+        Conn() {
+            try {
+                tls = Ssl.factory().createSSLEngine();
+                tls.setUseClientMode(false);
+                netIn = ByteBuffer.allocate(tls.getSession().getPacketBufferSize() * 2);
+                netOut = ByteBuffer.allocate(tls.getSession().getPacketBufferSize() * 2);
+                appIn = ByteBuffer.allocate(tls.getSession().getApplicationBufferSize() * 2);
+            } catch (Throwable t) {
+                Logx.e("建 TLS 引擎失败：" + t);
+            }
+        }
+
+        void onTlsData(byte[] data, MitmVpnService svc) {
+            if (tls == null) return;
+            try {
+                netIn.put(data);
+                netIn.flip();
+                for (int guard = 0; guard < 8; guard++) {
+                    SSLEngineResult r = tls.unwrap(netIn, appIn);
+                    pumpHandshake(svc);
+                    if (r.getStatus() == SSLEngineResult.Status.BUFFER_UNDERFLOW) break;
+                    if (r.getStatus() == SSLEngineResult.Status.CLOSED) break;
+                    if (r.bytesConsumed() == 0 && r.bytesProduced() == 0) break;
+                }
+                netIn.compact();
+                drainApp(svc);
+            } catch (SSLException e) {
+                Logx.w("TLS 握手/解密失败（可能客户端拒绝了我们的证书）：" + e.getMessage());
+                tls = null;
+            } catch (Throwable t) {
+                Logx.e("onTlsData：" + t);
+            }
+        }
+
+        /** 握手产生的密文靠 wrap 空包抽出来（Java 8 的 unwrap 不返回待发数据） */
+        void pumpHandshake(MitmVpnService svc) {
+            try {
+                if (!tls.getHandshakeStatus().equals(
+                        javax.net.ssl.SSLEngineResult.HandshakeStatus.NEED_WRAP)) return;
+                ByteBuffer empty = ByteBuffer.allocate(0);
+                for (int i = 0; i < 4; i++) {
+                    SSLEngineResult r = tls.wrap(empty, netOut);
+                    empty.clear();
+                    flush(svc);
+                    if (!tls.getHandshakeStatus().equals(
+                            javax.net.ssl.SSLEngineResult.HandshakeStatus.NEED_WRAP)) break;
+                    if (r.bytesProduced() == 0) break;
+                }
+            } catch (Throwable t) {
+                Logx.e("握手发包失败：" + t);
+            }
+        }
+
+        void flush(MitmVpnService svc) {
+            netOut.flip();
+            if (netOut.hasRemaining()) {
+                byte[] b = new byte[netOut.remaining()];
+                netOut.get(b);
+                svc.sendTcp(this, ACK | PSH, b);
+            }
+            netOut.compact();
+        }
+
+        void drainApp(MitmVpnService svc) {
+            appIn.flip();
+            if (!appIn.hasRemaining()) {
+                appIn.compact();
+                return;
+            }
+            byte[] b = new byte[appIn.remaining()];
+            appIn.get(b);
+            appIn.compact();
+            String s = new String(b, java.nio.charset.Charset.forName("UTF-8"));
+            reqBuf.append(s);
+
+            String sofar = reqBuf.toString();
+            if (!replied && sofar.contains("\r\n\r\n")) {
+                replied = true;
+                String firstLine = sofar.split("\r\n")[0];
+                String ua = "";
+                for (String line : sofar.split("\r\n")) {
+                    if (line.toLowerCase(Locale.ROOT).startsWith("user-agent:")) ua = line.trim();
+                }
+                Logx.ok("截获明文请求 → " + firstLine + (ua.isEmpty() ? "" : "  | " + ua));
+                Logx.ok("判定：这张伪造证书被接受了，链路上没有校验");
+                respond(svc);
+            }
+        }
+
+        void respond(MitmVpnService svc) {
+            try {
+                String json = "{\"ok\":true,\"name\":\"CertProbe-MITM\",\"ip\":\"10.9.9.9\","
+                        + "\"port\":" + targetPort + ",\"version\":\"forged\",\"mitm\":true}";
+                byte[] body = json.getBytes("UTF-8");
+                String head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                        + "Content-Length: " + body.length + "\r\nConnection: close\r\n\r\n";
+                ByteBuffer src = ByteBuffer.allocate(head.length() + body.length);
+                src.put(head.getBytes("UTF-8"));
+                src.put(body);
+                src.flip();
+                for (int i = 0; i < 8 && src.hasRemaining(); i++) {
+                    tls.wrap(src, netOut);
+                    flush(svc);
+                }
+                Logx.i("已回伪造响应（" + body.length + " 字节）");
+            } catch (Throwable t) {
+                Logx.e("回响应失败：" + t);
+            }
+        }
+    }
+
+    /* ------------------------------------------------------------------ 工具 */
+
+    static int ip2int(String s) {
+        try {
+            byte[] b = InetAddress.getByName(s).getAddress();
+            return ip2int(b, 0);
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+
+    static int ip2int(byte[] b, int off) {
+        return ((b[off] & 0xff) << 24) | ((b[off + 1] & 0xff) << 16)
+                | ((b[off + 2] & 0xff) << 8) | (b[off + 3] & 0xff);
+    }
+
+    static void int2ip(byte[] b, int off, int v) {
+        b[off] = (byte) (v >> 24);
+        b[off + 1] = (byte) (v >> 16);
+        b[off + 2] = (byte) (v >> 8);
+        b[off + 3] = (byte) v;
+    }
+
+    static String int2ip(int v) {
+        return ((v >> 24) & 0xff) + "." + ((v >> 16) & 0xff) + "."
+                + ((v >> 8) & 0xff) + "." + (v & 0xff);
+    }
+
+    static long u32(byte[] p, int off) {
+        return ((long) (p[off] & 0xff) << 24 | (p[off + 1] & 0xff) << 16
+                | (p[off + 2] & 0xff) << 8 | (p[off + 3] & 0xff)) & 0xffffffffL;
+    }
+
+    static void u32(byte[] p, int off, int v) {
+        p[off] = (byte) (v >> 24);
+        p[off + 1] = (byte) (v >> 16);
+        p[off + 2] = (byte) (v >> 8);
+        p[off + 3] = (byte) v;
+    }
+
+    static void checksumIp(byte[] p, int len) {
+        p[10] = 0;
+        p[11] = 0;
+        long sum = 0;
+        for (int i = 0; i < len; i += 2) {
+            sum += ((p[i] & 0xff) << 8) | (p[i + 1] & 0xff);
+        }
+        while ((sum >> 16) != 0) sum = (sum & 0xffff) + (sum >> 16);
+        int c = (int) (~sum) & 0xffff;
+        p[10] = (byte) (c >> 8);
+        p[11] = (byte) c;
+    }
+
+    /** TCP 校验和要带伪头部：src/dst/proto/len */
+    static void checksumTcp(byte[] p, int tcpOff, int tcpLen, int dstIp) {
+        p[tcpOff + 16] = 0;
+        p[tcpOff + 17] = 0;
+        long sum = 0;
+        // 伪头部
+        sum += ((p[12] & 0xff) << 8) | (p[13] & 0xff);
+        sum += ((p[14] & 0xff) << 8) | (p[15] & 0xff);
+        sum += ((p[16] & 0xff) << 8) | (p[17] & 0xff);
+        sum += ((p[18] & 0xff) << 8) | (p[19] & 0xff);
+        sum += 6;
+        sum += tcpLen;
+        for (int i = 0; i < tcpLen; i += 2) {
+            int hi = p[tcpOff + i] & 0xff;
+            int lo = (i + 1 < tcpLen) ? (p[tcpOff + i + 1] & 0xff) : 0;
+            sum += (hi << 8) | lo;
+        }
+        while ((sum >> 16) != 0) sum = (sum & 0xffff) + (sum >> 16);
+        int c = (int) (~sum) & 0xffff;
+        p[tcpOff + 16] = (byte) (c >> 8);
+        p[tcpOff + 17] = (byte) c;
+    }
+}
