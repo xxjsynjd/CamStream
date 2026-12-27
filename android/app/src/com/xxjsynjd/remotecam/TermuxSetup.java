@@ -136,6 +136,36 @@ public final class TermuxSetup {
         }
     }
 
+    /* 通道失败的原因要分开报，别再一律甩「去开 allow-external-apps」——
+       没装 Termux、权限被拒、服务起不来、开了但没回执，这四种处置完全不同 */
+    public static final int DIAG_OK = 0;
+    public static final int DIAG_NOT_INSTALLED = 1;
+    public static final int DIAG_NO_PERM = 2;
+    public static final int DIAG_NO_SERVICE = 3;
+    public static final int DIAG_NO_REPLY = 4;
+
+    public static int diagnose(Context ctx) {
+        try {
+            ctx.getPackageManager().getPackageInfo(TERMUX_PKG, 0);
+        } catch (Throwable t) {
+            return DIAG_NOT_INSTALLED;
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= 23
+                    && ctx.checkSelfPermission(PERM_RUN)
+                            != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                return DIAG_NO_PERM;
+            }
+        } catch (Throwable ignored) {}
+        R r = run(ctx, "echo ComStream_OK", null, 6000);
+        if (r.reached && r.exitCode == 0 && r.stdout != null
+                && r.stdout.contains("ComStream_OK")) {
+            return DIAG_OK;
+        }
+        if (r.note != null && r.note.contains("起不来")) return DIAG_NO_SERVICE;
+        return DIAG_NO_REPLY;
+    }
+
     /** 探一下通道是否可用（拿到结果就算通） */
     public static boolean channelOk(Context ctx) {
         R r = run(ctx, "echo ComStream_OK", null, 6000);

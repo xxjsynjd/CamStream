@@ -1730,6 +1730,37 @@ public class MainActivity extends Activity {
     }
 
     /** 通道被拒：给手动改法 + ADB 命令 */
+    /** 按真实原因给下一步：没装 / 没授权 / 服务起不来 / 开了没回执 */
+    private void termuxDiagGuide(int diag) {
+        DiagLog.log("Termux 通道诊断=" + diag);
+        if (diag == TermuxSetup.DIAG_NOT_INSTALLED) {
+            Toast.makeText(this, L.t("termuxMissing"), Toast.LENGTH_LONG).show();
+            try {
+                Intent i = new Intent(Intent.ACTION_VIEW,
+                        Uri.parse("https://github.com/termux/termux-app/releases"));
+                startActivity(i);
+            } catch (Throwable ignored) {}
+            return;
+        }
+        if (diag == TermuxSetup.DIAG_NO_PERM) {
+            new ObsDialog(this)
+                    .setTitle(L.t("termuxNoPermTitle"))
+                    .setMessage(L.t("termuxNoPermBody"))
+                    .setPositiveButton(L.t("ok"), null)
+                    .show();
+            return;
+        }
+        if (diag == TermuxSetup.DIAG_NO_SERVICE) {
+            new ObsDialog(this)
+                    .setTitle(L.t("termuxNoSvcTitle"))
+                    .setMessage(L.t("termuxNoSvcBody"))
+                    .setPositiveButton(L.t("ok"), null)
+                    .show();
+            return;
+        }
+        termuxManualGuide();
+    }
+
     private void termuxManualGuide() {
         final String adb = "adb shell run-as com.termux sh -c \'mkdir -p ~/.termux; "
                 + "grep -q ^allow-external-apps ~/.termux/termux.properties || "
@@ -1873,12 +1904,13 @@ public class MainActivity extends Activity {
         Notify.progress(this, L.t("ntProgStep1"), -1);
         new Thread(new Runnable() {
             @Override public void run() {
-                /* 先探通道：不通说明 allow-external-apps 没开或 Termux 没跑，只能走手动/ADB */
-                if (!TermuxSetup.channelOk(MainActivity.this)) {
+                /* 先探通道，并且把失败原因分开：四种原因四种处置，不能一律让人去开 allow-external-apps */
+                final int diag = TermuxSetup.diagnose(MainActivity.this);
+                if (diag != TermuxSetup.DIAG_OK) {
                     runOnUiThread(new Runnable() {
                         @Override public void run() {
                             Notify.progressEnd(MainActivity.this);
-                            termuxManualGuide();
+                            termuxDiagGuide(diag);
                         }
                     });
                     return;
