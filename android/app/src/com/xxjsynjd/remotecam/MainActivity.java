@@ -181,16 +181,39 @@ public class MainActivity extends Activity {
             @Override
             public void onClick(View v) {
                 if (CameraServerService.running) {
-                    Intent i = new Intent(MainActivity.this, CameraServerService.class);
-                    i.setAction("stop");
-                    startService(i);
-                    updateUi();
+                    if (cfg.confirmStop()) {
+                        new ObsDialog(MainActivity.this)
+                                .setTitle(L.t("stopAskTitle"))
+                                .setMessage(L.t("stopAskBody"))
+                                .setPositiveButton(L.t("ok"), new android.content.DialogInterface.OnClickListener() {
+                                    @Override public void onClick(android.content.DialogInterface d, int w) {
+                                        stopCamService();
+                                    }
+                                })
+                                .setNegativeButton(L.t("cancel"), null)
+                                .show();
+                        return;
+                    }
+                    stopCamService();
                 } else {
                     if (!CameraServerService.hasCameraPermission(MainActivity.this)) {
                         /* 先 Toast 说明用途，紧接着弹系统权限框（渠道要求申请前同步告知目的） */
                         PermAsk.ask(MainActivity.this,
                                 android.Manifest.permission.CAMERA,
                                 L.t("permCamBody"), REQ_PERM);
+                        return;
+                    }
+                    if (cfg.confirmStart()) {
+                        new ObsDialog(MainActivity.this)
+                                .setTitle(L.t("startAskTitle"))
+                                .setMessage(L.t("startAskBody"))
+                                .setPositiveButton(L.t("ok"), new android.content.DialogInterface.OnClickListener() {
+                                    @Override public void onClick(android.content.DialogInterface d, int w) {
+                                        startCamService();
+                                    }
+                                })
+                                .setNegativeButton(L.t("cancel"), null)
+                                .show();
                         return;
                     }
                     startCamService();
@@ -1028,6 +1051,30 @@ public class MainActivity extends Activity {
         /* 剩下的系统控件（按钮 / 勾选框 / 输入框）一次性换成 OBS 的样式 */
         PanelKit.themeAll(root, getResources().getDisplayMetrics().density);
         setContentView(sv);
+        autoCheckOnStart();
+    }
+
+    private void stopCamService() {
+        Intent i = new Intent(this, CameraServerService.class);
+        i.setAction("stop");
+        startService(i);
+        updateUi();
+    }
+
+    /** 启动时自动检查更新（静默：没新版就不吭声，只有真有新版才弹） */
+    private static long lastAutoCheckAt;
+
+    private void autoCheckOnStart() {
+        if (!cfg.autoCheck()) return;
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (lastAutoCheckAt != 0 && now - lastAutoCheckAt < 600000L) return;
+        lastAutoCheckAt = now;
+        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
+                new Runnable() {
+                    @Override public void run() {
+                        try { Updater.check(MainActivity.this, true); } catch (Throwable ignored) { }
+                    }
+                }, 4000);
     }
 
     private void startCamService() {
@@ -1600,6 +1647,7 @@ public class MainActivity extends Activity {
         page.addView(body, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
+        inSettings = true;
         PanelKit.themeAll(page, dp);
         setContentView(page);
         fillSettingsCat(settingsCat);
@@ -1619,6 +1667,8 @@ public class MainActivity extends Activity {
         if (idx == 0) fillGeneralPane(settingsContent);
         else if (idx == 1) fillStoragePane(settingsContent);
         else fillAboutPane(settingsContent);
+        /* 切类别时右栏是新建的控件，样式得补一遍，否则还是系统按钮模样 */
+        PanelKit.themeAll(settingsContent, dp);
     }
 
     /** 通用（照 OBS 的 General）：语言、界面样式 */
@@ -1633,31 +1683,50 @@ public class MainActivity extends Activity {
 
     private void fillGeneralPane(LinearLayout box) {
         final float dp = getResources().getDisplayMetrics().density;
-        int pad = (int) (dp * 16);
+        final int pad = (int) (dp * 16);
         final Config gcfg = new Config(this);
-        box.addView(PanelKit.sectionLabel(this, L.t("general")));
 
-        TextView langRow = new TextView(this);
-        langRow.setText(L.t("language") + "\n" + langLabel(gcfg.lang()));
-        langRow.setTextColor(PanelKit.TEXT);
-        langRow.setTextSize(13);
-        langRow.setLineSpacing(4, 1);
-        langRow.setPadding(0, (int) (dp * 8), 0, pad);
-        langRow.setClickable(true);
-        langRow.setBackground(PanelKit.roundBg(PanelKit.GREY6, 0, dp, 4));
-        langRow.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { pickLanguage(v); }
+        /* ---- 语言：OBS 的 Language，用同一套自绘 QComboBox ---- */
+        LinearLayout langRow = new LinearLayout(this);
+        langRow.setOrientation(LinearLayout.HORIZONTAL);
+        langRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        langRow.setPadding(0, (int) (dp * 8), 0, (int) (dp * 8));
+
+        TextView langLab = new TextView(this);
+        langLab.setText(L.t("language"));
+        langLab.setTextColor(PanelKit.TEXT);
+        langLab.setTextSize(13);
+        langRow.addView(langLab, new LinearLayout.LayoutParams((int) (dp * 96),
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        String[] langItems = new String[L.CODES.length + 1];
+        langItems[0] = L.t("langSystem");
+        for (int i = 0; i < L.CODES.length; i++) langItems[i + 1] = LANG_NAMES[i];
+        final Combo langCombo = new Combo(this);
+        langCombo.setItems(langItems);
+        langCombo.setSelected(gcfg.lang() + 1);
+        langCombo.setOnPick(new Combo.OnPick() {
+            @Override public void onPick(int index) {
+                final int v = index - 1;
+                if (v == new Config(MainActivity.this).lang()) return;
+                new Config(MainActivity.this).setLang(v);
+                L.setLang(v);
+                DiagLog.log("界面语言：" + (v < 0 ? "跟随系统" : L.CODES[v]));
+                recreate();                 /* OBS 改语言也是界面重来一遍才成套 */
+            }
         });
+        langRow.addView(langCombo, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         box.addView(langRow);
 
+        /* ---- 界面样式：OBS 的 Theme，落在 QSS 上 ---- */
         box.addView(PanelKit.sectionLabel(this, L.t("uiStyle")));
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setPadding(0, (int) (dp * 8), 0, 0);
+        row.setPadding(0, (int) (dp * 8), 0, (int) (dp * 8));
 
         Button load = new Button(this);
         load.setText(L.t("qssLoad"));
-        PanelKit.obsButton(load, dp);
         load.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { pickQss(); }
         });
@@ -1665,7 +1734,6 @@ public class MainActivity extends Activity {
 
         Button clr = new Button(this);
         clr.setText(L.t("qssClear"));
-        PanelKit.obsButton(clr, dp);
         clr.setEnabled(ObsQss.active(this));
         clr.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
@@ -1680,6 +1748,53 @@ public class MainActivity extends Activity {
         clp.leftMargin = (int) (dp * 8);
         row.addView(clr, clp);
         box.addView(row);
+
+        /* ---- 启动：OBS General 里那条自动检查更新 ---- */
+        box.addView(PanelKit.sectionLabel(this, L.t("startup")));
+        android.widget.CheckBox auto = new android.widget.CheckBox(this);
+        auto.setText(L.t("optAutoCheck"));
+        auto.setTextColor(Color.parseColor("#DDDDDD"));
+        auto.setChecked(gcfg.autoCheck());
+        auto.setPadding(0, (int) (dp * 6), 0, (int) (dp * 6));
+        auto.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+            @Override public void onCheckedChanged(android.widget.CompoundButton b, boolean on) {
+                new Config(MainActivity.this).setAutoCheck(on);
+                DiagLog.log("启动时自动检查更新：" + (on ? "开" : "关"));
+            }
+        });
+        box.addView(auto);
+
+        /* ---- 确认提示：OBS 那几条 warn before … ---- */
+        box.addView(PanelKit.sectionLabel(this, L.t("notices")));
+        box.addView(confirmSwitch(L.t("optConfirmExit"), gcfg.confirmExit(), new ConfirmSet() {
+            @Override public void set(boolean on) { new Config(MainActivity.this).setConfirmExit(on); }
+        }, "退出前确认"));
+        box.addView(confirmSwitch(L.t("optConfirmStart"), gcfg.confirmStart(), new ConfirmSet() {
+            @Override public void set(boolean on) { new Config(MainActivity.this).setConfirmStart(on); }
+        }, "开播前确认"));
+        box.addView(confirmSwitch(L.t("optConfirmStop"), gcfg.confirmStop(), new ConfirmSet() {
+            @Override public void set(boolean on) { new Config(MainActivity.this).setConfirmStop(on); }
+        }, "停播前确认"));
+    }
+
+    /** 确认类开关的回写口子（三个勾选框共用一套样式） */
+    private interface ConfirmSet { void set(boolean on); }
+
+    private android.widget.CheckBox confirmSwitch(String label, boolean init, final ConfirmSet setter,
+                                  final String logName) {
+        float dp = getResources().getDisplayMetrics().density;
+        android.widget.CheckBox cb = new android.widget.CheckBox(this);
+        cb.setText(label);
+        cb.setTextColor(Color.parseColor("#DDDDDD"));
+        cb.setChecked(init);
+        cb.setPadding(0, (int) (dp * 6), 0, (int) (dp * 6));
+        cb.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+            @Override public void onCheckedChanged(android.widget.CompoundButton b, boolean on) {
+                setter.set(on);
+                DiagLog.log(logName + "：" + (on ? "开" : "关"));
+            }
+        });
+        return cb;
     }
 
     /** 语言选择：OBS 的 Language 下拉，含「跟随系统」。换了要重建界面（OBS 也是重启才成套） */
@@ -2765,8 +2880,23 @@ public class MainActivity extends Activity {
 
     @Override public void onBackPressed() {
         if (renamingId != null) { cancelRename(); return; }
+        /* 设置页先回主界面，别一按返回就把 APP 关了 */
+        if (inSettings) { inSettings = false; recreate(); return; }
+        if (new Config(this).confirmExit()) {
+            new ObsDialog(this)
+                    .setTitle(L.t("exitAskTitle"))
+                    .setMessage(L.t("exitAskBody"))
+                    .setPositiveButton(L.t("ok"), new android.content.DialogInterface.OnClickListener() {
+                        @Override public void onClick(android.content.DialogInterface d, int w) { finish(); }
+                    })
+                    .setNegativeButton(L.t("cancel"), null)
+                    .show();
+            return;
+        }
         super.onBackPressed();
     }
+
+    private boolean inSettings;
 
     private void syncViews() {
         PlaylistStore ps = PlaylistStore.get(this);

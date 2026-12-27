@@ -90,8 +90,13 @@ public final class Updater {
     }
 
     public static void check(final Activity act) {
+        check(act, false);
+    }
+
+    /** silent=true：启动时自动检查用，没新版/查不到都不打扰，只有真有新版才弹 */
+    public static void check(final Activity act, final boolean silent) {
         final Handler ui = new Handler(Looper.getMainLooper());
-        Toast.makeText(act, L.t("checking"), Toast.LENGTH_SHORT).show();
+        if (!silent) Toast.makeText(act, L.t("checking"), Toast.LENGTH_SHORT).show();
 
         new Thread(new Runnable() {
             public void run() {
@@ -154,13 +159,18 @@ public final class Updater {
                 ui.post(new Runnable() {
                     public void run() {
                         if (fe != null || fb == null) {
-                            Toast.makeText(act, fe == null ? L.t("noRelease") : fe,
-                                    Toast.LENGTH_LONG).show();
+                            if (!silent) {
+                                Toast.makeText(act, fe == null ? L.t("noRelease") : fe,
+                                        Toast.LENGTH_LONG).show();
+                            }
                             return;
                         }
                         String cur = currentVersion(act);
                         if (cmp(cur, fb.tag) >= 0) {
-                            Toast.makeText(act, L.t("upToDatePrefix") + cur, Toast.LENGTH_SHORT).show();
+                            if (!silent) {
+                                Toast.makeText(act, L.t("upToDatePrefix") + cur,
+                                        Toast.LENGTH_SHORT).show();
+                            }
                             return;
                         }
                         showNew(act, cur, fb.tag, fb.html, fb.apk, fb.apkName,

@@ -328,6 +328,18 @@ public final class L {
         M.put("termuxInstallPrompt", new String[]{"请在系统安装界面点「安装」，装完会自动继续初始化","Tap Install in the system installer — initialization continues automatically",null,null,null,null,null,null});
         M.put("termuxAllowInstall", new String[]{"需要先允许本应用安装应用，请打开开关后回来再点一次","Allow this app to install packages first, then come back and tap again",null,null,null,null,null,null});
         M.put("termuxWorking", new String[]{"正在和 Termux 通信…","Talking to Termux…",null,null,null,null,null,null});
+        M.put("startup", new String[]{"启动","Startup",null,null,null,null,null,null});
+        M.put("notices", new String[]{"确认提示","Confirmations",null,null,null,null,null,null});
+        M.put("optAutoCheck", new String[]{"启动时自动检查更新（没新版不打扰）","Check for updates on startup (silent unless there is one)",null,null,null,null,null,null});
+        M.put("optConfirmExit", new String[]{"退出前确认","Confirm before exiting",null,null,null,null,null,null});
+        M.put("optConfirmStart", new String[]{"开始推流前确认","Warn before starting the stream",null,null,null,null,null,null});
+        M.put("optConfirmStop", new String[]{"停止推流前确认","Warn before stopping the stream",null,null,null,null,null,null});
+        M.put("exitAskTitle", new String[]{"退出应用","Exit the app",null,null,null,null,null,null});
+        M.put("exitAskBody", new String[]{"服务在跑的时候退出，推流会断掉。确定退出？","Leaving while the service runs will cut the stream. Exit anyway?",null,null,null,null,null,null});
+        M.put("startAskTitle", new String[]{"开始推流","Start streaming",null,null,null,null,null,null});
+        M.put("startAskBody", new String[]{"确定启动相机推流服务？","Start the camera streaming service?",null,null,null,null,null,null});
+        M.put("stopAskTitle", new String[]{"停止推流","Stop streaming",null,null,null,null,null,null});
+        M.put("stopAskBody", new String[]{"确定停止相机推流服务？","Stop the camera streaming service?",null,null,null,null,null,null});
         M.put("general", new String[]{"通用","General",null,null,null,null,null,null});
         M.put("language", new String[]{"语言","Language",null,null,null,null,null,null});
         M.put("langSystem", new String[]{"跟随系统","Follow system",null,null,null,null,null,null});

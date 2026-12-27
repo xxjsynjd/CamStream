@@ -73,6 +73,19 @@ public class Config {
     public void setMaxFps(int f) { sp.edit().putInt("maxfps", f).apply(); }
 
     /** 设备标识：显示名（网页抬头、APP 标题、OBS 源名、状态 JSON 的 name） */
+    /* 通用页的行为开关（照 OBS 的 General） */
+    public boolean autoCheck() { return sp.getBoolean("autocheck", true); }
+    public void setAutoCheck(boolean on) { sp.edit().putBoolean("autocheck", on).apply(); }
+
+    public boolean confirmExit() { return sp.getBoolean("cfm_exit", true); }
+    public void setConfirmExit(boolean on) { sp.edit().putBoolean("cfm_exit", on).apply(); }
+
+    public boolean confirmStart() { return sp.getBoolean("cfm_start", false); }
+    public void setConfirmStart(boolean on) { sp.edit().putBoolean("cfm_start", on).apply(); }
+
+    public boolean confirmStop() { return sp.getBoolean("cfm_stop", false); }
+    public void setConfirmStop(boolean on) { sp.edit().putBoolean("cfm_stop", on).apply(); }
+
     /** 界面语言索引：-1 跟随系统，0..7 对应 L.CODES */
     public int lang() { return sp.getInt("lang", -1); }
     public void setLang(int i) { sp.edit().putInt("lang", i).apply(); }
