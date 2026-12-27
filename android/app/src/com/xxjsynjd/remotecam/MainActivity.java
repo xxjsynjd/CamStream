@@ -1667,7 +1667,8 @@ public class MainActivity extends Activity {
         body.addView(rail, new LinearLayout.LayoutParams((int) (dp * 128),
                 LinearLayout.LayoutParams.MATCH_PARENT));
 
-        final String[] cats = { L.t("general"), L.t("storage"), L.t("about") };
+        final String[] cats = { L.t("general"), L.t("output"), L.t("video"),
+                L.t("audio"), L.t("bossKey"), L.t("storage"), L.t("about") };
         settingsTabs = new TextView[cats.length];
         for (int i = 0; i < cats.length; i++) {
             TextView tv = new TextView(this);
@@ -1717,7 +1718,11 @@ public class MainActivity extends Activity {
             settingsTabs[i].setTextColor(on ? PanelKit.TEXT : PanelKit.TEXT_MUTED);
         }
         if (idx == 0) fillGeneralPane(settingsContent);
-        else if (idx == 1) fillStoragePane(settingsContent);
+        else if (idx == 1) fillOutputPane(settingsContent);
+        else if (idx == 2) fillVideoPane(settingsContent);
+        else if (idx == 3) fillAudioPane(settingsContent);
+        else if (idx == 4) fillBossPane(settingsContent);
+        else if (idx == 5) fillStoragePane(settingsContent);
         else fillAboutPane(settingsContent);
         /* 切类别时右栏是新建的控件，样式得补一遍，否则还是系统按钮模样 */
         PanelKit.themeAll(settingsContent, dp);
@@ -1956,6 +1961,313 @@ public class MainActivity extends Activity {
     }
 
     /** 存储：清理装过的安装包 */
+    /* ---- 输出（照 OBS 的 Output 页）：编码尺寸、帧率、画质、编码方式、端口、双摄、音频 ---- */
+
+    private static final String[] OUT_PRESETS = {"480p", "720p", "1080p", "max"};
+    private static final int[] OUT_FPS = {5, 10, 15, 20, 24, 25, 30};
+    private static final int[] OUT_QUAL = {60, 70, 75, 80, 85, 90, 95};
+    private static final String[] OUT_MODES = {"yuv", "jpeg"};
+
+    /** 一行「标签 + 自绘下拉」，返回整行 */
+    private LinearLayout comboRow(String label, String[] items, int sel, Combo.OnPick pick) {
+        final float dp = getResources().getDisplayMetrics().density;
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        row.setPadding(0, (int) (dp * 7), 0, (int) (dp * 7));
+
+        TextView lab = new TextView(this);
+        lab.setText(label);
+        lab.setTextColor(PanelKit.TEXT);
+        lab.setTextSize(13);
+        row.addView(lab, new LinearLayout.LayoutParams((int) (dp * 108),
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        Combo cb = new Combo(this);
+        cb.setItems(items);
+        if (sel >= 0 && sel < items.length) cb.setSelected(sel);
+        cb.setOnPick(pick);
+        row.addView(cb, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        return row;
+    }
+
+    private int indexOf(String[] arr, String v) {
+        for (int i = 0; i < arr.length; i++) if (arr[i].equals(v)) return i;
+        return 0;
+    }
+
+    private int indexOf(int[] arr, int v) {
+        int best = 0;
+        for (int i = 0; i < arr.length; i++) {
+            if (arr[i] == v) return i;
+            if (Math.abs(arr[i] - v) < Math.abs(arr[best] - v)) best = i;
+        }
+        return best;
+    }
+
+    private void fillOutputPane(LinearLayout box) {
+        final float dp = getResources().getDisplayMetrics().density;
+        final int pad = (int) (dp * 16);
+        final Config ocfg = new Config(this);
+
+        TextView desc = new TextView(this);
+        desc.setText(L.t("outHint"));
+        desc.setTextColor(Color.parseColor("#9AA0A6"));
+        desc.setTextSize(12);
+        desc.setLineSpacing(3, 1);
+        desc.setPadding(0, 0, 0, (int) (dp * 8));
+        box.addView(desc);
+
+        box.addView(PanelKit.sectionLabel(this, L.t("outVideo")));
+
+        /* 画质（JPEG 压缩质量，服务端 quality 30~100） */
+        String[] qLabels = new String[OUT_QUAL.length];
+        for (int i = 0; i < OUT_QUAL.length; i++) qLabels[i] = OUT_QUAL[i] + "%";
+        box.addView(comboRow(L.t("outQuality"), qLabels,
+                indexOf(OUT_QUAL, ocfg.quality()), new Combo.OnPick() {
+                    @Override public void onPick(int i) {
+                        new Config(MainActivity.this).setQuality(OUT_QUAL[i]);
+                        DiagLog.log("画质：" + OUT_QUAL[i]);
+                    }
+                }));
+
+        /* 编码方式：OBS 的 Encoder，这里 yuv420 走软转、jpeg 直接出 */
+        String[] modeLabels = {L.t("outModeYuv"), L.t("outModeJpeg")};
+        box.addView(comboRow(L.t("outMode"), modeLabels,
+                indexOf(OUT_MODES, ocfg.mode()), new Combo.OnPick() {
+                    @Override public void onPick(int i) {
+                        new Config(MainActivity.this).setMode(OUT_MODES[i]);
+                        DiagLog.log("编码方式：" + OUT_MODES[i]);
+                    }
+                }));
+
+        /* 服务端口：改完要重开 HTTP 才听新端口 */
+        LinearLayout portRow = new LinearLayout(this);
+        portRow.setOrientation(LinearLayout.HORIZONTAL);
+        portRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        portRow.setPadding(0, (int) (dp * 7), 0, (int) (dp * 7));
+        TextView portLab = new TextView(this);
+        portLab.setText(L.t("outPort"));
+        portLab.setTextColor(PanelKit.TEXT);
+        portLab.setTextSize(13);
+        portRow.addView(portLab, new LinearLayout.LayoutParams((int) (dp * 108),
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+        final android.widget.EditText portEd = new android.widget.EditText(this);
+        portEd.setSingleLine(true);
+        portEd.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        portEd.setText(String.valueOf(ocfg.port()));
+        portEd.setTextSize(13);
+        portEd.setTextColor(PanelKit.TEXT);
+        portEd.setOnFocusChangeListener(new View.OnFocusChangeListener() {
+            @Override public void onFocusChange(View v, boolean has) {
+                if (has) return;
+                String t = portEd.getText().toString().trim();
+                int pv;
+                try { pv = Integer.parseInt(t); } catch (Exception e) { pv = -1; }
+                Config c = new Config(MainActivity.this);
+                if (pv > 0 && pv < 65536) {
+                    c.setPort(pv);
+                    DiagLog.log("服务端口：" + pv);
+                } else {
+                    portEd.setText(String.valueOf(c.port()));
+                    Toast.makeText(MainActivity.this, L.t("outPortBad"), Toast.LENGTH_SHORT).show();
+                }
+            }
+        });
+        portRow.addView(portEd, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        box.addView(portRow);
+
+        box.addView(PanelKit.sectionLabel(this, L.t("outExtra")));
+
+        box.addView(confirmSwitch(L.t("outDual"), ocfg.dual(), new ConfirmSet() {
+            @Override public void set(boolean on) {
+                new Config(MainActivity.this).setDual(on);
+                DiagLog.log("双摄同时输出：" + (on ? "开" : "关"));
+            }
+        }, "双摄同时输出"));
+
+        box.addView(confirmSwitch(L.t("outMic"), ocfg.micOn(), new ConfirmSet() {
+            @Override public void set(boolean on) {
+                new Config(MainActivity.this).setMicOn(on);
+                DiagLog.log("麦克风音频：" + (on ? "开" : "关"));
+            }
+        }, "麦克风音频"));
+
+        Button restart = new Button(this);
+        restart.setText(L.t("outRestart"));
+        PanelKit.obsButton(restart, dp);
+        restart.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                DiagLog.log("从设置页重启推流服务");
+                stopCamService();
+                startCamService();
+                Toast.makeText(MainActivity.this, L.t("outRestarted"), Toast.LENGTH_SHORT).show();
+            }
+        });
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        rlp.topMargin = (int) (dp * 14);
+        box.addView(restart, rlp);
+    }
+
+    /* ---- 视频（照 OBS 的 Video 页）：采集尺寸、帧率、方向 ---- */
+
+    private static final String[] ROT_VALUES = {"auto", "0", "90", "180", "270"};
+
+    private String rotLabel(String v) {
+        if (v == null || v.length() == 0 || "auto".equals(v)) return L.t("vRotAuto");
+        return v + "\u00b0";
+    }
+
+    private void fillVideoPane(LinearLayout box) {
+        final float dp = getResources().getDisplayMetrics().density;
+        final Config vcfg = new Config(this);
+
+        TextView desc = new TextView(this);
+        desc.setText(L.t("vHint"));
+        desc.setTextColor(Color.parseColor("#9AA0A6"));
+        desc.setTextSize(12);
+        desc.setLineSpacing(3, 1);
+        desc.setPadding(0, 0, 0, (int) (dp * 8));
+        box.addView(desc);
+
+        /* 基础分辨率：OBS 的 Base (Canvas) Resolution，这里就是采集 preset */
+        box.addView(comboRow(L.t("outResolution"), OUT_PRESETS,
+                indexOf(OUT_PRESETS, vcfg.preset()), new Combo.OnPick() {
+                    @Override public void onPick(int i) {
+                        new Config(MainActivity.this).setPreset(OUT_PRESETS[i]);
+                        DiagLog.log("采集分辨率：" + OUT_PRESETS[i]);
+                    }
+                }));
+
+        String[] fpsLabels = new String[OUT_FPS.length];
+        for (int i = 0; i < OUT_FPS.length; i++) fpsLabels[i] = OUT_FPS[i] + " fps";
+        box.addView(comboRow(L.t("outFps"), fpsLabels,
+                indexOf(OUT_FPS, vcfg.maxFps()), new Combo.OnPick() {
+                    @Override public void onPick(int i) {
+                        new Config(MainActivity.this).setMaxFps(OUT_FPS[i]);
+                        DiagLog.log("帧率上限：" + OUT_FPS[i]);
+                    }
+                }));
+
+        String[] rotLabels = new String[ROT_VALUES.length];
+        for (int i = 0; i < ROT_VALUES.length; i++) rotLabels[i] = rotLabel(ROT_VALUES[i]);
+        box.addView(comboRow(L.t("vRotation"), rotLabels,
+                indexOf(ROT_VALUES, vcfg.rotation()), new Combo.OnPick() {
+                    @Override public void onPick(int i) {
+                        new Config(MainActivity.this).setRotation(ROT_VALUES[i]);
+                        DiagLog.log("旋转：" + ROT_VALUES[i]);
+                    }
+                }));
+
+        String[] rot2Labels = new String[ROT_VALUES.length];
+        for (int i = 0; i < ROT_VALUES.length; i++) rot2Labels[i] = rotLabel(ROT_VALUES[i]);
+        box.addView(comboRow(L.t("outDual") + " " + L.t("vRotation"), rot2Labels,
+                indexOf(ROT_VALUES, vcfg.rotation2()), new Combo.OnPick() {
+                    @Override public void onPick(int i) {
+                        new Config(MainActivity.this).setRotation2(ROT_VALUES[i]);
+                        DiagLog.log("第二路旋转：" + ROT_VALUES[i]);
+                    }
+                }));
+    }
+
+    /* ---- 声音（照 OBS 的 Audio 页）：麦克风、提示音、总线信息 ---- */
+
+    private void fillAudioPane(LinearLayout box) {
+        final float dp = getResources().getDisplayMetrics().density;
+        final Config acfg = new Config(this);
+
+        box.addView(confirmSwitch(L.t("aMic"), acfg.micOn(), new ConfirmSet() {
+            @Override public void set(boolean on) {
+                new Config(MainActivity.this).setMicOn(on);
+                DiagLog.log("麦克风音频：" + (on ? "开" : "关"));
+            }
+        }, "麦克风音频"));
+
+        box.addView(confirmSwitch(L.t("aGuideMute"), acfg.guideMuted(), new ConfirmSet() {
+            @Override public void set(boolean on) {
+                new Config(MainActivity.this).setGuideMuted(on);
+                DiagLog.log("语音提示静音：" + (on ? "开" : "关"));
+            }
+        }, "语音提示静音"));
+
+        TextView info = new TextView(this);
+        info.setText(L.t("aBusInfo"));
+        info.setTextColor(Color.parseColor("#9AA0A6"));
+        info.setTextSize(12);
+        info.setPadding(0, (int) (dp * 10), 0, 0);
+        box.addView(info);
+    }
+
+    /* ---- 老板键：连按音量下键停播 + 退后台 ---- */
+
+    private static final int[] BOSS_PRESS = {2, 3, 4, 5};
+    private int bossHits;
+    private long bossLastAt;
+
+    private void fillBossPane(LinearLayout box) {
+        final float dp = getResources().getDisplayMetrics().density;
+        final Config bcfg = new Config(this);
+
+        TextView desc = new TextView(this);
+        desc.setText(L.t("bossHint"));
+        desc.setTextColor(Color.parseColor("#9AA0A6"));
+        desc.setTextSize(12);
+        desc.setLineSpacing(3, 1);
+        desc.setPadding(0, 0, 0, (int) (dp * 8));
+        box.addView(desc);
+
+        box.addView(confirmSwitch(L.t("optBossOn"), bcfg.bossOn(), new ConfirmSet() {
+            @Override public void set(boolean on) {
+                new Config(MainActivity.this).setBossOn(on);
+                DiagLog.log("老板键：" + (on ? "开" : "关"));
+            }
+        }, "老板键"));
+
+        String[] pressLabels = new String[BOSS_PRESS.length];
+        for (int i = 0; i < BOSS_PRESS.length; i++) pressLabels[i] = BOSS_PRESS[i] + " \u6b21";
+        box.addView(comboRow(L.t("bossPress"), pressLabels,
+                indexOf(BOSS_PRESS, bcfg.bossPress()), new Combo.OnPick() {
+                    @Override public void onPick(int i) {
+                        new Config(MainActivity.this).setBossPress(BOSS_PRESS[i]);
+                        DiagLog.log("老板键连按次数：" + BOSS_PRESS[i]);
+                    }
+                }));
+    }
+
+    /** 老板键：停播并退后台，不弹任何提示（避免暴露） */
+    private void bossKeyNow() {
+        bossHits = 0;
+        DiagLog.log("老板键触发：停止推流并退到后台");
+        try { stopCamService(); } catch (Throwable ignored) { }
+        try { moveTaskToBack(true); } catch (Throwable ignored) { }
+    }
+
+    /** 老板键开启时拦截音量下键，连按够次数就执行 */
+    @Override
+    public boolean dispatchKeyEvent(android.view.KeyEvent e) {
+        try {
+            Config c = new Config(this);
+            if (c.bossOn() && e.getKeyCode() == android.view.KeyEvent.KEYCODE_VOLUME_DOWN) {
+                if (e.getAction() == android.view.KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) {
+                    long now = android.os.SystemClock.uptimeMillis();
+                    if (now - bossLastAt > 1500L) bossHits = 0;
+                    bossLastAt = now;
+                    bossHits++;
+                    if (bossHits >= c.bossPress()) {
+                        bossKeyNow();
+                        return true;
+                    }
+                }
+                return true;
+            }
+        } catch (Throwable ignored) {
+        }
+        return super.dispatchKeyEvent(e);
+    }
+
     private void fillStoragePane(LinearLayout box) {
         final float dp = getResources().getDisplayMetrics().density;
         int pad = (int) (dp * 16);

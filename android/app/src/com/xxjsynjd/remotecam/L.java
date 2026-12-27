@@ -329,6 +329,18 @@ public final class L {
         M.put("termuxAllowInstall", new String[]{"需要先允许本应用安装应用，请打开开关后回来再点一次","Allow this app to install packages first, then come back and tap again",null,null,null,null,null,null});
         M.put("termuxWorking", new String[]{"正在和 Termux 通信…","Talking to Termux…",null,null,null,null,null,null});
         M.put("quit", new String[]{"退出应用","Quit",null,null,null,null,null,null});
+        M.put("video", new String[]{"视频","Video",null,null,null,null,null,null});
+        M.put("audio", new String[]{"声音","Audio",null,null,null,null,null,null});
+        M.put("bossKey", new String[]{"老板键","Boss key",null,null,null,null,null,null});
+        M.put("bossHint", new String[]{"连按音量下键，立即停止推流并把界面退到后台。开启后音量下键不再调音量。","Press volume-down repeatedly to stop streaming and hide the app instantly. While enabled, volume-down no longer changes volume.",null,null,null,null,null,null});
+        M.put("optBossOn", new String[]{"启用老板键","Enable boss key",null,null,null,null,null,null});
+        M.put("bossPress", new String[]{"连按次数","Press count",null,null,null,null,null,null});
+        M.put("vRotation", new String[]{"旋转","Rotation",null,null,null,null,null,null});
+        M.put("vRotAuto", new String[]{"自动（跟随设备）","Auto (follow device)",null,null,null,null,null,null});
+        M.put("aMic", new String[]{"麦克风音频","Microphone audio",null,null,null,null,null,null});
+        M.put("aGuideMute", new String[]{"静音语音提示","Mute voice prompts",null,null,null,null,null,null});
+        M.put("aBusInfo", new String[]{"音频总线：48 kHz / 立体声（固定）","Audio bus: 48 kHz / stereo (fixed)",null,null,null,null,null,null});
+        M.put("vHint", new String[]{"采集与输出尺寸、帧率、方向。","Capture size, frame rate and orientation.",null,null,null,null,null,null});
         M.put("srcUnreachable", new String[]{"未取到","not reached",null,null,null,null,null,null});
         M.put("optStatsOnStart", new String[]{"启动时显示一次状态","Open the stats dialog on startup",null,null,null,null,null,null});
         M.put("optHideCapture", new String[]{"截屏/录屏时隐藏本界面（自己也截不了图）","Hide this window from screen capture (screenshots will be blank)",null,null,null,null,null,null});

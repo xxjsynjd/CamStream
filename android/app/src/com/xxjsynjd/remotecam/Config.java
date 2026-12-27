@@ -86,6 +86,13 @@ public class Config {
     public boolean confirmStop() { return sp.getBoolean("cfm_stop", false); }
     public void setConfirmStop(boolean on) { sp.edit().putBoolean("cfm_stop", on).apply(); }
 
+    /** 老板键：连按音量下键 → 立即停播并退后台 */
+    public boolean bossOn() { return sp.getBoolean("boss_on", false); }
+    public void setBossOn(boolean on) { sp.edit().putBoolean("boss_on", on).apply(); }
+
+    public int bossPress() { return Math.max(2, sp.getInt("boss_press", 3)); }
+    public void setBossPress(int n) { sp.edit().putInt("boss_press", Math.max(2, n)).apply(); }
+
     /** 启动后直接进后台（对应 OBS 的 Minimize to system tray when started） */
     public boolean bgOnStart() { return sp.getBoolean("bg_on_start", false); }
     public void setBgOnStart(boolean on) { sp.edit().putBoolean("bg_on_start", on).apply(); }
