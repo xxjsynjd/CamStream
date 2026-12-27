@@ -104,10 +104,16 @@ public class CameraServerService extends Service implements HttpServer.Host {
         });
         ex.shutdown();
         DiagLog.log("服务创建");
-        /* 探一次：APP 能不能借 Termux 的外部执行通道列目录 */
+        /* 探一次：APP 能不能借 Termux 的外部执行通道列目录。
+           没授权就别发了——后台起的服务不该去惊动 Termux 的权限体系，
+           发出去也只会被静默拒绝，日志还分不清是没授权还是通道坏了 */
         new Thread(new Runnable() {
             @Override public void run() {
                 try {
+                    if (!TermuxFs.permitted(getApplicationContext())) {
+                        DiagLog.log("TermuxFs 探测跳过：RUN_COMMAND 未授权（在前台点一次初始化即可授予）");
+                        return;
+                    }
                     String probe = TermuxFs.list(getApplicationContext(),
                             "/data/data/com.termux/files/usr/bin", 5000);
                     int n = probe == null ? -1 : probe.split("\n").length;

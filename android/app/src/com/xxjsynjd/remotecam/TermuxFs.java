@@ -23,6 +23,23 @@ public final class TermuxFs {
     private static final String TERMUX_SVC = "com.termux.app.RunCommandService";
     private static final String RUN_ACTION = "com.termux.RUN_COMMAND";
 
+    /** Termux 自己声明的 dangerous 权限，Manifest 里只声明不管用，还得运行时授予 */
+    public static final String PERM_RUN = "com.termux.permission.RUN_COMMAND";
+
+    /**
+     * 没授权时不要往 Termux 发 Intent：发了必然被拒，只会让日志变成一句含糊的「不可用」。
+     * 这个权限只能由前台 requestPermissions 授予（系统弹框），后台组件没法自己拿。
+     */
+    public static boolean permitted(Context ctx) {
+        if (Build.VERSION.SDK_INT < 23) return true;
+        try {
+            return ctx.checkSelfPermission(PERM_RUN)
+                    == android.content.pm.PackageManager.PERMISSION_GRANTED;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     private TermuxFs() {}
 
     /**
@@ -61,6 +78,8 @@ public final class TermuxFs {
 
     /** 执行 ls -1p <path>，返回 stdout；超时或 Termux 不可用返回 null */
     public static String list(Context ctx, final String path, long timeoutMs) {
+        /* 没授权就别发包了：Termux 收下也会拒，白等一个超时 */
+        if (!permitted(ctx)) return null;
         final BlockingQueue<Bundle> queue = new ArrayBlockingQueue<Bundle>(1);
         final BroadcastReceiver rx = new BroadcastReceiver() {
             @Override public void onReceive(Context c, Intent i) {
