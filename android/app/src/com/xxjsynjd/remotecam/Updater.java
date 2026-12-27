@@ -13,7 +13,11 @@ import android.os.Looper;
 import android.text.method.ScrollingMovementMethod;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.CheckBox;
+import android.widget.CompoundButton;
 import android.widget.LinearLayout;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -56,6 +60,11 @@ public final class Updater {
             "https://gitee.com/xxjsynjd01/camstream/releases/download/%s/CameraStreamingService-%s.apk";
 
     private static final String REPO_URL = "https://github.com/xxjsynjd/CamStream";
+
+    /** 下载镜像偏好：智能选择开关 + 手选的源名 */
+    private static final String PREF = "camstream";
+    private static final String P_AUTO = "upd_auto";
+    private static final String P_SRC = "upd_src";
 
     private Updater() {
     }
@@ -140,6 +149,7 @@ public final class Updater {
                 final Rel fb = best;
                 final String fe = err;
                 final String fsum = summary(ok);
+                final List<Rel> fok = ok;
                 ui.post(new Runnable() {
                     public void run() {
                         if (fe != null || fb == null) {
@@ -153,7 +163,7 @@ public final class Updater {
                             return;
                         }
                         showNew(act, cur, fb.tag, fb.html, fb.apk, fb.apkName,
-                                fb.body, fb.src, fsum);
+                                fb.body, fb.src, fsum, fok);
                     }
                 });
             }
@@ -267,6 +277,17 @@ public final class Updater {
         return rel;
     }
 
+    /** 按所选镜像给出下载地址：该源有这版资产就用它，否则落到 Gitee 固定路径 */
+    private static String[] resolve(List<Rel> ok, String tag, String srcName) {
+        for (Rel r : ok) {
+            if (r.src.equals(srcName) && r.apk != null && cmp(r.tag, tag) == 0)
+                return new String[]{r.apk, r.apkName};
+        }
+        String v = ver(tag);
+        return new String[]{String.format(GITEE_DL, tag, v),
+                "CameraStreamingService-" + v + ".apk"};
+    }
+
     private static String nameOf(String url) {
         int i = url.lastIndexOf('/');
         return i >= 0 ? url.substring(i + 1) : url;
@@ -303,9 +324,9 @@ public final class Updater {
                 REPO_URL + "/releases/latest/download/CameraStreamingService.apk"};
     }
 
-    private static void showNew(final Activity act, String cur, String tag,
+    private static void showNew(final Activity act, String cur, final String tag,
                                 final String html, final String apk, final String apkName,
-                                String notes, String src, String sum) {
+                                String notes, final String src, String sum, final List<Rel> ok) {
         StringBuilder m = new StringBuilder();
         m.append(L.t("currentPrefix") + cur).append("\n");
         m.append(L.t("latestPrefix")).append(tag).append("\n");
@@ -336,17 +357,89 @@ public final class Updater {
         sv.setFillViewport(true);
         sv.addView(tv, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        /* 短内容按内容高度；长 notes 才锁到 420dp 开始滚，不会顶满全屏 */
-        int h = m.length() > 700 ? (int) (420 * d) : ViewGroup.LayoutParams.WRAP_CONTENT;
+        /* 短内容按内容高度；长 notes 才锁高开始滚，留出下面镜像选择的位置 */
+        int h = m.length() > 700 ? (int) (300 * d) : ViewGroup.LayoutParams.WRAP_CONTENT;
         final LinearLayout box = new LinearLayout(act);
+        box.setOrientation(LinearLayout.VERTICAL);
         box.addView(sv, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, h));
+
+        /* ——— 下载镜像：单选按钮组 + 智能选择复选框 ——— */
+        final android.content.SharedPreferences sp =
+                act.getSharedPreferences(PREF, android.content.Context.MODE_PRIVATE);
+        final boolean[] auto = {sp.getBoolean(P_AUTO, true)};
+        final String savedSrc = sp.getString(P_SRC, src);
+
+        TextView mTitle = new TextView(act);
+        mTitle.setText(L.t("mirrorTitle"));
+        mTitle.setTextSize(12f);
+        mTitle.setPadding(pad, (int) (12 * d), pad, (int) (2 * d));
+        box.addView(mTitle);
+
+        final RadioGroup rg = new RadioGroup(act);
+        rg.setOrientation(RadioGroup.VERTICAL);
+        final RadioButton[] rbs = new RadioButton[ok.size()];
+        int checkedIdx = 0;
+        for (int k = 0; k < ok.size(); k++) {
+            final int idx = k;
+            RadioButton rb = new RadioButton(act);
+            rb.setText(ok.get(k).src);
+            rb.setTextSize(13f);
+            rb.setId(7000 + k);
+            rb.setPadding(pad, 0, pad, 0);
+            rb.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    if (!auto[0]) sp.edit().putString(P_SRC, ok.get(idx).src).apply();
+                }
+            });
+            rg.addView(rb);
+            rbs[k] = rb;
+            if (ok.get(k).src.equals(savedSrc)) checkedIdx = k;
+        }
+        if (rbs.length > 0) rbs[checkedIdx].setChecked(true);
+        box.addView(rg);
+
+        final CheckBox cb = new CheckBox(act);
+        cb.setText(L.t("autoPick"));
+        cb.setTextSize(12f);
+        cb.setChecked(auto[0]);
+        cb.setPadding(pad, (int) (4 * d), pad, 0);
+        box.addView(cb);
+
+        final Runnable applyAuto = new Runnable() {
+            public void run() {
+                boolean on = auto[0];
+                for (RadioButton rb : rbs) rb.setEnabled(!on);
+                /* 智能模式下把实际选中的源亮出来，让人知道这次走的是哪个镜像 */
+                if (on) {
+                    for (int k = 0; k < ok.size(); k++)
+                        if (ok.get(k).src.equals(src)) rbs[k].setChecked(true);
+                }
+            }
+        };
+        applyAuto.run();
+        cb.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            public void onCheckedChanged(CompoundButton v, boolean on) {
+                auto[0] = on;
+                sp.edit().putBoolean(P_AUTO, on).apply();
+                applyAuto.run();
+            }
+        });
+
         b.setView(box);
         if (apk != null && apkName != null) {
             b.setPositiveButton(L.t("download"),
                     new DialogInterface.OnClickListener() {
                         public void onClick(DialogInterface d, int w) {
-                            download(act, apk, apkName);
+                            int idx = rg.getCheckedRadioButtonId() - 7000;
+                            String pick = (idx >= 0 && idx < ok.size()) ? ok.get(idx).src : src;
+                            String[] u = resolve(ok, tag, pick);
+                            /* 手选的镜像没有这版安装包时，实际是从 Gitee 拿的 */
+                            if (!pick.equals(src) && !pick.equals("Gitee")
+                                    && u[0].indexOf("gitee.com") >= 0)
+                                Toast.makeText(act, L.t("mirrorFallback"),
+                                        Toast.LENGTH_LONG).show();
+                            download(act, u[0], u[1]);
                         }
                     });
             b.setNeutralButton(L.t("releasePage"),
