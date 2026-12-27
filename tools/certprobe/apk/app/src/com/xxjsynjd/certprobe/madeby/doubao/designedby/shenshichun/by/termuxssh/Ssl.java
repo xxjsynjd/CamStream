@@ -10,6 +10,7 @@ import javax.net.ssl.SSLContext;
 final class Ssl {
 
     private static SSLContext ctx;
+    private static SSLContext cli;
     private static String err = "";
 
     private Ssl() {}
@@ -34,6 +35,29 @@ final class Ssl {
         } catch (Throwable t) {
             err = String.valueOf(t);
             Logx.e("装配证书失败：" + t);
+            return null;
+        }
+    }
+
+    /** 连上游用：真服务器多半也是自签，这里不校验，只做搬运 */
+    static synchronized SSLContext client() {
+        if (cli != null) return cli;
+        try {
+            javax.net.ssl.TrustManager tm = new javax.net.ssl.X509TrustManager() {
+                @Override public void checkClientTrusted(
+                        java.security.cert.X509Certificate[] c, String a) {}
+                @Override public void checkServerTrusted(
+                        java.security.cert.X509Certificate[] c, String a) {}
+                @Override public java.security.cert.X509Certificate[] getAcceptedIssuers() {
+                    return new java.security.cert.X509Certificate[0];
+                }
+            };
+            SSLContext c = SSLContext.getInstance("TLS");
+            c.init(null, new javax.net.ssl.TrustManager[]{tm}, null);
+            cli = c;
+            return cli;
+        } catch (Throwable t) {
+            Logx.e("建上游 SSLContext 失败：" + t);
             return null;
         }
     }

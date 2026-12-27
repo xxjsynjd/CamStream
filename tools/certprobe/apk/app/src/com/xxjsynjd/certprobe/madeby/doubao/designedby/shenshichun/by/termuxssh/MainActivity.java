@@ -60,7 +60,8 @@ public class MainActivity extends Activity implements Logx.Sink {
 
     private TextView logView;
     private EditText ipBox, portBox;
-    private Button btnLocal, btnVpn, btnStop;
+    private Button btnLocal, btnVpn, btnStop, btnMode;
+    private int mode = MitmVpnService.MODE_RELAY;
     private TextView status;
 
     private ServerThread local;
@@ -102,6 +103,9 @@ public class MainActivity extends Activity implements Logx.Sink {
         TextView hint = new TextView(this);
         hint.setText("假服务端：本机起自签 HTTPS，看客户端敢不敢连。\n"
                 + "VPN 劫持：把去目标 IP 的流量拉进 tun，自己当服务端握手。\n"
+                + "真转发：中间人两头都接——客户端收到我的证书，我再用真 TLS 连服务器，\n"
+                + "        请求响应原样搬过去，客户端察觉不到。\n"
+                + "假响应：不回真服务器，只回一段假的 JSON，用来证明它确实连了。\n"
                 + "客户端把请求发过来 = 没校验证书；握手就断 = 校验生效。");
         hint.setTextColor(Color.parseColor("#9aa0a6"));
         hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
@@ -124,6 +128,20 @@ public class MainActivity extends Activity implements Logx.Sink {
             }
         });
         row.addView(btnLocal);
+
+        btnMode = new Button(this);
+        btnMode.setText("真转发");
+        btnMode.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                mode = (mode == MitmVpnService.MODE_RELAY)
+                        ? MitmVpnService.MODE_FAKE : MitmVpnService.MODE_RELAY;
+                btnMode.setText(mode == MitmVpnService.MODE_RELAY ? "真转发" : "假响应");
+                Logx.i("模式切换为：" + (mode == MitmVpnService.MODE_RELAY
+                        ? "真转发（两头都接，客户端无感）"
+                        : "假响应（只证明它连了）"));
+            }
+        });
+        row.addView(btnMode);
 
         btnVpn = new Button(this);
         btnVpn.setText("VPN 劫持");
@@ -361,6 +379,7 @@ public class MainActivity extends Activity implements Logx.Sink {
         Intent i = new Intent(this, MitmVpnService.class);
         i.putExtra(MitmVpnService.EXTRA_IP, ip);
         i.putExtra(MitmVpnService.EXTRA_PORT, port);
+        i.putExtra(MitmVpnService.EXTRA_MODE, mode);
         startService(i);
         Logx.i("已请求 VPN 劫持 " + ip + ":" + port + "，日志在下面继续");
     }

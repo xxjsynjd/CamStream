@@ -31,6 +31,10 @@ public class MitmVpnService extends VpnService implements Runnable {
 
     static final String EXTRA_IP = "ip";
     static final String EXTRA_PORT = "port";
+    static final String EXTRA_MODE = "mode";
+    static final int MODE_RELAY = 1;    // 真转发：两头都接，客户端毫无察觉
+    static final int MODE_FAKE = 2;     // 假响应：只证明它连了，不改内容
+    private int mode = MODE_RELAY;
 
     private static final int MTU = 1500;
     private static final byte FIN = 0x01, SYN = 0x02, RST = 0x04, PSH = 0x08, ACK = 0x10;
@@ -59,6 +63,7 @@ public class MitmVpnService extends VpnService implements Runnable {
             int port = intent.getIntExtra(EXTRA_PORT, 12569);
             if (ip != null && ip.length() > 0) targetIp = ip;
             targetPort = port >= 0 ? port : 0;   // 0 = 任意端口
+            mode = intent.getIntExtra(EXTRA_MODE, MODE_RELAY);
         }
         inst = this;
         startMitm();
@@ -116,7 +121,8 @@ public class MitmVpnService extends VpnService implements Runnable {
             beat.setDaemon(true);
             beat.start();
             Logx.i("MITM 已启动，劫持 " + targetIp
-                    + (targetPort == 0 ? " 任意端口" : ":" + targetPort));
+                    + (targetPort == 0 ? " 任意端口" : ":" + targetPort)
+                    + "  模式=" + (mode == MODE_RELAY ? "真转发(relay)" : "假响应(fake)"));
         } catch (Throwable t) {
             Logx.e("启动失败：" + t);
             stopSelf();
@@ -229,6 +235,7 @@ public class MitmVpnService extends VpnService implements Runnable {
             Logx.i("SYN 命中 → " + int2ip(dstIp) + ":" + dport
                     + "（来自 " + int2ip(srcIp) + ":" + sport + "）");
             sendTcp(c, SYN | ACK, null);
+            if (mode == MODE_RELAY) c.startRelay(this);
             stat();
             return;
         }
@@ -312,7 +319,7 @@ public class MitmVpnService extends VpnService implements Runnable {
             }
             if ((flags & (SYN | FIN)) != 0) c.sndNxt = (c.sndNxt + 1) & 0x7fffffff;
 
-            out.write(ByteBuffer.wrap(p));
+            synchronized (out) { out.write(ByteBuffer.wrap(p)); }
         } catch (Throwable t) {
             Logx.e("发包失败：" + t);
         }
@@ -329,6 +336,10 @@ public class MitmVpnService extends VpnService implements Runnable {
         int sndNxt;           // 下一个要发的序号
 
         SSLEngine tls;
+        javax.net.ssl.SSLSocket up;
+        java.io.OutputStream upOut;
+        java.io.InputStream upIn;
+        volatile boolean upReady, upDead;
         ByteBuffer netIn;     // 待解密的密文
         ByteBuffer netOut;    // 待发出的密文
         ByteBuffer appIn;     // 已解密的应用数据
@@ -353,6 +364,7 @@ public class MitmVpnService extends VpnService implements Runnable {
 
         void onTlsData(byte[] data, MitmVpnService svc) {
             if (tls == null) return;
+            synchronized (this) {
             try {
                 netIn.put(data);
                 netIn.flip();
@@ -370,6 +382,7 @@ public class MitmVpnService extends VpnService implements Runnable {
                 tls = null;
             } catch (Throwable t) {
                 Logx.e("onTlsData：" + t);
+            }
             }
         }
 
@@ -389,6 +402,86 @@ public class MitmVpnService extends VpnService implements Runnable {
                 }
             } catch (Throwable t) {
                 Logx.e("握手发包失败：" + t);
+            }
+        }
+
+        /** 把客户端明文原样送上游。上游还没连上就先排队，别丢 */
+        void pushUp(byte[] d) {
+            for (int i = 0; i < 40 && !upReady && !upDead; i++) {
+                try { Thread.sleep(50); } catch (Throwable ignored) {}
+            }
+            if (upOut == null || upDead) return;
+            try {
+                synchronized (this) {
+                    upOut.write(d);
+                    upOut.flush();
+                }
+            } catch (Throwable t) {
+                Logx.e("写上游失败：" + t);
+                upDead = true;
+            }
+        }
+
+        /** 真正的中转：protect 绕过 tun 直连真服务器，再把响应加密塞回客户端 */
+        void startRelay(final MitmVpnService svc) {
+            Thread t = new Thread(new Runnable() {
+                @Override public void run() {
+                    String dst = int2ip(dstIp) + ":" + dstPort;
+                    try {
+                        javax.net.ssl.SSLContext sc = Ssl.client();
+                        if (sc == null) { upDead = true; return; }
+                        javax.net.ssl.SSLSocket s = (javax.net.ssl.SSLSocket)
+                                sc.getSocketFactory().createSocket();
+                        svc.protect(s);                       // 关键：自己出去的流量不能再进 tun
+                        s.connect(new java.net.InetSocketAddress(int2ip(dstIp), dstPort), 4000);
+                        s.setSoTimeout(0);
+                        s.startHandshake();
+                        up = s;
+                        upOut = s.getOutputStream();
+                        upIn = s.getInputStream();
+                        upReady = true;
+                        Logx.ok("上游已接通 " + dst + "（" + s.getSession().getProtocol() + "）");
+                        byte[] b = new byte[8192];
+                        int n;
+                        while ((n = upIn.read(b)) > 0) {
+                            byte[] chunk = new byte[n];
+                            System.arraycopy(b, 0, chunk, 0, n);
+                            sendPlain(svc, chunk);
+                        }
+                        Logx.i("上游关闭 " + dst);
+                    } catch (Throwable ex) {
+                        Logx.e("连上游 " + dst + " 失败：" + ex);
+                    } finally {
+                        upDead = true;
+                        try { if (up != null) up.close(); } catch (Throwable ignored) {}
+                    }
+                }
+            }, "relay-" + dstPort);
+            t.setDaemon(true);
+            t.start();
+        }
+
+        /** 上游的明文用我们的证书加密后发回客户端 */
+        void sendPlain(MitmVpnService svc, byte[] plain) {
+            if (tls == null) return;
+            synchronized (this) {
+                try {
+                    ByteBuffer src = ByteBuffer.wrap(plain);
+                    for (int i = 0; i < 16 && src.hasRemaining(); i++) {
+                        tls.wrap(src, netOut);
+                        netOut.flip();
+                        if (netOut.hasRemaining()) {
+                            byte[] o = new byte[netOut.remaining()];
+                            netOut.get(o);
+                            netOut.compact();
+                            svc.sendTcp(this, ACK | PSH, o);
+                        } else {
+                            netOut.compact();
+                        }
+                    }
+                } catch (Throwable t) {
+                    Logx.e("回写客户端失败：" + t);
+                }
             }
         }
 
@@ -413,6 +506,11 @@ public class MitmVpnService extends VpnService implements Runnable {
             appIn.compact();
             String s = new String(b, java.nio.charset.Charset.forName("UTF-8"));
             reqBuf.append(s);
+
+            if (mode == MODE_RELAY) {
+                pushUp(b);
+                return;
+            }
 
             String sofar = reqBuf.toString();
             if (!replied && sofar.contains("\r\n\r\n")) {
