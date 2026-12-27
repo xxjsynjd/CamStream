@@ -3356,7 +3356,7 @@ public class MainActivity extends Activity {
 
     /** 自动授权也失败时的兜底说明：三条路，按可行性排 */
     private void termuxNoPermDialog() {
-        new android.app.AlertDialog.Builder(this)
+        new ObsDialog(this)
                 .setTitle(L.t("termuxNoPermTitle"))
                 .setMessage(L.t("termuxNoPermBody"))
                 .setPositiveButton(L.t("termuxRetryAdb"), new android.content.DialogInterface.OnClickListener() {

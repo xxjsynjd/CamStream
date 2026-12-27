@@ -175,10 +175,11 @@ public class ObsDialog {
             row.setOrientation(stacked ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
             row.setGravity(stacked ? Gravity.END : Gravity.END);
             row.setPadding(0, (int) (dp * 14), 0, 0);
-            /* Android 的次序：中立 → 否定 → 肯定，跟 OBS 对话框里按钮靠右一致 */
+            /* OBS/Qt 的次序：确定在左、中立居中、取消在最右（Windows 上 QDialogButtonBox
+               就是 WinOk 打头），整排贴着面板右下角 */
+            addBtn(row, POSITIVE, dp, false, stacked);
             addBtn(row, NEUTRAL, dp, true, stacked);
             addBtn(row, NEGATIVE, dp, true, stacked);
-            addBtn(row, POSITIVE, dp, false, stacked);
             panel.addView(row);
         }
 
@@ -206,7 +207,7 @@ public class ObsDialog {
             tv.setTextSize(13);
             tv.setGravity(Gravity.CENTER);
             tv.setPadding((int) (dp * 16), (int) (dp * 9), (int) (dp * 16), (int) (dp * 9));
-            tv.setBackground(PanelKit.buttonBg(dp));
+            tv.setBackground(kind == POSITIVE ? primaryBtnBg(dp) : PanelKit.buttonBg(dp));
             tv.setClickable(true);
             tv.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
@@ -229,6 +230,15 @@ public class ObsDialog {
             row.addView(tv, lp);
             return;
         }
+    }
+
+    /** 默认按钮（OBS 的确定键）：--primary 描边，其余同 QPushButton */
+    private Drawable primaryBtnBg(float dp) {
+        StateListDrawable s = new StateListDrawable();
+        s.addState(new int[]{android.R.attr.state_pressed},
+                PanelKit.roundBg(PanelKit.BG_WINDOW, PanelKit.PRIMARY, dp, 4));
+        s.addState(new int[]{}, PanelKit.roundBg(PanelKit.GREY4, PanelKit.PRIMARY, dp, 4));
+        return s;
     }
 
     /** 列表项：常态透明，按下 --primary 蓝底圆角（QMenu::item:selected） */
