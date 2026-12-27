@@ -10,6 +10,7 @@
 如果不一致，说明探测脚本自己的判定有问题，得先修脚本。
 """
 
+import time
 import json
 import sys
 import threading
@@ -49,6 +50,20 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         p = self.path.split("?")[0]
         weak = (MODE == "weak")
+
+        if MODE == "deny2":
+            # 多帧但每帧都一样的拒绝图（真机 /video 的表现）
+            if p in ("/video", "/video2"):
+                return self._stream_deny()
+            if p == "/snapshot":
+                return self._send(200, "image/jpeg", MASK)
+            if p == "/api/frame":
+                return self._send(200, "image/jpeg", DENY_IMG)
+            if p in ("/api/audio", "/api/mic"):
+                return self._err("manifest required")
+            if p == "/api/fingerprint":
+                return self._send(200, "text/plain", b"AB:CD:EF:01")
+            return self._err("pass or signature required")
 
         if MODE == "deny":
             # 拒绝图模式：/video2 与 /api/frame 推的是黑屏字幕拒绝帧（静态、比掩码大）
@@ -133,6 +148,19 @@ class H(BaseHTTPRequestHandler):
                 frame = fake_jpeg(6000 + i * 700, bytes([65 + i]))
                 self.wfile.write(b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + frame + b"\r\n")
                 self.wfile.flush()
+        except Exception:
+            pass
+
+    def _stream_deny(self):
+        """像服务端 streamDenied：每秒推一帧同样的拒绝黑屏帧"""
+        self.send_response(200)
+        self.send_header("Content-Type", MJPEG)
+        self.end_headers()
+        try:
+            for _ in range(3):
+                self.wfile.write(b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + DENY_IMG + b"\r\n")
+                self.wfile.flush()
+                time.sleep(0.5)
         except Exception:
             pass
 

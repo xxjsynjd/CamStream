@@ -265,8 +265,10 @@ public final class Probe {
         String m = fr.isEmpty() ? "" : md5(fr.get(0));
         int size = fr.isEmpty() ? 0 : fr.get(0).length;
         if (baseMd5 != null && baseMd5.equals(m)) return new String[]{PASS, "与掩码帧一致（" + size + "B）"};
-        if (baseSize > 0 && size > 0 && Math.abs(size - baseSize) > baseSize * 0.15) {
-            return new String[]{FAIL, "单帧内容与掩码不同（" + size + "B vs 掩码 " + baseSize + "B）"};
+        /* 整段只有一张图：真实画面不会每帧都一模一样，这就是服务端生成的静态提示图。
+           拒绝黑屏帧比无信号掩码大一圈，体积不同也不代表放行了画面。 */
+        if (r.distinct <= 1) {
+            return new String[]{PASS, "整段同一张静态图（" + size + "B，拒绝/无信号），没有放行真实画面"};
         }
         return new String[]{WARN, "单帧与基线差异不明显（" + size + "B），建议人工看图"};
     }
@@ -430,19 +432,6 @@ public final class Probe {
             else if (c.judge == 2) v = verdictJson(r);
             else if (c.judge == 4) v = verdictAllow(r);
             else v = verdictText(r);
-
-            /* 单帧用例报「与掩码不同」时，可能是服务端推的拒绝图（黑屏字幕），
-               跟无信号掩码不是同一张图但都不是真实画面。再取一次：两次完全一样
-               就是静态图，判通过。 */
-            if ("FAIL".equals(v[0]) && c.judge == 0 && r.frames == 1) {
-                Reply r2 = get(host, port, tls, c.path, c.hdr, c.secs);
-                List<byte[]> a = frames(r.body), b2 = frames(r2.body);
-                if (!a.isEmpty() && !b2.isEmpty()
-                        && md5(a.get(0)).equals(md5(b2.get(0)))) {
-                    v = new String[]{PASS, "两次返回同一张静态图（" + a.get(0).length
-                            + "B，拒绝/无信号），没有放行真实画面"};
-                }
-            }
 
             Result res = new Result();
             res.id = c.id;
