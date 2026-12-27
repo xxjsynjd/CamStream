@@ -74,6 +74,16 @@ public final class TermuxSetup {
             return r;
         }
         DiagLog.log("TermuxSetup 权限态：" + permState(ctx));
+        /* 权限没给就别发 Intent 了：Android 10 及以下这种权限弹不出框，
+           发出去只会拿到 SecurityException，被误读成「服务起不来」 */
+        try {
+            if (Build.VERSION.SDK_INT >= 23 && ctx.checkSelfPermission(PERM_RUN)
+                    != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                r.note = "缺权限 Termux RUN_COMMAND：系统未授予该权限";
+                DiagLog.log("TermuxSetup 跳过调用：" + r.note);
+                return r;
+            }
+        } catch (Throwable ignored) {}
         try {
             Intent res = new Intent(ACTION_RESULT).setPackage(ctx.getPackageName());
             PendingIntent pi = PendingIntent.getBroadcast(ctx,
