@@ -389,7 +389,7 @@ public class MainActivity extends Activity {
         listPage.addView(plSearch, searchLp);
 
         playList = new android.widget.ListView(this);
-        playList.setBackgroundColor(Color.parseColor("#181B21"));
+        playList.setBackgroundColor(PanelKit.GREY6);
         playList.setDividerHeight(0);
         playAdapter = new PlaylistAdapter();
         playList.setAdapter(playAdapter);
@@ -3632,8 +3632,8 @@ public class MainActivity extends Activity {
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(android.view.Gravity.CENTER_VERTICAL);
         row.setBackground(active
-                ? PanelKit.roundBg(PanelKit.GREY3, PanelKit.GREY3, dp, 3)
-                : PanelKit.roundBg(PanelKit.GREY6, PanelKit.GREY6, dp, 3));
+                ? PanelKit.itemBg(true, dp, 0)
+                : PanelKit.itemBg(false, dp, PanelKit.GREY6));
         row.setPadding((int) (dp * 10), (int) (dp * 8), (int) (dp * 10), (int) (dp * 8));
         LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -3642,7 +3642,7 @@ public class MainActivity extends Activity {
 
         TextView title = new TextView(this);
         title.setText(name);
-        title.setTextColor(active ? PanelKit.TEXT : Color.parseColor("#D5D8DE"));
+        title.setTextColor(PanelKit.TEXT);
         title.setTextSize(13);
         title.setSingleLine(true);
         title.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -4091,8 +4091,9 @@ public class MainActivity extends Activity {
             tv.setText(rows.get(i));
             /* 高亮比的是真实下标：过滤后当前这首若还在列表里，照样高亮 */
             boolean on = (realIndex(i) == cur);
-            tv.setTextColor(on ? Color.parseColor("#F0B429") : PanelKit.TEXT);
-            tv.setBackgroundColor(on ? PanelKit.SELECT : PanelKit.rowBg(i));
+            float d = tv.getResources().getDisplayMetrics().density;
+            tv.setTextColor(PanelKit.TEXT);
+            tv.setBackground(PanelKit.itemBg(on, d, PanelKit.GREY6));
             return tv;
         }
     }

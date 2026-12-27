@@ -32,6 +32,8 @@ public final class PanelKit {
     private static final int D_GREY3 = Color.parseColor("#464B59");
     private static final int D_BORDER = Color.parseColor("#3C404D");
     private static final int D_PRIMARY = Color.parseColor("#284CB8");
+    /** Yami: --primary_light: var(--blue2) #476BD7 */
+    private static final int D_PRIMARY_LIGHT = Color.parseColor("#476BD7");
     private static final int D_TEXT = Color.parseColor("#FFFFFF");
     private static final int D_TEXT_MUTED = Color.parseColor("#969696");
     private static final int D_SELECT = Color.parseColor("#2A2116");
@@ -44,6 +46,8 @@ public final class PanelKit {
     public static int GREY3 = D_GREY3;
     public static int BORDER = D_BORDER;
     public static int PRIMARY = D_PRIMARY;
+    /** --primary_light：列表选中项的 1px 描边 */
+    public static int PRIMARY_LIGHT = D_PRIMARY_LIGHT;
     public static int TEXT = D_TEXT;
     public static int TEXT_MUTED = D_TEXT_MUTED;
     /** 播放列表当前行的高亮底（Yami 里是偏暖的一层） */
@@ -58,7 +62,11 @@ public final class PanelKit {
         if (grey4 != 0) GREY4 = grey4;
         if (grey3 != 0) GREY3 = grey3;
         if (border != 0) BORDER = border;
-        if (primary != 0) { PRIMARY = primary; SELECT = blend(primary, 0xFF000000, 0.78f); }
+        if (primary != 0) {
+            PRIMARY = primary;
+            PRIMARY_LIGHT = blend(primary, 0xFFFFFFFF, 0.18f);
+            SELECT = blend(primary, 0xFF000000, 0.78f);
+        }
         if (text != 0) TEXT = text;
         if (muted != 0) TEXT_MUTED = muted;
     }
@@ -71,6 +79,7 @@ public final class PanelKit {
         GREY3 = D_GREY3;
         BORDER = D_BORDER;
         PRIMARY = D_PRIMARY;
+        PRIMARY_LIGHT = D_PRIMARY_LIGHT;
         TEXT = D_TEXT;
         TEXT_MUTED = D_TEXT_MUTED;
         SELECT = D_SELECT;
@@ -102,6 +111,15 @@ public final class PanelKit {
         g.setCornerRadius(dp * radiusDp);
         if (stroke != 0) g.setStroke(Math.max(1, Math.round(dp)), stroke);
         return g;
+    }
+
+    /**
+     * OBS Yami 列表项（QListWidget::item）：
+     *   选中 —— 底 var(--primary) #284CB8、1px 边 var(--primary_light) #476BD7、4px 圆角
+     *   常态 —— 底跟列表底同色、无描边（Yami 里 item 的 border 是 transparent）
+     */
+    public static GradientDrawable itemBg(boolean on, float dp, int base) {
+        return on ? roundBg(PRIMARY, PRIMARY_LIGHT, dp, 4) : roundBg(base, 0, dp, 4);
     }
 
     /** QLineEdit / QSpinBox：常态 #3C404D，聚焦变 #1D1F26 + 蓝框 */
