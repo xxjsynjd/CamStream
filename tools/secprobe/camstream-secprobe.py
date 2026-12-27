@@ -462,6 +462,13 @@ def main():
         h.update(base_hdr)
         r = raw_request(args.host, args.port, args.https, path, h, secs)
         v, detail = judge(r)
+        # 单帧判成不同图时，可能是服务端推的拒绝图（黑屏字幕）：再取一次，
+        # 两次完全一致说明是静态图，没有真实画面
+        if v == BAD and r.frames == 1 and path.startswith(("/video", "/api/frame", "/snapshot")):
+            r2 = raw_request(args.host, args.port, args.https, path, h, secs)
+            f1, f2 = split_frames(r.body), split_frames(r2.body)
+            if f1 and f2 and hashlib.md5(f1[0]).hexdigest() == hashlib.md5(f2[0]).hexdigest():
+                v, detail = OK, "两次返回同一张静态图（%dB，拒绝/无信号），没有放行真实画面" % len(f1[0])
         rows.append({"id": cid, "group": group, "name": name, "expect": expect,
                      "verdict": v, "detail": detail, "path": path,
                      "bytes": r.bytes_read, "secs": round(r.elapsed, 2)})

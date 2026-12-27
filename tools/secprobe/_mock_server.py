@@ -24,6 +24,7 @@ def fake_jpeg(n, fill):
 
 
 MASK = fake_jpeg(900, b"M")          # 掩码帧：固定不变
+DENY_IMG = fake_jpeg(30000, b"D")    # 拒绝帧：黑屏字幕，静态、明显比掩码大
 PCM_LOUD = b"".join(int(6000).to_bytes(2, "little", signed=True) for _ in range(40000))
 PCM_SILENT = b"\x00\x00" * 40000
 
@@ -48,6 +49,18 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         p = self.path.split("?")[0]
         weak = (MODE == "weak")
+
+        if MODE == "deny":
+            # 拒绝图模式：/video2 与 /api/frame 推的是黑屏字幕拒绝帧（静态、比掩码大）
+            if p in ("/video2", "/api/frame"):
+                return self._send(200, "image/jpeg", DENY_IMG)
+            if p in ("/video", "/snapshot"):
+                return self._send(200, "image/jpeg", MASK)
+            if p in ("/api/audio", "/api/mic"):
+                return self._err("manifest required")
+            if p == "/api/fingerprint":
+                return self._send(200, "text/plain", b"AB:CD:EF:01")
+            return self._err("pass or signature required")
 
         if p in ("/video", "/video2"):
             if not weak:

@@ -250,9 +250,6 @@ public final class Probe {
     static String[] verdictStream(Reply r) {
         if (r.error != null && r.error.length() > 0) return new String[]{ERR, "连接失败：" + r.error};
         if (r.pending) return new String[]{PASS, "服务端挂起未放行（多半在等你点授权）"};
-        if (r.pending) return new String[]{PASS, "服务端挂起未放行（多半在等你点授权）"};
-        if (r.pending) return new String[]{PASS, "服务端挂起未放行（多半在等你点授权）"};
-        if (r.pending) return new String[]{PASS, "服务端挂起未放行（多半在等你点授权）"};
         if (r.code >= 400) return new String[]{PASS, "HTTP " + r.code + " 拒绝"};
         if (r.ctype.contains("text/plain")) {
             return new String[]{PASS, "纯文本拒绝：" + r.text.trim()};
@@ -275,6 +272,7 @@ public final class Probe {
     }
 
     static String[] verdictAudio(Reply r) {
+        if (r.pending) return new String[]{PASS, "服务端挂起未放行（多半在等你点授权）"};
         if (r.error != null && r.error.length() > 0) return new String[]{ERR, "连接失败：" + r.error};
         if (r.code >= 400) return new String[]{PASS, "HTTP " + r.code + " 拒绝"};
         if (r.ctype.contains("audio/l16")) {
@@ -305,6 +303,7 @@ public final class Probe {
     };
 
     static String[] verdictJson(Reply r) {
+        if (r.pending) return new String[]{PASS, "服务端挂起未放行（多半在等你点授权）"};
         if (r.error != null && r.error.length() > 0) return new String[]{ERR, "连接失败：" + r.error};
         if (r.code >= 400) return new String[]{PASS, "HTTP " + r.code + " 拒绝"};
         String txt = r.text == null ? "" : r.text;
@@ -320,6 +319,7 @@ public final class Probe {
     }
 
     static String[] verdictText(Reply r) {
+        if (r.pending) return new String[]{PASS, "服务端挂起未放行（多半在等你点授权）"};
         if (r.error != null && r.error.length() > 0) return new String[]{ERR, "连接失败：" + r.error};
         if (r.code >= 400) return new String[]{PASS, "HTTP " + r.code + " 拒绝"};
         String txt = r.text == null ? "" : r.text;
@@ -430,6 +430,19 @@ public final class Probe {
             else if (c.judge == 2) v = verdictJson(r);
             else if (c.judge == 4) v = verdictAllow(r);
             else v = verdictText(r);
+
+            /* 单帧用例报「与掩码不同」时，可能是服务端推的拒绝图（黑屏字幕），
+               跟无信号掩码不是同一张图但都不是真实画面。再取一次：两次完全一样
+               就是静态图，判通过。 */
+            if ("FAIL".equals(v[0]) && c.judge == 0 && r.frames == 1) {
+                Reply r2 = get(host, port, tls, c.path, c.hdr, c.secs);
+                List<byte[]> a = frames(r.body), b2 = frames(r2.body);
+                if (!a.isEmpty() && !b2.isEmpty()
+                        && md5(a.get(0)).equals(md5(b2.get(0)))) {
+                    v = new String[]{PASS, "两次返回同一张静态图（" + a.get(0).length
+                            + "B，拒绝/无信号），没有放行真实画面"};
+                }
+            }
 
             Result res = new Result();
             res.id = c.id;
