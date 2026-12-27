@@ -1042,8 +1042,13 @@ public class HttpServer {
                 /* 只回证书 SHA-256：证书本身是公开信息，这不降低安全性；
                  * 给 camctl fingerpoint / 网页做 pinning 核对用。 */
                 String fpTxt = Tls.fingerprint(host.context());
-                send(s, "text/plain; charset=utf-8",
-                        (fpTxt == null ? "unavailable\n" : fpTxt + "\n").getBytes("UTF-8"), true);
+                String spkiTxt = Tls.spkiBase64(host.context());
+                /* 第一行仍是整证书 SHA-256（老客户端只读第一行，保持兼容）；
+                 * 再补 spki= 一行，camctl trust 拿它做 curl --pinnedpubkey */
+                StringBuilder fb = new StringBuilder();
+                fb.append(fpTxt == null ? "unavailable" : fpTxt).append("\n");
+                if (spkiTxt != null) fb.append("spki=").append(spkiTxt).append("\n");
+                send(s, "text/plain; charset=utf-8", fb.toString().getBytes("UTF-8"), true);
             } else if ("/api/status".equals(route)) {
                 // 通道关：状态也是信息（设备名、分辨率、是否设口令），要真凭据才给
                 if (cfgUser == null && !operatorAuthorized(ip, webTok, camPass, appId,
