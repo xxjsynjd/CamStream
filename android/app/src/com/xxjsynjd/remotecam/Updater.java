@@ -571,8 +571,116 @@ public final class Updater {
         }
     }
 
-    /** 拉起系统安装器；没给「安装未知应用」就先跳设置页 */
+    /* ——— 先试 Shizuku 静默装（免 root），不行再弹系统安装器 ——— */
+
+    private static final int REQ_SHZ = 4601;
+    private static java.lang.ref.WeakReference<Activity> ACT_REF;
+    private static boolean SHZ_LISTENER;
+
     private static void install(final Activity act, File apk) {
+        if (tryShizuku(act, apk)) return;
+        openInstaller(act, apk);
+    }
+
+    /** 返回 true 表示这次交给 Shizuku 处理（含等授权），不再弹安装器 */
+    private static boolean tryShizuku(final Activity act, File apk) {
+        try {
+            if (android.os.Build.VERSION.SDK_INT < 24) return false;
+            if (!rikka.shizuku.Shizuku.pingBinder()) return false;
+            ACT_REF = new java.lang.ref.WeakReference<Activity>(act);
+            if (rikka.shizuku.Shizuku.checkSelfPermission()
+                    != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                PENDING = apk;
+                addShzListener();
+                rikka.shizuku.Shizuku.requestPermission(REQ_SHZ);
+                Toast.makeText(act, L.t("shzNeedPerm"), Toast.LENGTH_LONG).show();
+                return true;
+            }
+            return shzInstall(act, apk);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private static void addShzListener() {
+        if (SHZ_LISTENER) return;
+        try {
+            rikka.shizuku.Shizuku.addRequestPermissionResultListener(
+                    new rikka.shizuku.Shizuku.OnRequestPermissionResultListener() {
+                        public void onRequestPermissionResult(int requestCode, int grantResult) {
+                            if (requestCode != REQ_SHZ) return;
+                            Activity a = ACT_REF == null ? null : ACT_REF.get();
+                            File f = PENDING;
+                            if (a == null || f == null || !f.exists()) return;
+                            PENDING = null;
+                            if (grantResult == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                                install(a, f);
+                            } else {
+                                Toast.makeText(a, L.t("shzDenied"), Toast.LENGTH_LONG).show();
+                                openInstaller(a, f);
+                            }
+                        }
+                    });
+            SHZ_LISTENER = true;
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 复制到公共 Download（shell 读得到）后执行 pm install */
+    private static boolean shzInstall(final Activity act, final File apk) {
+        final File pub = new File(Environment.getExternalStoragePublicDirectory(
+                Environment.DIRECTORY_DOWNLOADS), apk.getName());
+        if (!pub.exists() || pub.length() != apk.length()) {
+            if (!copyFile(apk, pub)) return false;
+        }
+        Toast.makeText(act, L.t("shzInstalling"), Toast.LENGTH_SHORT).show();
+        final Handler ui = new Handler(Looper.getMainLooper());
+        final Activity a = act;
+        new Thread(new Runnable() {
+            public void run() {
+                int code = -1;
+                try {
+                    Process p = rikka.shizuku.Shizuku.newProcess(
+                            new String[]{"pm", "install", "-r", pub.getAbsolutePath()},
+                            null, null);
+                    code = p.waitFor();
+                } catch (Throwable ignored) {
+                }
+                final int fc = code;
+                ui.post(new Runnable() {
+                    public void run() {
+                        if (fc == 0) {
+                            Toast.makeText(a, L.t("shzDone"), Toast.LENGTH_LONG).show();
+                        } else {
+                            Toast.makeText(a, L.t("shzFail"), Toast.LENGTH_LONG).show();
+                            openInstaller(a, apk);
+                        }
+                    }
+                });
+            }
+        }).start();
+        return true;
+    }
+
+    private static boolean copyFile(File src, File dst) {
+        try {
+            File dir = dst.getParentFile();
+            if (dir != null && !dir.exists()) dir.mkdirs();
+            java.io.FileInputStream fi = new java.io.FileInputStream(src);
+            java.io.FileOutputStream fo = new java.io.FileOutputStream(dst);
+            byte[] b = new byte[64 * 1024];
+            int n;
+            while ((n = fi.read(b)) > 0) fo.write(b, 0, n);
+            fi.close();
+            fo.close();
+            return dst.length() == src.length();
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** 拉起系统安装器；没给「安装未知应用」就先跳设置页 */
+    private static void openInstaller(final Activity act, File apk) {
         if (android.os.Build.VERSION.SDK_INT >= 26
                 && !act.getPackageManager().canRequestPackageInstalls()) {
             PENDING = apk;

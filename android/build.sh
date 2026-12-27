@@ -14,6 +14,7 @@ APP="$HERE/app"
 OUT="$HERE/out"
 WORK="$HERE/build"
 KS="$HERE/camstream.keystore"
+LIB="$HERE/libs"        # Shizuku api/provider jar（纯命令行构建，不走 gradle）
 
 VER=$(grep -o 'android:versionName="[^"]*"' "$APP/AndroidManifest.xml" | head -1 | sed 's/.*="\(.*\)"/\1/')
 rm -rf "$WORK" "$OUT"
@@ -53,13 +54,14 @@ echo "==> 3/6 编译 Java"
 find "$APP/src" "$WORK/gen" "$HERE/ext/src" -name "*.java" > "$WORK/sources.txt"
 "$JAVA_HOME/bin/javac" -encoding UTF-8 -source 8 -target 8 -nowarn \
   -bootclasspath "$PLATFORM" \
+  -cp "$LIB/*" \
   -d "$WORK/classes" \
   @"$WORK/sources.txt" > "$WORK/javac.log" 2>&1
 grep -v "bootstrap class path" "$WORK/javac.log" | head -20 || true
 
 echo "==> 4/6 dex"
 find "$WORK/classes" -name "*.class" > "$WORK/classes.txt"
-"$BT/d8" --lib "$PLATFORM" --min-api 21 --output "$WORK/dex" @"$WORK/classes.txt"
+"$BT/d8" --lib "$PLATFORM" --min-api 21 --output "$WORK/dex" @"$WORK/classes.txt" $(ls "$LIB"/*.jar 2>/dev/null)
 
 echo "==> 5/6 塞 dex 和内置 ffmpeg 并对齐"
 FF_BIN="$HERE/../tools/ffmpeg/out-deps-full/bin/ffmpeg"   # 全量第三方库版
