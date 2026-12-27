@@ -42,7 +42,11 @@ public class MitmVpnService extends VpnService implements Runnable {
 
     private String targetIp = "192.168.0.100";
     private int targetPort = 12569;
-    private int targetIpBin;
+    private int netIp, netMask = 0xffffffff, netPrefix = 32;
+
+    // 收包统计：没结果时先看这里，能一眼分清「没包进来」和「包进来了没命中」
+    private long cIn, cHit, cSyn, cTls, cData;
+    private long lastStat;
 
     private final Map<Integer, Conn> conns = new HashMap<Integer, Conn>();
 
@@ -54,7 +58,7 @@ public class MitmVpnService extends VpnService implements Runnable {
             String ip = intent.getStringExtra(EXTRA_IP);
             int port = intent.getIntExtra(EXTRA_PORT, 12569);
             if (ip != null && ip.length() > 0) targetIp = ip;
-            if (port > 0) targetPort = port;
+            targetPort = port >= 0 ? port : 0;   // 0 = 任意端口
         }
         inst = this;
         startMitm();
@@ -64,12 +68,12 @@ public class MitmVpnService extends VpnService implements Runnable {
     private void startMitm() {
         if (running) return;
         try {
-            targetIpBin = ip2int(targetIp);
+            parseRoute(targetIp);
 
             Builder b = new Builder();
             b.setSession("CertProbe MITM");
             b.addAddress("10.111.0.2", 32);
-            b.addRoute(targetIp, 32);          // 只劫持去目标的那一条，别的流量不动
+            b.addRoute(int2ip(netIp), netPrefix);   // 支持 192.168.0.0/24 这种整段劫持
             b.setMtu(MTU);
             b.setBlocking(true);
             tun = b.establish();
@@ -84,7 +88,8 @@ public class MitmVpnService extends VpnService implements Runnable {
             worker = new Thread(this, "mitm-tun");
             worker.setDaemon(true);
             worker.start();
-            Logx.i("MITM 已启动，劫持 " + targetIp + ":" + targetPort);
+            Logx.i("MITM 已启动，劫持 " + targetIp
+                    + (targetPort == 0 ? " 任意端口" : ":" + targetPort));
         } catch (Throwable t) {
             Logx.e("启动失败：" + t);
             stopSelf();
@@ -139,21 +144,33 @@ public class MitmVpnService extends VpnService implements Runnable {
         if ((vihl >> 4) != 4) return;                 // 只处理 IPv4
         int ihl = (vihl & 0x0f) * 4;
         if (n < ihl + 20) return;
-        if ((p[9] & 0xff) != 6) return;               // 只处理 TCP
+        cIn++;
+        if ((p[9] & 0xff) != 6) { stat(); return; }    // 只处理 TCP
         int totalLen = ((p[2] & 0xff) << 8) | (p[3] & 0xff);
         if (totalLen > n) totalLen = n;
 
         int srcIp = ip2int(p, 12);
         int dstIp = ip2int(p, 16);
-        if (dstIp != targetIpBin) return;             // 不是目标就不管
-
         int off = ihl;
         int sport = ((p[off] & 0xff) << 8) | (p[off + 1] & 0xff);
         int dport = ((p[off + 2] & 0xff) << 8) | (p[off + 3] & 0xff);
-        if (dport != targetPort) return;
+
+        if ((dstIp & netMask) != netIp || (targetPort != 0 && dport != targetPort)) {
+            // 进了 tun 但不是要测的：回 RST，别让客户端干等
+            if ((p[off + 13] & SYN) != 0 || (p[off + 13] & 0xff) == 0) {
+                Conn tmp = new Conn();
+                tmp.clientIp = srcIp;
+                tmp.clientPort = sport;
+                tmp.dstIp = dstIp;
+                tmp.dstPort = dport;
+                sendTcp(tmp, RST | ACK, null);
+            }
+            stat();
+            return;
+        }
+        cHit++;
 
         long seq = u32(p, off + 4);
-        long ack = u32(p, off + 8);
         int flags = p[off + 13] & 0xff;
         int doff = ((p[off + 12] & 0xff) >> 4) * 4;
         int payloadLen = totalLen - ihl - doff;
@@ -163,51 +180,71 @@ public class MitmVpnService extends VpnService implements Runnable {
             System.arraycopy(p, ihl + doff, payload, 0, payloadLen);
         }
 
-        Conn c = conns.get(sport);
+        long key = ((long) dstIp << 20) ^ (sport & 0xffff);
+        Conn c = conns.get((int) key);
+
         if ((flags & SYN) != 0 && c == null) {
             c = new Conn();
             c.clientIp = srcIp;
             c.clientPort = sport;
+            c.dstIp = dstIp;
+            c.dstPort = dport;
             c.rcvNxt = (seq + 1) & 0xffffffffL;
             c.sndNxt = (int) (System.nanoTime() & 0x7fffffff);
-            conns.put(sport, c);
-            Logx.i("收到 SYN，来自 " + int2ip(srcIp) + ":" + sport);
+            conns.put((int) key, c);
+            cSyn++;
+            Logx.i("SYN 命中 → " + int2ip(dstIp) + ":" + dport
+                    + "（来自 " + int2ip(srcIp) + ":" + sport + "）");
             sendTcp(c, SYN | ACK, null);
+            stat();
             return;
         }
         if (c == null) {
-            // 没有会话的包，回 RST，让客户端尽快失败而不是干等
             Conn tmp = new Conn();
             tmp.clientIp = srcIp;
             tmp.clientPort = sport;
-            tmp.sndNxt = (int) (ack & 0x7fffffff);
+            tmp.dstIp = dstIp;
+            tmp.dstPort = dport;
+            tmp.sndNxt = (int) (System.nanoTime() & 0x7fffffff);
             sendTcp(tmp, RST | ACK, null);
+            stat();
             return;
         }
 
         if ((flags & RST) != 0) {
-            conns.remove(sport);
-            Logx.i("客户端 RST，会话结束 " + sport);
+            conns.remove((int) key);
+            Logx.i("客户端 RST，会话结束 " + int2ip(dstIp) + ":" + dport);
+            stat();
             return;
         }
 
         if (payloadLen > 0) {
             if (seq != c.rcvNxt) {
-                // 乱序或重传：重发 ACK 让对端重传，不做缓存
-                sendTcp(c, ACK, null);
+                sendTcp(c, ACK, null);        // 乱序/重传：催对端重发，不缓存
+                stat();
                 return;
             }
             c.rcvNxt = (c.rcvNxt + payloadLen) & 0xffffffffL;
+            cData++;
             c.onTlsData(payload, this);
-            sendTcp(c, ACK, null);
         }
 
         if ((flags & FIN) != 0) {
             c.rcvNxt = (c.rcvNxt + 1) & 0xffffffffL;
             sendTcp(c, FIN | ACK, null);
-            conns.remove(sport);
-            Logx.i("会话结束（客户端 FIN）" + sport);
+            conns.remove((int) key);
+            Logx.i("会话结束（FIN）" + int2ip(dstIp) + ":" + dport);
         }
+        stat();
+    }
+
+    /** 每 3 秒把计数打一行，界面不刷屏但能看出有没有流量 */
+    private void stat() {
+        long now = System.currentTimeMillis();
+        if (now - lastStat < 3000) return;
+        lastStat = now;
+        Logx.i("统计 收包=" + cIn + " 命中=" + cHit + " SYN=" + cSyn
+                + " 数据包=" + cData + " 握手成功=" + cTls + " 会话=" + conns.size());
     }
 
     /* ------------------------------------------------------------------ 发包 */
@@ -223,13 +260,13 @@ public class MitmVpnService extends VpnService implements Runnable {
             p[3] = (byte) total;
             p[8] = 64;
             p[9] = 6;
-            int2ip(p, 12, targetIpBin);
+            int2ip(p, 12, c.dstIp);
             int2ip(p, 16, c.clientIp);
             checksumIp(p, 20);
 
             int o = 20;
-            p[o] = (byte) (targetPort >> 8);
-            p[o + 1] = (byte) targetPort;
+            p[o] = (byte) (c.dstPort >> 8);
+            p[o + 1] = (byte) c.dstPort;
             p[o + 2] = (byte) (c.clientPort >> 8);
             p[o + 3] = (byte) c.clientPort;
             u32(p, o + 4, c.sndNxt);
@@ -257,6 +294,8 @@ public class MitmVpnService extends VpnService implements Runnable {
     class Conn {
         int clientIp;
         int clientPort;
+        int dstIp;
+        int dstPort;
         long rcvNxt;          // 期望收到的下一个序号
         int sndNxt;           // 下一个要发的序号
 
@@ -359,7 +398,7 @@ public class MitmVpnService extends VpnService implements Runnable {
         void respond(MitmVpnService svc) {
             try {
                 String json = "{\"ok\":true,\"name\":\"CertProbe-MITM\",\"ip\":\"10.9.9.9\","
-                        + "\"port\":" + targetPort + ",\"version\":\"forged\",\"mitm\":true}";
+                        + "\"port\":" + dstPort + ",\"version\":\"forged\",\"mitm\":true}";
                 byte[] body = json.getBytes("UTF-8");
                 String head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
                         + "Content-Length: " + body.length + "\r\nConnection: close\r\n\r\n";
@@ -379,6 +418,27 @@ public class MitmVpnService extends VpnService implements Runnable {
     }
 
     /* ------------------------------------------------------------------ 工具 */
+
+    private void parseRoute(String spec) {
+        try {
+            if (spec.contains("/")) {
+                String[] a = spec.split("/");
+                netPrefix = Integer.parseInt(a[1].trim());
+                if (netPrefix < 0 || netPrefix > 32) netPrefix = 32;
+                netMask = netPrefix == 0 ? 0 : (0xffffffff << (32 - netPrefix));
+                netIp = ip2int(a[0].trim()) & netMask;
+            } else {
+                netPrefix = 32;
+                netMask = 0xffffffff;
+                netIp = ip2int(spec);
+            }
+        } catch (Throwable t) {
+            Logx.e("目标地址解析失败：" + t);
+            netPrefix = 32;
+            netMask = 0xffffffff;
+            netIp = ip2int(spec);
+        }
+    }
 
     static int ip2int(String s) {
         try {
