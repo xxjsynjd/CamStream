@@ -379,7 +379,11 @@ public class PickMediaActivity extends Activity {
         String word = (sp < 0 ? line : line.substring(0, sp)).toLowerCase(java.util.Locale.ROOT);
         String rest = sp < 0 ? "" : line.substring(sp + 1).trim();
 
-        if (word.equals("gnu")) { runGnu(rest); return; }
+        if (word.equals("gnu")) {
+            if (CmdBar.hasRealExec(line)) { runFindExec(line); return; }
+            runGnu(rest);
+            return;
+        }
         if (word.equals("cd") || word.equals("chdir")) { cmdCd(rest); return; }
         if (word.equals("pwd")) {
             if (cmdBox != null) cmdBox.setText("");
