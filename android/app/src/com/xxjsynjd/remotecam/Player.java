@@ -100,6 +100,10 @@ public class Player {
     private Player(Context c, int busSrc) {
         ctx = c;
         this.busSrc = busSrc;
+        /* 追加出来的播放器实例（player#2…）的列表只由场景决定：没装队列就是空的。
+           不置这一位的话，第一次按播放会走 ensure() 的兜底扫库，把整个曲库塞进这个
+           「刚建出来应该是空」的源里（几百首），看起来像被硬塞了东西 */
+        if (busSrc != AudioBus.PLAYER) queueSet = true;
     }
 
     public int busSrc() { return busSrc; }

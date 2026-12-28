@@ -5624,22 +5624,8 @@ public class MainActivity extends Activity {
         PlaylistStore psr = PlaylistStore.get(this);
         String colR = psr.currentName();
         String sceneR = psr.curSceneName(colR);
-        /* 渲染层自己纠一次源：当前这一路一首都没有、同场景别的媒体源上却有曲目，就换成那一路。
-           切场景的选源逻辑再出岔子，这里也能兜住，不让界面显示 0 首。 */
-        if (psr.tracksOf(colR, sceneR, curInst).isEmpty()) {
-            String alt = "";
-            int best = 0;
-            for (String id2 : psr.sourcesOf(colR, sceneR)) {
-                if (!PlaylistStore.isMedia(id2) || id2.equals(curInst)) continue;
-                int c2 = psr.tracksOf(colR, sceneR, id2).size();
-                if (c2 > best) { best = c2; alt = id2; }
-            }
-            if (best > 0) {
-                curInst = alt;
-                try { psr.setEditInst(colR, sceneR, alt); } catch (Throwable ignored) { }
-                DiagLog.log("播放列表页自纠：这一路是空的，换到 " + alt + "（" + best + " 首）");
-            }
-        }
+        /* 不自己换源：这一路是空的就显示空的（新建的源本来就该是空的），
+           换到别的一路会让人以为「刚建的源里被塞了几百首」。切场景用哪一路由 applyScene 决定 */
         Player p = cur();
         if (p == null) return;
         java.util.List<String> stored = psr.tracksOf(colR, sceneR, curInst);
