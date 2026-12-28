@@ -5615,30 +5615,52 @@ public class MainActivity extends Activity {
 
     /** 重建播放列表（曲目数变了才调，别每 500ms 都重建） */
     private void refreshPlayList() {
-        Player p = cur();
-        if (playList == null || playAdapter == null || p == null) return;
+        if (playList == null || playAdapter == null) return;
         PlaylistStore psr = PlaylistStore.get(this);
         String colR = psr.currentName();
         String sceneR = psr.curSceneName(colR);
+        /* 渲染层自己纠一次源：当前这一路一首都没有、同场景别的媒体源上却有曲目，就换成那一路。
+           切场景的选源逻辑再出岔子，这里也能兜住，不让界面显示 0 首。 */
+        if (psr.tracksOf(colR, sceneR, curInst).isEmpty()) {
+            String alt = "";
+            int best = 0;
+            for (String id2 : psr.sourcesOf(colR, sceneR)) {
+                if (!PlaylistStore.isMedia(id2) || id2.equals(curInst)) continue;
+                int c2 = psr.tracksOf(colR, sceneR, id2).size();
+                if (c2 > best) { best = c2; alt = id2; }
+            }
+            if (best > 0) {
+                curInst = alt;
+                try { psr.setEditInst(colR, sceneR, alt); } catch (Throwable ignored) { }
+                DiagLog.log("播放列表页自纠：这一路是空的，换到 " + alt + "（" + best + " 首）");
+            }
+        }
+        Player p = cur();
+        if (p == null) return;
         java.util.List<String> stored = psr.tracksOf(colR, sceneR, curInst);
-        /* 播放器队列是空的、库里有曲目：说明这一路的队列没灌进来（切场景、文件一时读不到、
-           或者历史版本只写了平铺列表）。列表以库里为准，先按库重灌再显示，别显示 0 首。 */
-        if (p.count() == 0 && !stored.isEmpty()) {
+        /* 队列跟库里对不上（数量不等）：以库为准重灌，别让界面显示成 0 首或者少几首 */
+        if (!stored.isEmpty() && p.count() != stored.size()) {
             long now = android.os.SystemClock.uptimeMillis();
             if (now - plRebuildAt > 1500) {
                 plRebuildAt = now;
                 java.util.List<java.io.File> all = new java.util.ArrayList<java.io.File>();
                 for (String s : stored) all.add(new java.io.File(s));
                 p.setQueue(all, 0, false);
-                DiagLog.log("列表兜底：库里有 " + stored.size() + " 首，播放器队列是空的，已重灌（"
-                        + colR + " / " + sceneR + " / " + curInst + "）");
+                DiagLog.log("列表按库重灌：库 " + stored.size() + " 首 / 队列原 " + p.count()
+                        + " 首（" + colR + " / " + sceneR + " / " + curInst + "）");
                 return;
             }
         }
-        int n = p.count();
-        java.util.List<String> rows = new java.util.ArrayList<String>(n);
-        for (int i = 0; i < n; i++)
-            rows.add((i + 1) + ".  " + p.trackName(i));
+        /* 显示以库为准：库里有什么就列什么；库为空才回落到播放器队列 */
+        java.util.List<String> rows = new java.util.ArrayList<String>();
+        if (!stored.isEmpty()) {
+            for (int i = 0; i < stored.size(); i++)
+                rows.add((i + 1) + ".  " + new java.io.File(stored.get(i)).getName());
+        } else {
+            for (int i = 0; i < p.count(); i++)
+                rows.add((i + 1) + ".  " + p.trackName(i));
+        }
+        int n = rows.size();
         playAdapter.setRows(rows, p.index());
         if (listTitle != null) {
             /* 选项卡已经写着「播放列表」，这里报数量 + 集合 / 场景 / 正在编辑哪个媒体源 */
@@ -5646,6 +5668,8 @@ public class MainActivity extends Activity {
             String col = ps.currentName();
             String inst = PlaylistStore.instSlot(curInst) <= 1 ? ""
                     : " · " + L.t("srcEdit") + " " + sourceName(curInst);
+            /* 库里的条数跟显示的不一致时把它也报出来，一眼能看出是哪一层不对 */
+            if (stored.size() != n) inst = inst + "，库 " + stored.size() + " 首";
             listTitle.setText(String.format(L.t("listCountFmt"), n,
                     col + " / " + ps.curSceneName(col) + inst));
         }
