@@ -58,13 +58,8 @@ public class Player {
     public static final int MODE_ONE = 2;    /* 单曲循环：当前这首反复 */
     public static final int MODE_SHUFF = 3;  /* 随机：放完随便跳一首（不跳回当前） */
 
-    /** 随机模式回退用的播放历史（最多 200 条）与「上一曲」留下的前进栈 */
-    private final java.util.ArrayList<Integer> hist = new java.util.ArrayList<Integer>();
-    private final java.util.ArrayList<Integer> fwd = new java.util.ArrayList<Integer>();
-    private final Object navLock = new Object();
-    /** 这次换歌是怎么来的：0 新挑、1 上一曲、2 沿「上一曲」返回 */
-    private static final int NAV_NEW = 0, NAV_PREV = 1, NAV_FWD = 2;
-    private int nav = NAV_NEW;
+    /** 上次随机抽到的曲目：用来避免连点两次还落在同一首上（只做防抖，不当历史用） */
+    private int lastPick = -1;
 
     /* 媒体源的属性（OBS 右键 → 属性）：循环、优先硬解、用第几轨 */
     private volatile boolean loopList = true;
@@ -160,14 +155,7 @@ public class Player {
 
     public void setMode(int m) {
         if (m < MODE_SEQ || m > MODE_SHUFF) return;
-        if (m != mode) {
-            /* 换档等于换了播放队列，旧账别再拿来走「上一首」 */
-            synchronized (navLock) {
-                hist.clear();
-                fwd.clear();
-            }
-            nav = NAV_NEW;
-        }
+        if (m != mode) lastPick = -1;              /* 换档就把防抖清掉 */
         mode = m;
         loopList = (m != MODE_SEQ);
     }
@@ -334,23 +322,7 @@ public class Player {
                 int i = index < 0 ? (idx < 0 ? 0 : idx) : index;
                 if (i < 0 || i >= tracks.size()) i = 0;
                 /* A-B 是对着某一首定的，换歌就作废；单曲循环重播同一首不算换歌 */
-                if (i != idx) {
-                    clearAB();
-                    /* 随机模式的上下文要完整：上一曲压前进栈、其余压历史；
-                       只有「新挑一首」才把前进栈作废，否则回退后就没法原路走回去 */
-                    if (idx >= 0) {
-                        synchronized (navLock) {
-                            if (nav == NAV_PREV) {
-                                fwd.add(idx);
-                                while (fwd.size() > 200) fwd.remove(0);
-                            } else {
-                                histPush(idx);
-                                if (nav != NAV_FWD) fwd.clear();
-                            }
-                        }
-                    }
-                    nav = NAV_NEW;
-                }
+                if (i != idx) clearAB();
                 release();
                 idx = i;
                 final Pcm[] ref = new Pcm[1];
@@ -447,45 +419,25 @@ public class Player {
         });
     }
 
-    private void histPush(int i) {
-        if (i < 0) return;
-        synchronized (navLock) {
-            hist.add(i);
-            while (hist.size() > 200) hist.remove(0);
-        }
-    }
-
     /**
-     * 随机挑一首：不挑当前这首，也别立刻跳回刚听过的那首（两首以上时）。
-     * 这就是「随机」该有的语义——不是顺序的下一行，也不是原地重播。
+     * 随机挑一首：不挑当前这首，也不跟上一首随机结果重合（两首以上时）。
+     * 随机模式里「上一曲」和「下一曲」都走这里——两边都是随机，只是方向按习惯留了两个键。
      */
     private int pickShuff() {
         int n = tracks.size();
         if (n <= 1) return Math.max(0, idx);
-        int last;
-        synchronized (navLock) {
-            last = hist.isEmpty() ? -1 : hist.get(hist.size() - 1);
-        }
+        int p = idx;
         for (int guard = 0; guard < 40; guard++) {
-            int p = (int) (Math.random() * n);
-            if (p == idx || p < 0 || p >= n) continue;
-            if (n > 2 && p == last) continue;
+            p = (int) (Math.random() * n);
+            if (p == idx) continue;
+            if (n > 2 && p == lastPick) continue;
+            lastPick = p;
             return p;
         }
-        int p = idx;
+        p = idx;
         while (p == idx) p = (int) (Math.random() * n);
+        lastPick = p;
         return p;
-    }
-
-    /** 从栈里弹一个仍然存在的曲目索引（播放列表换过，旧索引可能已经越界） */
-    private int popValid(java.util.ArrayList<Integer> st) {
-        synchronized (navLock) {
-            while (!st.isEmpty()) {
-                int v = st.remove(st.size() - 1);
-                if (v >= 0 && v < tracks.size()) return v;
-            }
-        }
-        return -1;
     }
 
     public void next() {
@@ -493,21 +445,11 @@ public class Player {
             @Override public void run() {
                 ensure();
                 if (tracks.isEmpty()) return;
-                int n;
                 if (mode == MODE_SHUFF && tracks.size() > 1) {
-                    /* 上一曲退回来过，就先沿原路走回去；否则随机挑一首 */
-                    n = popValid(fwd);
-                    if (n >= 0) {
-                        nav = NAV_FWD;
-                    } else {
-                        n = pickShuff();
-                        nav = NAV_NEW;
-                    }
-                } else {
-                    n = (idx < 0) ? 0 : (idx + 1) % tracks.size();
-                    nav = NAV_NEW;
+                    play(pickShuff());
+                    return;
                 }
-                play(n);
+                play((idx < 0) ? 0 : (idx + 1) % tracks.size());
             }
         });
     }
@@ -517,21 +459,12 @@ public class Player {
             @Override public void run() {
                 ensure();
                 if (tracks.isEmpty()) return;
-                int n;
                 if (mode == MODE_SHUFF && tracks.size() > 1) {
-                    /* 随机模式的上一曲 = 真的放过的那一首；没有历史才随机往前跳一首 */
-                    n = popValid(hist);
-                    if (n >= 0) {
-                        nav = NAV_PREV;
-                    } else {
-                        n = pickShuff();
-                        nav = NAV_NEW;
-                    }
-                } else {
-                    n = (idx <= 0) ? tracks.size() - 1 : idx - 1;
-                    nav = NAV_NEW;
+                    /* 随机模式下「上一首」也是随机换一首，不回到列表里的前一行 */
+                    play(pickShuff());
+                    return;
                 }
-                play(n);
+                play((idx <= 0) ? tracks.size() - 1 : idx - 1);
             }
         });
     }
