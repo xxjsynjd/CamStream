@@ -2079,6 +2079,59 @@ static void rc_run_http(struct rc_data *ctx, const char *host, int port,
 		return;
 	}
 
+	/* 先把响应头吃干净再当流用。
+	 *
+	 * 服务端拒绝时（入站规则拒绝 / 设备授权没放行 / 签名要求）回的是 HTTP/1.0 200
+	 * 加一段 text/html 再关连接；旧代码不认头，直接当裸流扫 SOI，一帧都扫不到就
+	 * 静默断开重连，日志里只剩每秒一条「已连接」——黑屏就是这么来的，还看不出
+	 * 原因。这里认头、认 Content-Type，不是 multipart 就把正文前 400 字节打出来。 */
+	{
+		char hh[2048];
+		size_t hl = 0;
+		bool head_done = false;
+		while (ctx->running && hl + 1 < sizeof(hh)) {
+			rc_ssize_t r = rc_io_rd(fd, hh + hl, 1);
+			if (r <= 0) break;
+			hl++;
+			if (hl >= 4 && memcmp(hh + hl - 4, "\r\n\r\n", 4) == 0) {
+				head_done = true;
+				break;
+			}
+		}
+		hh[hl] = 0;
+		if (!head_done) {
+			blog(LOG_WARNING, "[remote-camera] 响应头不完整（%u 字节）就断了", (unsigned)hl);
+			free(buf);
+			if (rc_untrack_fd(ctx, fd, false)) { rc_tls_detach(fd); RC_CLOSE(fd); }
+			rc_nap_log(ctx, 3000);
+			return;
+		}
+		bool multipart = strstr(hh, "multipart/x-mixed-replace") != NULL;
+		if (!multipart) {
+			char line[200];
+			size_t i = 0;
+			while (i < hl && i < sizeof(line) - 1 && hh[i] != '\r' && hh[i] != '\n')
+				i++;
+			line[i] = 0;
+			char body[400];
+			size_t bl = 0;
+			while (bl + 1 < sizeof(body)) {
+				rc_ssize_t r = rc_io_rd(fd, body + bl, 1);
+				if (r <= 0) break;
+				bl++;
+			}
+			body[bl] = 0;
+			for (size_t k = 0; k < bl; k++)
+				if (body[k] == '\r' || body[k] == '\n' || body[k] == '\t') body[k] = ' ';
+			blog(LOG_WARNING,
+			     "[remote-camera] 服务端没给 MJPEG 流：%s ｜ 正文：%s", line, bl ? body : "(空)");
+			free(buf);
+			if (rc_untrack_fd(ctx, fd, false)) { rc_tls_detach(fd); RC_CLOSE(fd); }
+			rc_nap_log(ctx, 3000);
+			return;
+		}
+	}
+
 	uint64_t stat_t0 = os_gettime_ns();
 	size_t stat_bytes = 0;
 	uint64_t stat_frames = ctx->frames;
@@ -2939,7 +2992,7 @@ static void rc_login_async(struct rc_data *ctx, const char *why);
 
 static void *rc_create(obs_data_t *settings, obs_source_t *source)
 {
-	blog(LOG_INFO, "[remote-camera][UI] create 进 (build=1.8.20-pair-plain)");
+	blog(LOG_INFO, "[remote-camera][UI] create 进 (build=1.8.21-pair-plain)");
 	struct rc_data *ctx = (struct rc_data *)bzalloc(sizeof(*ctx));
 	ctx->source = source;
 	pthread_mutex_init(&ctx->lock, NULL);
