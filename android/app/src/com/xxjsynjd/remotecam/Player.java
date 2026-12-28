@@ -58,6 +58,11 @@ public class Player {
     public static final int MODE_ONE = 2;    /* 单曲循环：当前这首反复 */
     public static final int MODE_SHUFF = 3;  /* 随机：放完随便跳一首（不跳回当前） */
 
+    /** 随机模式回退用的播放历史（最多 200 条）与「上一曲」留下的前进栈 */
+    private final java.util.ArrayList<Integer> hist = new java.util.ArrayList<Integer>();
+    private final java.util.ArrayList<Integer> fwd = new java.util.ArrayList<Integer>();
+    private boolean fromPrev = false;
+
     /* 媒体源的属性（OBS 右键 → 属性）：循环、优先硬解、用第几轨 */
     private volatile boolean loopList = true;
     /** 四档循环模式；mode 是权威，loopList 只是给旧接口和场景属性兼容用的投影 */
@@ -318,7 +323,16 @@ public class Player {
                 int i = index < 0 ? (idx < 0 ? 0 : idx) : index;
                 if (i < 0 || i >= tracks.size()) i = 0;
                 /* A-B 是对着某一首定的，换歌就作废；单曲循环重播同一首不算换歌 */
-                if (i != idx) clearAB();
+                if (i != idx) {
+                    clearAB();
+                    /* 随机模式要靠这条历史回「上一首」：记的是真的放过的曲子，
+                       不是列表里 i-1 那一行。prev 主动取用时不再重复压栈。 */
+                    if (idx >= 0 && !fromPrev) {
+                        histPush(idx);
+                        fwd.clear();
+                    }
+                    fromPrev = false;
+                }
                 release();
                 idx = i;
                 final Pcm[] ref = new Pcm[1];
@@ -418,12 +432,29 @@ public class Player {
         });
     }
 
+    private void histPush(int i) {
+        if (i < 0) return;
+        hist.add(i);
+        while (hist.size() > 200) hist.remove(0);
+    }
+
     public void next() {
         ui.post(new Runnable() {
             @Override public void run() {
                 ensure();
                 if (tracks.isEmpty()) return;
-                int n = (idx < 0) ? 0 : (idx + 1) % tracks.size();
+                int n;
+                if (mode == MODE_SHUFF && tracks.size() > 1) {
+                    /* 先走「上一曲」退回来的那条路，再随机；都不行才落到当前 */
+                    if (!fwd.isEmpty()) {
+                        n = fwd.remove(fwd.size() - 1);
+                    } else {
+                        n = idx;
+                        while (n == idx) n = (int) (Math.random() * tracks.size());
+                    }
+                } else {
+                    n = (idx < 0) ? 0 : (idx + 1) % tracks.size();
+                }
                 play(n);
             }
         });
@@ -434,7 +465,23 @@ public class Player {
             @Override public void run() {
                 ensure();
                 if (tracks.isEmpty()) return;
-                int n = (idx <= 0) ? tracks.size() - 1 : idx - 1;
+                int n;
+                if (mode == MODE_SHUFF && tracks.size() > 1) {
+                    /* 随机模式：回真正放过的上一首；没有历史才随机挑 */
+                    if (!hist.isEmpty()) {
+                        n = hist.remove(hist.size() - 1);
+                        fromPrev = true;                       /* play 里别再压回历史 */
+                        if (idx >= 0) {
+                            fwd.add(idx);
+                            while (fwd.size() > 200) fwd.remove(0);
+                        }
+                    } else {
+                        n = idx;
+                        while (n == idx) n = (int) (Math.random() * tracks.size());
+                    }
+                } else {
+                    n = (idx <= 0) ? tracks.size() - 1 : idx - 1;
+                }
                 play(n);
             }
         });
