@@ -573,37 +573,11 @@ public final class Updater {
         final java.util.concurrent.atomic.AtomicReference<HttpURLConnection> connRef =
                 new java.util.concurrent.atomic.AtomicReference<HttpURLConnection>();
 
-        /* 应用内进度框。
-         * 以前进度只出现在通知栏那条，通知被折叠/没权限时，界面就是一片静默——
-         * 用户根本分不出是在下载还是卡住了。这里给自绘面板 + 百分比 + 速度，
-         * 顺带能取消（取消就是断开连接，.part 会被清掉）。 */
-        final float dp = act.getResources().getDisplayMetrics().density;
-        final TextView info = new TextView(act);
-        info.setTextColor(android.graphics.Color.parseColor("#B4B4B4"));
-        info.setTextSize(13);
-        info.setText("0% · 0 KB");
-        info.setPadding(0, (int) (dp * 10), 0, 0);
-
-        final android.widget.ProgressBar bar =
-                new android.widget.ProgressBar(act, null, android.R.attr.progressBarStyleHorizontal);
-        bar.setMax(100);
-        try {
-            bar.setProgressTintList(android.content.res.ColorStateList.valueOf(PanelKit.PRIMARY));
-        } catch (Throwable ignored) {
-        }
-
-        LinearLayout box = new LinearLayout(act);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.addView(bar, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, (int) (dp * 6)));
-        box.addView(info);
-
-        final ObsDialog dlg = new ObsDialog(act)
-                .setTitle(L.t("downloading"))
-                .setView(box)
-                .setCancelable(false)
-                .setNegativeButton(L.t("cancel"), new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface d, int w) {
+        /* 进度做成「通知面板那条」的样子：卡片贴在界面顶部，图标 + 标题 + 明细 + 细进度条 + 取消。
+         * 之前的做法是模态对话框 + 系统 ProgressBar，形状离用户认的那条通知差太远，也把人锁住。 */
+        final NotifyCard.Ctl card = NotifyCard.show(act, L.t("downloading"), "0% · 0 KB",
+                new Runnable() {
+                    public void run() {
                         cancelled.set(true);
                         HttpURLConnection c = connRef.get();
                         if (c != null) {
@@ -611,7 +585,6 @@ public final class Updater {
                         }
                     }
                 });
-        dlg.show();
 
         final Handler ui = new Handler(Looper.getMainLooper());
         new Thread(new Runnable() {
@@ -623,16 +596,11 @@ public final class Updater {
                     if (cancelled.get()) break;
                     final int step = a;
                     final int total = chain.size();
-                    if (a > 0) {
-                        ui.post(new Runnable() {
-                            public void run() {
-                                bar.setIndeterminate(true);
-                                info.setText(L.t("mirrorTry") + (step + 1) + "/" + total);
-                            }
-                        });
+                    if (a > 0 && card != null) {
+                        card.update(L.t("mirrorTry") + (step + 1) + "/" + total, -1);
                     }
                     try {
-                        fetch(act, chain.get(a), name, cancelled, connRef, ui, bar, info, dlg);
+                        fetch(act, chain.get(a), name, cancelled, connRef, ui, card);
                         return;                                   /* 下完了，直接收工 */
                     } catch (Exception e) {
                         if (cancelled.get()) return;
@@ -644,7 +612,7 @@ public final class Updater {
                 final boolean canc = cancelled.get();
                 ui.post(new Runnable() {
                     public void run() {
-                        dlg.dismiss();
+                        if (card != null) card.close();
                         if (canc) {
                             Toast.makeText(act, L.t("cancel"), Toast.LENGTH_SHORT).show();
                         } else {
@@ -660,8 +628,7 @@ public final class Updater {
     private static void fetch(final Activity act, final String url, final String name,
                               final java.util.concurrent.atomic.AtomicBoolean cancelled,
                               final java.util.concurrent.atomic.AtomicReference<HttpURLConnection> connRef,
-                              final Handler ui, final android.widget.ProgressBar bar,
-                              final TextView info, final ObsDialog dlg) throws Exception {
+                              final Handler ui, final NotifyCard.Ctl card) throws Exception {
                 File dir = ApkProvider.dir(act);
                 File out = new File(dir, name);
                 File part = new File(dir, name + ".part");
@@ -694,20 +661,14 @@ public final class Updater {
                             final int pct = total > 0 ? (int) Math.min(100, g * 100 / total)
                                                       : (int) ((now - t0) / 1e9 * 10) % 100;
                             if (total > 0) lastPct = pct;
-                            ui.post(new Runnable() {
-                                public void run() {
-                                    if (total > 0) {
-                                        bar.setIndeterminate(false);
-                                        bar.setProgress(pct);
-                                        info.setText(pct + "% · "
-                                                + mb(g) + " / " + mb(total) + " · "
-                                                + String.format("%.1f MB/s", mbps));
-                                    } else {
-                                        bar.setIndeterminate(true);
-                                        info.setText(mb(g) + " · " + String.format("%.1f MB/s", mbps));
-                                    }
+                            if (card != null) {
+                                if (total > 0) {
+                                    card.update(pct + "% · " + mb(g) + " / " + mb(total) + " · "
+                                            + String.format("%.1f MB/s", mbps), pct);
+                                } else {
+                                    card.update(mb(g) + " · " + String.format("%.1f MB/s", mbps), -1);
                                 }
-                            });
+                            }
                             Updater.notify(act, total > 0 ? pct : 0);
                         }
                     }
@@ -734,7 +695,7 @@ public final class Updater {
                     final File apk = out;
                     ui.post(new Runnable() {
                         public void run() {
-                            dlg.dismiss();
+                            if (card != null) card.close();
                             install(act, apk);
                         }
                     });
