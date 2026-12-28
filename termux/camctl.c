@@ -36,7 +36,7 @@
 
 #include "page_html.h"   /* unsigned char page_html[]; unsigned int page_html_len; */
 
-#define VERSION "1.6.96"
+#define VERSION "1.7.166"
 
 static int g_app_port = 12569;
 /* 本机 camctl 要连的那台设备：默认本机回环，可用 config --local 指到另一台手机/平板 */
@@ -3057,6 +3057,25 @@ static int ver_cmp(const char *a, const char *b)
 }
 
 /* ------------------------------------------------------------------ update-app */
+/* ---- Shizuku 静默安装（跟 APP 里「检查更新」同一条通道） ----
+ * 只认 rish —— Shizuku 官方提供的 shell 包装，用户自己在 Termux 里 rish 装过一次
+ * 才会有。没有它就不猜、不降级，调用方退回系统安装器。 */
+static int shz_available(void)
+{
+	char out[256];
+	if (sh_capture("command -v rish 2>/dev/null", out, sizeof out) != 0) return 0;
+	return out[0] != 0 && out[0] != '\n';
+}
+
+static int shz_install(const char *apk)
+{
+	char cmd[1400], out[768];
+	if (!apk || !*apk) return 0;
+	snprintf(cmd, sizeof cmd, "rish -c \"pm install -r '%s'\" 2>&1", apk);
+	if (sh_capture(cmd, out, sizeof out) != 0) return 0;
+	return strstr(out, "Success") != NULL;
+}
+
 static int cmd_update_app(int argc, char **argv)
 {
 	int check = 0, force = 0;
@@ -3679,6 +3698,9 @@ static const char *CMD_HELP =
 "  status                      看运行状态\n"
 "  media                       看手机曲库（当前曲目标 *）；media play <序号> 选曲\n"
 "  player                      播放控制台：←→ 进度 ±10s  ↑↓ 音量 ±5  回车 下一曲  空格 播放/暂停\n"
+"  scene                       看集合 / 场景 / 挂着的媒体源；scene set <名> 切场景；scene inst <player#2> 选源\n"
+"  add mp3 /sdcard/Music       按后缀递归加进当前场景（-d N 限层数；不给目录用当前目录）\n"
+"  cd <目录> / cwd / ls [目录]  看和换「当前目录」——跟 APP 命令弹窗、追加本地音频页是同一个\n"
 "  url                         打印 OBS / 快照 / 网页地址\n"
 "  startservice                无头拉起 APP 摄像头服务（不用点界面）\n"
 "  stopservice                 停止该服务\n"
@@ -3781,7 +3803,8 @@ static int run_cmd(int argc, char **argv);
 static const char *ALLOW[] = {
 	"status", "config", "pair", "passwd", "password", "reset", "network", "net", "remote", "log", "snap", "url", "update-app", "plugin", "obs", "fingerpoint", "trust", "webpass", "loginpass", "wpass", "ident", "device", "devname",
 	"startservice", "stopservice", "restartservice",
-	"doctor", "help", "?", "-h", "--help", NULL
+	"doctor", "help", "?", "-h", "--help",
+	"scene", "add", "cwd", "cd", "ls", NULL
 };
 
 static int allowed(const char *w)
@@ -4348,6 +4371,217 @@ static void url_enc(const char *in, char *out, size_t n)
 	out[o] = 0;
 }
 
+/* ---- 场景 / 媒体源 / 目录 / 批量加曲：跟 APP 里那套一层不差 ---- */
+
+/* 从 JSON 里取一个字符串数组（"key":["a","b"]），最多 max 个，每个最多 cap-1 字节 */
+static int jarr_strs(const char *j, const char *key, char out[][128], int max)
+{
+	if (!j || !key) return 0;
+	char pat[64];
+	snprintf(pat, sizeof pat, "\"%s\"", key);
+	const char *p = strstr(j, pat);
+	if (!p) return 0;
+	p = strchr(p, '[');
+	if (!p) return 0;
+	p++;
+	int n = 0;
+	while (n < max) {
+		while (*p && *p != '"' && *p != ']') p++;
+		if (*p != '"') break;
+		p++;
+		size_t o = 0;
+		while (*p && *p != '"' && o + 1 < 128) {
+			if (*p == '\\' && p[1]) p++;
+			out[n][o++] = *p++;
+		}
+		out[n][o] = 0;
+		if (*p == '"') p++;
+		n++;
+	}
+	return n;
+}
+
+/* 当前目录（跟 APP 命令弹窗 / 追加本地音频页共用一份） */
+static char *cwd_fetch(void)
+{
+	char *b = pget("/api/cwd", NULL);
+	if (!b) return NULL;
+	char cw[512] = "";
+	if (jstr_find(b, "cwd", cw, sizeof cw) && cw[0]) {
+		free(b);
+		return strdup(cw);
+	}
+	free(b);
+	return NULL;
+}
+
+static int cmd_cwd(int argc, char **argv)
+{
+	(void)argc; (void)argv;
+	char *cw = cwd_fetch();
+	if (!cw) { of("%s\n", ERC("取不到当前目录：服务没启动，或这个版本的 APP 还没有 /api/cwd")); return 1; }
+	oputs(cw);
+	oputs("\n");
+	free(cw);
+	return 0;
+}
+
+static int cmd_cd(int argc, char **argv)
+{
+	if (argc < 2 || !argv[1][0]) return cmd_cwd(0, NULL);
+	char enc[1200], qs[1400];
+	url_enc(argv[1], enc, sizeof enc);
+	snprintf(qs, sizeof qs, "a=set&d=%s", enc);
+	char *b = pget("/api/cwd", qs);
+	if (!b) { of("%s %s\n", ERC("进不去："), argv[1]); return 1; }
+	char cw[512] = "";
+	jstr_find(b, "cwd", cw, sizeof cw);
+	oputs(cw);
+	oputs("\n");
+	free(b);
+	return 0;
+}
+
+static int cmd_ls(int argc, char **argv)
+{
+	char qs[1400] = "a=ls";
+	if (argc >= 2 && argv[1][0]) {
+		char enc[1200];
+		url_enc(argv[1], enc, sizeof enc);
+		snprintf(qs, sizeof qs, "a=ls&d=%s", enc);
+	}
+	char *b = pget("/api/cwd", qs);
+	if (!b) { of("%s\n", ERC("这个目录打不开")); return 1; }
+	char dir[512] = "";
+	jstr_find(b, "dir", dir, sizeof dir);
+	{
+		static char items[400][128];
+		int n = jarr_strs(b, "items", items, 400);
+		int total = (int)json_num(b, "total", n);
+		of("%s %s（%d 项）\n", BDC("目录："), dir, total);
+		for (int k = 0; k < n; k++) {
+			int isdir = items[k][0] && items[k][strlen(items[k]) - 1] == '/';
+			of("  %s%s%s\n", isdir ? OKC("") : "", items[k], isdir ? "" : "");
+		}
+		if (total > n) of("%s\n", DMC("（只列了前 400 项）"));
+	}
+	free(b);
+	return 0;
+}
+
+/* 场景 / 媒体源：跟 APP 的「集合 → 场景 → 源」三层对着看 */
+static int cmd_scene(int argc, char **argv)
+{
+	if (argc >= 2 && (!strcmp(argv[1], "help") || !strcmp(argv[1], "?"))) {
+		oputs("用法：camctl scene                  看集合 / 场景 / 几路媒体源，当前项标 *\n"
+		      "      camctl scene set <场景名>     切场景（APP 开着会一起切过去）\n"
+		      "      camctl scene inst <实例id>    选当前在编辑哪一路（player / player#2 …）\n");
+		return 0;
+	}
+	char qs[800] = "";
+	char enc[700];
+	if (argc >= 3 && !strcmp(argv[1], "set")) {
+		url_enc(argv[2], enc, sizeof enc);
+		snprintf(qs, sizeof qs, "a=set&name=%s", enc);
+	} else if (argc >= 3 && (!strcmp(argv[1], "inst") || !strcmp(argv[1], "source"))) {
+		url_enc(argv[2], enc, sizeof enc);
+		snprintf(qs, sizeof qs, "inst=%s", enc);
+	} else if (argc >= 2 && strcmp(argv[1], "show") && strcmp(argv[1], "list")) {
+		of("%s camctl scene | scene set <名字> | scene inst <player|player#2>\n", ERC("用法："));
+		return 2;
+	}
+	char *b = pget("/api/scene", qs[0] ? qs : NULL);
+	if (!b) {
+		of("%s\n", ERC("取不到场景：服务没启动，或这个版本的 APP 还没有 /api/scene"));
+		return 1;
+	}
+	char colName[160] = "", sc[160] = "", inst[160] = "";
+	jstr_find(b, "col", colName, sizeof colName);
+	jstr_find(b, "scene", sc, sizeof sc);
+	jstr_find(b, "inst", inst, sizeof inst);
+	int cnt = (int)json_num(b, "count", 0);
+	of("%s %s\n", BDC("集合："), colName);
+	{
+		static char sn[64][128], ins[64][128];
+		int ns = jarr_strs(b, "scenes", sn, 64);
+		int ni = jarr_strs(b, "insts", ins, 64);
+		of("%s\n", BDC("场景："));
+		for (int k = 0; k < ns; k++)
+			of("  %s %s%s\n", (!strcmp(sn[k], sc) ? OKC("*") : " "), sn[k],
+			   !strcmp(sn[k], sc) ? "   ← 当前" : "");
+		of("%s（%s，%d 首）\n", BDC("这一场的媒体源："), inst, cnt);
+		for (int k = 0; k < ni; k++)
+			of("  %s %s\n", (!strcmp(ins[k], inst) ? OKC("*") : " "), ins[k]);
+		if (ni == 0) of("  %s\n", DMC("（这一场没挂播放器源）"));
+		if (ns <= 1) of("%s\n", DMC("只有一场：APP 里「加场景」之后再来看"));
+	}
+	free(b);
+	return 0;
+}
+
+/* 按后缀递归扫目录，把命中的音视频追加进当前场景当前那一路 */
+static int cmd_add(int argc, char **argv)
+{
+	if (argc >= 2 && (!strcmp(argv[1], "help") || !strcmp(argv[1], "?"))) {
+		oputs("用法：camctl add [类型|后缀] [目录...] [-d 层数]\n"
+		      "  类型：audio / video / all（默认 audio），也可以直接写后缀 mp3,flac,mp4\n"
+		      "  目录：不给就用当前目录（camctl cwd 那个），-d N 限递归层数，默认 8\n"
+		      "  例：camctl add mp3 /sdcard/Music -d 3\n"
+		      "      camctl add all . -d 2\n");
+		return 0;
+	}
+	const char *ext = "audio";
+	int depth = 8;
+	static char dirs[16][512];
+	int nd = 0;
+	int took_type = 0;
+	for (int i = 1; i < argc; i++) {
+		const char *t = argv[i];
+		if (!strcmp(t, "-d") || !strcmp(t, "--depth")) {
+			if (i + 1 < argc) depth = atoi(argv[++i]);
+			continue;
+		}
+		if (t[0] == '-' && t[1] && !isdigit((unsigned char)t[1])) continue;
+		int looks_type = (!took_type && !strchr(t, '/') && strcmp(t, ".") && strcmp(t, ".."));
+		if (looks_type && t[0] != '/') {
+			ext = t;
+			took_type = 1;
+			continue;
+		}
+		if (nd < 16) snprintf(dirs[nd++], 512, "%s", t);
+	}
+	if (depth < 0) depth = 0;
+	if (depth > 32) depth = 32;
+	if (nd == 0) {
+		char *cw = cwd_fetch();
+		if (!cw) { of("%s\n", ERC("没给目录，也取不到当前目录")); return 1; }
+		snprintf(dirs[nd++], 512, "%s", cw);
+		free(cw);
+	}
+	char eenc[256];
+	url_enc(ext, eenc, sizeof eenc);
+	int total_added = 0;
+	for (int k = 0; k < nd; k++) {
+		char denc[1200], qs[1800];
+		url_enc(dirs[k], denc, sizeof denc);
+		snprintf(qs, sizeof qs, "d=%s&ext=%s&depth=%d", denc, eenc, depth);
+		char *r = pget("/api/player/add", qs);
+		if (!r) { of("%s %s\n", ERC("加不了："), dirs[k]); continue; }
+		int sc0 = (int)json_num(r, "scanned", 0);
+		int ad = (int)json_num(r, "added", 0);
+		int cnt = (int)json_num(r, "count", 0);
+		char scn[160] = "", ins[160] = "";
+		jstr_find(r, "scene", scn, sizeof scn);
+		jstr_find(r, "inst", ins, sizeof ins);
+		of("%s %s：扫到 %d 个，进库 %d 首（%s / %s 现在共 %d 首）\n",
+		   OKC("✔"), dirs[k], sc0, ad, scn, ins, cnt);
+		total_added += ad;
+		free(r);
+	}
+	of("%s 合计进库 %d 首\n", BDC("加完："), total_added);
+	return total_added > 0 ? 0 : 1;
+}
+
 static int cmd_media(int argc, char **argv)
 {
 	if (argc >= 2 && (!strcmp(argv[1], "help") || !strcmp(argv[1], "?"))) {
@@ -4597,6 +4831,11 @@ static int run_cmd(int argc, char **argv)
 		nanosleep(&ts, NULL);
 		return cmd_service_start();
 	}
+	if (!strcmp(c, "scene") || !strcmp(c, "scenes")) return cmd_scene(argc, argv);
+	if (!strcmp(c, "add")) return cmd_add(argc, argv);
+	if (!strcmp(c, "cwd") || !strcmp(c, "pwd")) return cmd_cwd(argc, argv);
+	if (!strcmp(c, "cd")) return cmd_cd(argc, argv);
+	if (!strcmp(c, "ls") || !strcmp(c, "ll")) return cmd_ls(argc, argv);
 	if (!strcmp(c, "media") || !strcmp(c, "songs") || !strcmp(c, "tracks")) return cmd_media(argc, argv);
 	if (!strcmp(c, "player") || !strcmp(c, "play")) return cmd_player(argc, argv);
 	if (!strcmp(c, "web")) return cmd_web(argc, argv);

@@ -2927,6 +2927,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
+        if (uiRef != null && uiRef.get() == this) uiRef = null;
         tickOn = false;
         ticker.removeCallbacksAndMessages(null);
         audioTickOn = false;
@@ -3582,6 +3583,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        uiRef = new java.lang.ref.WeakReference<MainActivity>(this);
         /* 从「安装未知应用」设置回来时，补上刚才没拉起来的安装器 */
         try {
             Updater.retryPending(this);
@@ -4071,6 +4073,36 @@ public class MainActivity extends Activity {
     private void cancelRename() {
         renamingId = null;
         refreshSourcesPage();
+    }
+
+    /* ---------------- 远程（camctl / 网页）动界面时的桥 ---------------- */
+
+    /** 主界面活着就留个弱引用：camctl 切场景、选源、加曲时让界面跟着变，别只改了库、
+        界面还挂着老的那一套（用户切回来看到 0 首就是这么来的） */
+    private static java.lang.ref.WeakReference<MainActivity> uiRef;
+
+    static void uiSwitchScene(final String col, final String name) {
+        final MainActivity a = uiRef == null ? null : uiRef.get();
+        if (a == null) return;
+        a.runOnUiThread(new Runnable() {
+            @Override public void run() { a.applyScene(col, name, true); }
+        });
+    }
+
+    static void uiSelectInst(final String inst) {
+        final MainActivity a = uiRef == null ? null : uiRef.get();
+        if (a == null || inst == null || inst.length() == 0) return;
+        a.runOnUiThread(new Runnable() {
+            @Override public void run() { a.selectSource(inst); }
+        });
+    }
+
+    static void uiReloadPlaylist() {
+        final MainActivity a = uiRef == null ? null : uiRef.get();
+        if (a == null) return;
+        a.runOnUiThread(new Runnable() {
+            @Override public void run() { a.refreshPlayList(); a.refreshSourcesPage(); }
+        });
     }
 
     /** 在场景里切换「要编辑哪个媒体源的播放列表」：点源行就选它 */

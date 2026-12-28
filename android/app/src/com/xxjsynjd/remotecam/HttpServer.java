@@ -640,6 +640,172 @@ public class HttpServer {
                 send(s, "application/json; charset=utf-8",
                         pl.statusJson().getBytes("UTF-8"), true);
                 return;
+            } else if ("/api/scene".equals(route)) {
+                /* 场景与媒体源：camctl 要知道现在挂的是哪一套（集合 / 场景 / 播放器 2 这种实例），
+                   也要能远程切场景、选当前编辑的实例。读回环即放行，写同读（回环 / 令牌 / 口令 / 签名） */
+                if (!operatorAuthorized(ip, webTok, camPass, appId, path, sigHeader)) {
+                    deny401(s, "token or signature required");
+                    return;
+                }
+                PlaylistStore ps = PlaylistStore.get(host.context());
+                String col = param(query, "col");
+                if (col == null || col.length() == 0) col = ps.currentName();
+                String a = param(query, "a");
+                String want = param(query, "name");
+                String instArg = param(query, "inst");
+                if ("set".equals(a) && want != null && want.length() > 0) {
+                    if (ps.setCurScene(col, want)) {
+                        MainActivity.uiSwitchScene(col, want);
+                        DiagLog.log("远程切场景 -> " + col + " / " + want);
+                    }
+                }
+                String scene = ps.curSceneName(col);
+                if (instArg != null && instArg.length() > 0) {
+                    ps.setEditInst(col, scene, instArg);
+                    MainActivity.uiSelectInst(instArg);
+                    DiagLog.log("远程选实例 -> " + instArg);
+                }
+                String inst = ps.editInst(col, scene);
+                if (inst == null || inst.length() == 0) inst = "player";
+                StringBuilder sb = new StringBuilder(280);
+                sb.append("{\"ok\":true,\"col\":\"").append(jesc(col))
+                  .append("\",\"scene\":\"").append(jesc(scene))
+                  .append("\",\"inst\":\"").append(jesc(inst))
+                  .append("\",\"count\":").append(ps.tracksOf(col, scene, inst).size())
+                  .append(",\"cols\":[");
+                java.util.List<String> cn = ps.names();
+                for (int k = 0; k < cn.size(); k++) {
+                    if (k > 0) sb.append(',');
+                    sb.append('"').append(jesc(cn.get(k))).append('"');
+                }
+                sb.append("],\"scenes\":[");
+                java.util.List<String> sn = ps.sceneNames(col);
+                for (int k = 0; k < sn.size(); k++) {
+                    if (k > 0) sb.append(',');
+                    sb.append('"').append(jesc(sn.get(k))).append('"');
+                }
+                sb.append("],\"insts\":[");
+                java.util.List<String> is = ps.sourcesOf(col, scene);
+                int put = 0;
+                for (String one : is) {
+                    if ("mic".equals(one)) continue;
+                    if (put++ > 0) sb.append(',');
+                    sb.append('"').append(jesc(one)).append('"');
+                }
+                sb.append("]}");
+                send(s, "application/json; charset=utf-8", sb.toString().getBytes("UTF-8"), true);
+                return;
+            } else if ("/api/player/add".equals(route)) {
+                /* 按后缀递归扫一个目录，把命中的音视频追加进当前场景当前实例的播放列表 ——
+                   camctl 的 `camctl add mp3 /sdcard/Music` 就走这里，跟 APP 命令弹窗同一套扫描规则 */
+                if (!operatorAuthorized(ip, webTok, camPass, appId, path, sigHeader)) {
+                    deny401(s, "token or signature required");
+                    return;
+                }
+                String ad = param(query, "d");
+                if (ad == null || ad.length() == 0) { denyJson(s, "d required"); return; }
+                java.io.File d = new java.io.File(ad);
+                if (!d.isDirectory()) { denyJson(s, "not a directory"); return; }
+                String ext = param(query, "ext");
+                int depth = 8;
+                try { depth = Integer.parseInt(param(query, "depth")); } catch (Throwable ig) { }
+                if (depth < 0 || depth > 32) depth = 8;
+                CmdBar.Cmd c = new CmdBar.Cmd();
+                c.name = "add";
+                c.depth = depth;
+                if (ext == null || ext.length() == 0 || "all".equalsIgnoreCase(ext)) {
+                    for (String e : CmdBar.AUDIO_EXT) c.exts.add(e);
+                    for (String e : CmdBar.VIDEO_EXT) c.exts.add(e);
+                } else if ("audio".equalsIgnoreCase(ext)) {
+                    for (String e : CmdBar.AUDIO_EXT) c.exts.add(e);
+                } else if ("video".equalsIgnoreCase(ext)) {
+                    for (String e : CmdBar.VIDEO_EXT) c.exts.add(e);
+                } else {
+                    for (String e : ext.split("[,\\s]+")) {
+                        if (e.length() == 0) continue;
+                        c.exts.add(e.startsWith(".") ? e.toLowerCase() : "." + e.toLowerCase());
+                    }
+                }
+                java.util.List<String> got = new java.util.ArrayList<String>();
+                CmdBar.scan(c, d, got);
+                PlaylistStore ps = PlaylistStore.get(host.context());
+                String col = ps.currentName();
+                String scene = ps.curSceneName(col);
+                String inst = param(query, "i");
+                if (inst == null || inst.length() == 0) {
+                    inst = ps.editInst(col, scene);
+                    if (inst == null || inst.length() == 0) inst = "player";
+                }
+                int before = ps.tracksOf(col, scene, inst).size();
+                int added = ps.appendTracks(col, scene, inst, got, false);
+                ps.setEditInst(col, scene, inst);
+                if (added > 0 && "player".equals(inst)) {
+                    /* 主实例：队列还活着就顺手接到尾巴上，不打断正在放的那首 */
+                    try {
+                        Player pl = host.player();
+                        if (pl != null) {
+                            java.util.List<java.io.File> newly = new java.util.ArrayList<java.io.File>();
+                            java.util.List<String> after = ps.tracksOf(col, scene, inst);
+                            for (int k = before; k < after.size(); k++) newly.add(new java.io.File(after.get(k)));
+                            if (!newly.isEmpty()) pl.appendQueue(newly, true);
+                        }
+                    } catch (Throwable ignored) { }
+                }
+                MainActivity.uiReloadPlaylist();
+                DiagLog.log("远程加曲 ext=" + ext + " 扫到 " + got.size() + " 首，进库 " + added
+                        + " 首 -> " + col + " / " + scene + " / " + inst);
+                send(s, "application/json; charset=utf-8",
+                        ("{\"ok\":true,\"scanned\":" + got.size() + ",\"added\":" + added
+                                + ",\"col\":\"" + jesc(col) + "\",\"scene\":\"" + jesc(scene)
+                                + "\",\"inst\":\"" + jesc(inst)
+                                + "\",\"count\":" + ps.tracksOf(col, scene, inst).size() + "}")
+                                .getBytes("UTF-8"), true);
+                return;
+            } else if ("/api/cwd".equals(route)) {
+                /* 命令弹窗的当前目录（跟「追加本地音频」页面共用一份）：camctl 的 cwd/cd/ls 走这里，
+                   读写的是同一份 acl/cmd_cwd，APP 那边立刻能看到 */
+                if (!operatorAuthorized(ip, webTok, camPass, appId, path, sigHeader)) {
+                    deny401(s, "token or signature required");
+                    return;
+                }
+                android.content.SharedPreferences acl =
+                        host.context().getSharedPreferences("acl", android.content.Context.MODE_PRIVATE);
+                String cwd = acl.getString("cmd_cwd", "");
+                if (cwd.length() == 0 || !new java.io.File(cwd).isDirectory()) {
+                    Player pl0 = host.player();
+                    cwd = (pl0 != null && pl0.dirValue().length() > 0) ? pl0.dirValue() : "/sdcard";
+                    if (!new java.io.File(cwd).isDirectory()) cwd = "/sdcard";
+                }
+                String ca = param(query, "a");
+                String cd = param(query, "d");
+                if ("set".equals(ca)) {
+                    java.io.File t = CmdBar.resolve(cd == null ? "" : cd, cwd);
+                    if (t == null || !t.isDirectory()) { denyJson(s, "not a directory"); return; }
+                    String np = CmdBar.norm(t);
+                    acl.edit().putString("cmd_cwd", np).apply();
+                    DiagLog.log("远程 cd -> " + np);
+                    send(s, "application/json; charset=utf-8",
+                            ("{\"ok\":true,\"cwd\":\"" + jesc(np) + "\"}").getBytes("UTF-8"), true);
+                    return;
+                }
+                if ("ls".equals(ca)) {
+                    java.io.File t = CmdBar.resolve(cd == null ? "" : cd, cwd);
+                    java.util.List<String> items = CmdBar.lsList(t);
+                    if (items == null) { denyJson(s, "not a directory"); return; }
+                    StringBuilder sb = new StringBuilder(400);
+                    sb.append("{\"ok\":true,\"dir\":\"").append(jesc(CmdBar.norm(t)))
+                      .append("\",\"cwd\":\"").append(jesc(cwd)).append("\",\"items\":[");
+                    for (int k = 0; k < items.size() && k < 500; k++) {
+                        if (k > 0) sb.append(',');
+                        sb.append('"').append(jesc(items.get(k))).append('"');
+                    }
+                    sb.append("],\"total\":").append(items.size()).append('}');
+                    send(s, "application/json; charset=utf-8", sb.toString().getBytes("UTF-8"), true);
+                    return;
+                }
+                send(s, "application/json; charset=utf-8",
+                        ("{\"ok\":true,\"cwd\":\"" + jesc(cwd) + "\"}").getBytes("UTF-8"), true);
+                return;
             } else if ("/api/name".equals(route)) {
                 /* 设备标识：读要真凭据（回环/令牌/口令/配对签名/登录账号）；写另加一套关卡 */
                 if (cfgUser == null && !operatorAuthorized(ip, webTok, camPass, appId,
@@ -1479,6 +1645,26 @@ public class HttpServer {
     /** HTML 实体转义：任何来自请求的字符串要拼进响应正文之前都先过这一层。
      *  APP 现在只用它来挡 text/html 的回显；即便将来有人把某个接口改成
      *  text/html，也不会因为自报的 X-App-Id 里带标签而变成反射型 */
+    /** JSON 字符串转义（esc 是 HTML 那套，接口里的歌名/路径不能直接用它） */
+    static String jesc(String v) {
+        if (v == null) return "";
+        StringBuilder b = new StringBuilder(v.length() + 8);
+        for (int i = 0; i < v.length(); i++) {
+            char c = v.charAt(i);
+            switch (c) {
+                case '"': b.append("\\\""); break;
+                case '\\': b.append("\\\\"); break;
+                case '\n': b.append("\\n"); break;
+                case '\r': b.append("\\r"); break;
+                case '\t': b.append("\\t"); break;
+                default:
+                    if (c < 0x20) b.append(String.format("\\u%04x", (int) c));
+                    else b.append(c);
+            }
+        }
+        return b.toString();
+    }
+
     static String esc(String v) {
         if (v == null) return "";
         StringBuilder b = new StringBuilder(v.length() + 8);

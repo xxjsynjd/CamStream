@@ -38,6 +38,12 @@ source ~/.bashrc
 | 命令 | 作用 |
 |---|---|
 | `camctl status` | 帧率、分辨率、在线客户端、已出帧、单帧大小、运行时长、当前参数 |
+| `camctl scene` | 集合 / 场景 / 这一场挂的几路媒体源（`player`、`player#2`…），当前项标 `*` |
+| `camctl scene set <场景名>` | 切场景；APP 开着会一起切过去 |
+| `camctl scene inst <实例id>` | 选当前在编辑哪一路，例 `player#2` |
+| `camctl add <类型\|后缀> [目录...] [-d N]` | 按后缀递归扫目录，追加进当前场景当前那一路；不给目录用当前目录 |
+| `camctl cwd` / `camctl cd <目录>` | 看 / 换「当前目录」——和 APP 命令弹窗、追加本地音频页是同一份 |
+| `camctl ls [目录]` | 列目录内容（目录名带 `/`） |
 | `camctl fingerpoint [host:port]` | 打印服务端 TLS 证书 SHA-256（`cert=` 行，直接可粘进 apppair.txt） |
 | `camctl url` | OBS 源、快照、网页控制台、状态接口 |
 | `camctl config -q 85 -f 20` | 改参数（`-c` 摄像头 `-p` 档位 `-q` 质量 `-m` 模式 `-f` 帧率 `-r` 方向 `-P` 端口） |
