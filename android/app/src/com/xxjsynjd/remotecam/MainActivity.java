@@ -5015,6 +5015,53 @@ public class MainActivity extends Activity {
             return;
         }
 
+        /* gnu：整串参数交给随包编进来的 GNU find，借 Termux 通道跑；
+           输出里存在的文件就是候选，跟 add 一样追加进当前场景 */
+        if (c.isGnu()) {
+            cmdLast = line.trim();
+            final String cwd = cmdCwdNow();
+            Toast.makeText(this, L.t("cmdGnuRunning"), Toast.LENGTH_SHORT).show();
+            new Thread(new Runnable() {
+                @Override public void run() {
+                    final StringBuilder why = new StringBuilder();
+                    final String out = GnuFind.run(MainActivity.this, cwd, c.arg, why);
+                    runOnUiThread(new Runnable() {
+                        @Override public void run() {
+                            if (out == null) {
+                                Toast.makeText(MainActivity.this,
+                                        String.format(L.t("cmdGnuFail"), why.toString()),
+                                        Toast.LENGTH_LONG).show();
+                                return;
+                            }
+                            java.util.List<String> got = new java.util.ArrayList<String>();
+                            String note = "";
+                            for (String s : out.split("\n")) {
+                                s = s.trim();
+                                if (s.length() == 0) continue;
+                                if (s.startsWith("find:") || s.startsWith("GNUPUT")) {
+                                    if (note.length() == 0) note = s;
+                                    continue;
+                                }
+                                java.io.File f = s.startsWith("/")
+                                        ? new java.io.File(s) : new java.io.File(cwd, s);
+                                if (f.isFile()) got.add(CmdBar.norm(f));
+                            }
+                            DiagLog.log("gnu：" + line.trim() + " → " + got.size() + " 个文件");
+                            if (got.isEmpty()) {
+                                Toast.makeText(MainActivity.this,
+                                        note.length() == 0 ? L.t("cmdNoMatch")
+                                                : String.format(L.t("cmdGnuFail"), note),
+                                        Toast.LENGTH_LONG).show();
+                                return;
+                            }
+                            appendToScene(got);
+                        }
+                    });
+                }
+            }, "cmd-gnu").start();
+            return;
+        }
+
         final java.util.List<java.io.File> dirs = new java.util.ArrayList<java.io.File>();
         for (String p : c.dirs) {
             String use = p.length() == 0 ? cmdCwdNow() : p;

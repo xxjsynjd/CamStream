@@ -52,11 +52,31 @@ public final class CmdBar {
         public boolean isCd() { return "cd".equals(name); }
         public boolean isPwd() { return "pwd".equals(name); }
         public boolean isLs() { return "ls".equals(name); }
+        /** gnu：这一条整串交给随包编进来的 GNU find 跑，参数原样透传 */
+        public boolean isGnu() { return "gnu".equals(name); }
+    }
+
+    /** 头一个词是不是 gnu（大小写都认） */
+    private static boolean looksLikeGnu(String line) {
+        if (line == null) return false;
+        String t = line.trim();
+        if (t.length() < 3) return false;
+        String h = t.substring(0, 3);
+        if (!h.equalsIgnoreCase("gnu")) return false;
+        return t.length() == 3 || Character.isWhitespace(t.charAt(3));
     }
 
     public static Cmd parse(String line) {
         Cmd c = new Cmd();
         if (line == null) { c.error = "空命令"; return c; }
+        /* gnu 先分流：:gnu find -name "*.mp3" -print 这种整串交给真正的 GNU find */
+        if (looksLikeGnu(line)) {
+            c.name = "gnu";
+            String t = line.trim();
+            c.arg = t.length() > 3 ? t.substring(3).trim() : "";
+            if (c.arg.length() == 0) c.error = "gnu 后面要跟参数，例如 gnu find . -name \"*.mp3\" -print";
+            return c;
+        }
         /* find 那套写法（-name "*.mp3" -exec add {} \;）先在这里分流，其余走 add/scan 语法 */
         if (looksLikeFind(line)) return parseFind(line);
         String[] tk = line.trim().split("\\s+");

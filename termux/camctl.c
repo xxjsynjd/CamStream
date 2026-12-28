@@ -36,7 +36,7 @@
 
 #include "page_html.h"   /* unsigned char page_html[]; unsigned int page_html_len; */
 
-#define VERSION "1.7.166"
+#define VERSION "1.7.167"
 
 static int g_app_port = 12569;
 /* 本机 camctl 要连的那台设备：默认本机回环，可用 config --local 指到另一台手机/平板 */
@@ -3701,6 +3701,7 @@ static const char *CMD_HELP =
 "  scene                       看集合 / 场景 / 挂着的媒体源；scene set <名> 切场景；scene inst <player#2> 选源\n"
 "  add mp3 /sdcard/Music       按后缀递归加进当前场景（-d N 限层数；不给目录用当前目录）\n"
 "  cd <目录> / cwd / ls [目录]  看和换「当前目录」——跟 APP 命令弹窗、追加本地音频页是同一个\n"
+"  gnu find . -name \"*.mp3\"    跑随包编进来的 GNU find（真 find，不是 APP 里那套简化语法）\n"
 "  url                         打印 OBS / 快照 / 网页地址\n"
 "  startservice                无头拉起 APP 摄像头服务（不用点界面）\n"
 "  stopservice                 停止该服务\n"
@@ -3804,7 +3805,7 @@ static const char *ALLOW[] = {
 	"status", "config", "pair", "passwd", "password", "reset", "network", "net", "remote", "log", "snap", "url", "update-app", "plugin", "obs", "fingerpoint", "trust", "webpass", "loginpass", "wpass", "ident", "device", "devname",
 	"startservice", "stopservice", "restartservice",
 	"doctor", "help", "?", "-h", "--help",
-	"scene", "add", "cwd", "cd", "ls", NULL
+	"scene", "add", "cwd", "cd", "ls", "gnu", NULL
 };
 
 static int allowed(const char *w)
@@ -4469,6 +4470,49 @@ static int cmd_ls(int argc, char **argv)
 	return 0;
 }
 
+/**
+ * gnu：把后面的参数原样交给随包编进来的 GNU find（$PREFIX/bin/gnu-find）。
+ *
+ * 这就是 APP 命令弹窗里 ":gnu ..." 在 Termux 侧的等价物 —— 同一个二进制、
+ * 同一套参数，所以在终端里先试、再在 APP 里用，结果一致。
+ * 二进制由 APP 首次执行 :gnu 时投放到 $PREFIX/bin/gnu-find；也可以用
+ * 环境变量 CAMCTL_GNU_FIND 指到别处。
+ */
+static int cmd_gnu(int argc, char **argv)
+{
+	const char *bin = getenv("CAMCTL_GNU_FIND");
+	char buf[512];
+	if (!bin || !*bin) {
+		const char *px = getenv("PREFIX");
+		snprintf(buf, sizeof buf, "%s/bin/gnu-find",
+		         (px && *px) ? px : "/data/data/com.termux/files/usr");
+		bin = buf;
+	}
+	if (access(bin, X_OK) != 0) {
+		of("%s\n", ERC("本机还没有 gnu-find —— 在 APP 命令弹窗里敲一次 :gnu 就会自动装到 $PREFIX/bin/gnu-find"));
+		return 127;
+	}
+	if (argc < 2) {
+		of("%s\n", "用法：camctl gnu find . -name \"*.mp3\" -print");
+		of("%s\n", "（参数原样透传给 GNU find，不经过 APP）");
+		return 2;
+	}
+	char **av = calloc((size_t)argc + 2, sizeof(char *));
+	if (!av) return 1;
+	av[0] = (char *)bin;
+	for (int i = 1; i < argc; i++) av[i] = argv[i];
+	av[argc] = NULL;
+	size_t cap = 1u << 20;
+	char *out = malloc(cap);
+	if (!out) { free(av); return 1; }
+	int rc = exec_capture_t(av, out, cap, 60000);
+	of("%s", out);
+	free(out);
+	free(av);
+	return rc;
+}
+
+
 /* 场景 / 媒体源：跟 APP 的「集合 → 场景 → 源」三层对着看 */
 static int cmd_scene(int argc, char **argv)
 {
@@ -4836,6 +4880,7 @@ static int run_cmd(int argc, char **argv)
 	if (!strcmp(c, "cwd") || !strcmp(c, "pwd")) return cmd_cwd(argc, argv);
 	if (!strcmp(c, "cd")) return cmd_cd(argc, argv);
 	if (!strcmp(c, "ls") || !strcmp(c, "ll")) return cmd_ls(argc, argv);
+	if (!strcmp(c, "gnu")) return cmd_gnu(argc, argv);
 	if (!strcmp(c, "media") || !strcmp(c, "songs") || !strcmp(c, "tracks")) return cmd_media(argc, argv);
 	if (!strcmp(c, "player") || !strcmp(c, "play")) return cmd_player(argc, argv);
 	if (!strcmp(c, "web")) return cmd_web(argc, argv);

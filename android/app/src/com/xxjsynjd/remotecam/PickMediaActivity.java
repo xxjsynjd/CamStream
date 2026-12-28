@@ -244,7 +244,63 @@ public class PickMediaActivity extends Activity {
     }
 
     /** 跑 find：从当前目录往下递归，把匹配到的媒体文件全勾上 */
+    /** 这一条是不是 ":gnu ..." —— 是就整串交给随包编的 GNU find */
+    private static boolean isGnuExpr(String expr) {
+        if (expr == null || expr.length() < 3) return false;
+        if (!expr.substring(0, 3).equalsIgnoreCase("gnu")) return false;
+        return expr.length() == 3 || Character.isWhitespace(expr.charAt(3));
+    }
+
+    /** 借 Termux 跑 GNU find，命中的文件全部勾上 */
+    private void runGnu(String args) {
+        final int myGen = ++findGen;
+        findCancel = false;
+        pathLab.setText(L.t("pickCmdRunning"));
+        final String base = dir == null ? "/sdcard" : dir.getAbsolutePath();
+        new Thread(new Runnable() {
+            @Override public void run() {
+                final StringBuilder why = new StringBuilder();
+                final String out = GnuFind.run(PickMediaActivity.this, base, args, why);
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        if (myGen != findGen || isFinishing()) return;
+                        if (out == null) {
+                            pathLab.setText(L.t("pickCmdPh"));
+                            Toast.makeText(PickMediaActivity.this,
+                                    String.format(L.t("cmdGnuFail"), why.toString()),
+                                    Toast.LENGTH_LONG).show();
+                            return;
+                        }
+                        final List<File> hits = new ArrayList<File>();
+                        for (String line : out.split("\n")) {
+                            line = line.trim();
+                            if (line.length() == 0) continue;
+                            if (line.startsWith("find:") || line.startsWith("GNUPUT")) continue;
+                            File f = line.startsWith("/") ? new File(line) : new File(base, line);
+                            if (f.isFile()) hits.add(f);
+                        }
+                        hitRows = hits;
+                        rows.clear();
+                        isDir.clear();
+                        picked.clear();
+                        for (File f : hits) {
+                            rows.add(f);
+                            isDir.add(false);
+                            picked.add(f.getAbsolutePath());
+                        }
+                        pathLab.setText(String.format(L.t("pickCmdFound"), hits.size()));
+                        refreshOk();
+                        ((BaseAdapter) list.getAdapter()).notifyDataSetChanged();
+                        list.setSelection(0);
+                        DiagLog.log("gnu " + args + " 命中 " + hits.size() + " 个");
+                    }
+                });
+            }
+        }).start();
+    }
+
     private void runFind(String expr) {
+        if (isGnuExpr(expr)) { runGnu(expr.length() > 3 ? expr.substring(3).trim() : ""); return; }
         final Cmd c = parseCmd(expr);
         if (c == null) {
             Toast.makeText(this, L.t("pickCmdBad"), Toast.LENGTH_LONG).show();
