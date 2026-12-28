@@ -5106,7 +5106,7 @@ public class MainActivity extends Activity {
         new Thread(new Runnable() {
             @Override public void run() {
                 final StringBuilder why = new StringBuilder();
-                final String out = GnuFind.run(MainActivity.this, cwd, args, why);
+                final String out = GnuFind.runFindExec(MainActivity.this, cwd, line, why);
                 runOnUiThread(new Runnable() {
                     @Override public void run() {
                         if (out == null) {

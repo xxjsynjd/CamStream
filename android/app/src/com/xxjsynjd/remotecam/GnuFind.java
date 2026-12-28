@@ -126,6 +126,77 @@ final class GnuFind {
     }
 
     /**
+     * find … -exec <命令> {} ; 的真执行：
+     * find 只负责筛（把 -exec 段换成 -print），命令交给 /system/bin/sh -c 逐个跑。
+     * 这样通配符、管道、重定向、$变量 都按 shell 语义生效 —— 直接 execvp 是不展开通配符的。
+     */
+    static String runFindExec(Context c, String cwd, String line, StringBuilder why) {
+        String body = CmdBar.execBody(line);
+        String filter = CmdBar.dropExec(line);
+        if (body == null || body.length() == 0) {
+            if (why != null) why.append("-exec 后面没有命令");
+            return null;
+        }
+        String listing = run(c, cwd, filter, why);
+        if (listing == null) return null;
+
+        StringBuilder out = new StringBuilder();
+        int ran = 0;
+        int fail = 0;
+        if (body.indexOf("{}") < 0) {
+            /* 没写 {} 就只跑一次 */
+            if (sh(cwd, body, out)) ran++;
+            else fail++;
+        } else {
+            for (String l : listing.split("\n")) {
+                String p = l.trim();
+                if (p.length() == 0 || p.startsWith("find:")) continue;
+                File f = p.startsWith("/") ? new File(p) : new File(cwd, p);
+                String cmd = body.replace("{}", CmdBar.shellQuote(f.getAbsolutePath()));
+                if (sh(cwd, cmd, out)) ran++;
+                else fail++;
+                if (out.length() > 12000) {
+                    out.append("…（输出太长，后面截了）\n");
+                    break;
+                }
+            }
+        }
+        if (ran == 0 && fail == 0) {
+            if (why != null) why.append("没有命中任何文件，命令没跑");
+            return "";
+        }
+        out.append("\n[").append(ran).append(" 条成功");
+        if (fail > 0) out.append("，").append(fail).append(" 条失败");
+        out.append("]\n");
+        DiagLog.log("find -exec 跑了 " + ran + " 条，失败 " + fail + " 条");
+        return out.toString();
+    }
+
+    /** 起一次 /system/bin/sh -c，输出（含报错）追加进 out；返回是否 0 退出 */
+    private static boolean sh(String cwd, String cmd, StringBuilder out) {
+        Process pr = null;
+        try {
+            ProcessBuilder pb = new ProcessBuilder("/system/bin/sh", "-c", cmd)
+                    .redirectErrorStream(true);
+            File wd = cwd == null ? null : new File(cwd);
+            if (wd != null && wd.isDirectory()) pb.directory(wd);
+            pr = pb.start();
+            byte[] buf = new byte[8192];
+            java.io.InputStream in = pr.getInputStream();
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                out.append(new String(buf, 0, n, "UTF-8"));
+            }
+            return pr.waitFor() == 0;
+        } catch (Throwable t) {
+            out.append("sh: ").append(t).append('\n');
+            return false;
+        } finally {
+            if (pr != null) try { pr.destroy(); } catch (Throwable ignored) { }
+        }
+    }
+
+    /**
      * 按 shell 的引号规则拆参数：'…'、"…"、反斜杠转义都认。
      * 只拆不执行 —— APP 里没有 shell，也不打算起一个。
      */

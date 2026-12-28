@@ -282,7 +282,7 @@ public class PickMediaActivity extends Activity {
         new Thread(new Runnable() {
             @Override public void run() {
                 final StringBuilder why = new StringBuilder();
-                final String out = GnuFind.run(PickMediaActivity.this, base, args, why);
+                final String out = GnuFind.runFindExec(PickMediaActivity.this, base, line, why);
                 runOnUiThread(new Runnable() {
                     @Override public void run() {
                         if (myGen != findGen || isFinishing()) return;

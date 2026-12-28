@@ -202,6 +202,67 @@ public final class CmdBar {
         return line.indexOf("-name") >= 0 || line.indexOf("-iname") >= 0;
     }
 
+    /**
+     * 定位 -exec 段：[i] -exec 词起点，[s] 命令第一个字符，[c] 命令结束（结束符前），[e] 结束符末尾。
+     * 引号里的 ; 不算结束符；\; 算。
+     */
+    private static int[] execSpan(String line) {
+        int i = line.indexOf("-exec");
+        while (i >= 0) {
+            boolean okL = i == 0 || !Character.isJavaIdentifierPart(line.charAt(i - 1));
+            boolean okR = i + 5 >= line.length() || !Character.isJavaIdentifierPart(line.charAt(i + 5));
+            if (okL && okR) break;
+            i = line.indexOf("-exec", i + 5);
+        }
+        if (i < 0) return null;
+        int s = i + 5;
+        int j = s;
+        boolean inq = false;
+        char q = 0;
+        while (j < line.length()) {
+            char ch = line.charAt(j);
+            if (inq) {
+                if (ch == q) inq = false;
+                j++;
+                continue;
+            }
+            if (ch == '"' || ch == '\'') { inq = true; q = ch; j++; continue; }
+            if (ch == '\\') {
+                if (j + 1 < line.length() && line.charAt(j + 1) == ';') return new int[]{i, s, j, j + 2};
+                j += 2;
+                continue;
+            }
+            if (ch == ';') return new int[]{i, s, j, j + 1};
+            if (ch == '+' && j > s && Character.isWhitespace(line.charAt(j - 1))) {
+                return new int[]{i, s, j, j + 1};
+            }
+            j++;
+        }
+        return null;
+    }
+
+    /** -exec 后面那段命令，原样（引号保留）；没有 -exec 返回 null */
+    public static String execBody(String line) {
+        int[] sp = execSpan(line);
+        return sp == null ? null : line.substring(sp[1], sp[2]).trim();
+    }
+
+    /** 去掉 -exec … ; 整段后的 find 参数；末尾保证有 -print，方便把命中列出来 */
+    public static String dropExec(String line) {
+        int[] sp = execSpan(line);
+        if (sp == null) return line;
+        String out = (line.substring(0, sp[0]) + " " + line.substring(sp[3])).trim();
+        out = out.replaceAll("\\s+", " ");
+        if (out.indexOf("-print") < 0) out = out + " -print";
+        return out;
+    }
+
+    /** 拼成 shell 里安全的一个词 */
+    public static String shellQuote(String s) {
+        if (s == null) return "''";
+        return "'" + s.replace("'", "'\\''") + "'";
+    }
+
     /** 这条 find 里的 -exec 是不是「真执行外部命令」，而不是 APP 自己的 add 动作 */
     public static boolean hasRealExec(String line) {
         if (line == null) return false;
