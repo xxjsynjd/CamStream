@@ -464,10 +464,10 @@ public final class L {
         M.put("cmdHelpBtn", new String[]{"完整用法","Full help",null,null,null,null,null,null});
         M.put("cmdHelpTitle", new String[]{"命令用法","Command help",null,null,null,null,null,null});
         M.put("cmdHelp", new String[]{
-                "一行命令，按类型把任意目录里的东西递归拉进当前场景。\n\n例子：\n  add audio Music\n  add video DCIM/Camera\n  scan mp3 Music\n\n类型写 audio / video / all，也可以直接写后缀（mp3,flac,mp4）。点「完整用法」看全部参数。\n\n目录也能切，跟 Termux 一样：cd Music / cd .. / cd - / pwd / ls。\n\n想用真 find 就加 gnu：\n  gnu find -name \"*.mp3\" -print\n  gnu find -maxdepth 2 -type f -name \"*.flac\" -print\n这条会把参数原样交给随包编进来的 GNU find（findutils 4.9），在 Termux 里跑，输出里存在的文件直接追加进当前场景。",
-                "One line per import: pull a whole folder tree of one type into the current scene.\n\nExamples:\n  add audio Music\n  add video DCIM/Camera\n  scan mp3 Music\n\nType is audio / video / all, or a suffix list (mp3,flac,mp4). Tap \"Full help\" for every option.\n\nNavigation works like Termux too: cd Music / cd .. / cd - / pwd / ls.\n\nFor real find, prefix with gnu:\n  gnu find -name \"*.mp3\" -print\n  gnu find -maxdepth 2 -type f -name \"*.flac\" -print\nThe arguments go straight to the bundled GNU find (findutils 4.9) running inside Termux, and existing files from its output are appended to the current scene.",
+                "一行命令，按类型把任意目录里的东西递归拉进当前场景。\n\n例子：\n  add audio Music\n  add video DCIM/Camera\n  scan mp3 Music\n\n类型写 audio / video / all，也可以直接写后缀（mp3,flac,mp4）。点「完整用法」看全部参数。\n\n目录也能切，跟 Termux 一样：cd Music / cd .. / cd - / pwd / ls。\n\n想用真 find 就加 gnu：\n  gnu find -name \"*.mp3\" -print\n  gnu find -maxdepth 2 -type f -name \"*.flac\" -print\n这条会把参数原样交给随包编进来的 GNU find（findutils 4.9），在本机直接跑，输出里存在的文件直接追加进当前场景。",
+                "One line per import: pull a whole folder tree of one type into the current scene.\n\nExamples:\n  add audio Music\n  add video DCIM/Camera\n  scan mp3 Music\n\nType is audio / video / all, or a suffix list (mp3,flac,mp4). Tap \"Full help\" for every option.\n\nNavigation works like Termux too: cd Music / cd .. / cd - / pwd / ls.\n\nFor real find, prefix with gnu:\n  gnu find -name \"*.mp3\" -print\n  gnu find -maxdepth 2 -type f -name \"*.flac\" -print\nThe arguments go straight to the bundled GNU find (findutils 4.9) running locally, and existing files from its output are appended to the current scene.",
                 null,null,null,null,null,null});
-        M.put("cmdGnuRunning", new String[]{"GNU find 正在跑（借 Termux 执行）…","Running GNU find via Termux…",null,null,null,null,null,null});
+        M.put("cmdGnuRunning", new String[]{"GNU find 正在跑…","Running GNU find…",null,null,null,null,null,null});
         M.put("cmdGnuFail", new String[]{"没跑起来：%1$s","Did not run: %1$s",null,null,null,null,null,null});
         M.put("cmdScanTitle", new String[]{"扫描结果","Scan result",null,null,null,null,null,null});
         M.put("cmdScanFmt", new String[]{"扫到 %1$d 个文件：\n\n%2$s","Found %1$d files:\n\n%2$s",null,null,null,null,null,null});
@@ -483,8 +483,8 @@ public final class L {
         M.put("cmdEmpty", new String[]{"先敲个命令，比如 add audio Music","Type a command first, e.g. add audio Music",null,null,null,null,null,null});
         M.put("pickCmdPh", new String[]{"/ 搜本层　: 跑命令（回车执行）","/ filter here   : run a command (Enter)",null,null,null,null,null,null});
         M.put("pickCmdHint", new String[]{
-                "例：/mp3 只留本层名字带 mp3 的；:find -name \"*.mp3\" -exec add {} \\; 从当前目录往下递归全挑出来。认 -name / -iname / -maxdepth / -type f / -o。要真 find 就写 :gnu find …（走 Termux 里那份 GNU find）。",
-                "e.g. /mp3 keeps files here whose name contains mp3; :find -name \"*.mp3\" -exec add {} \\; walks everything below and picks them all. Supports -name / -iname / -maxdepth / -type f / -o. For real find use :gnu find … (the bundled GNU find inside Termux).",
+                "例：/mp3 只留本层名字带 mp3 的；:find -name \"*.mp3\" -exec add {} \\; 从当前目录往下递归全挑出来。认 -name / -iname / -maxdepth / -type f / -o。要真 find 就写 :gnu find …（随包的 GNU find，本机直接跑）。",
+                "e.g. /mp3 keeps files here whose name contains mp3; :find -name \"*.mp3\" -exec add {} \\; walks everything below and picks them all. Supports -name / -iname / -maxdepth / -type f / -o. For real find use :gnu find … (the bundled GNU find, run locally).",
                 null,null,null,null,null,null});
         M.put("pickCmdRunning", new String[]{"正在搜索…","Searching…",null,null,null,null,null,null});
         M.put("pickCmdFound", new String[]{"匹配 %1$d 个文件，已全部勾上","%1$d files matched, all selected",null,null,null,null,null,null});

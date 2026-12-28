@@ -132,14 +132,25 @@ FF_BIN="$HERE/../tools/ffmpeg/out-deps-full/bin/ffmpeg"   # 全量第三方库�
 [ -f "$FF_BIN" ] || FF_BIN="$HERE/../tools/ffmpeg/out-full/bin/ffmpeg"
 [ -f "$FF_BIN" ] || FF_BIN="$HERE/../tools/ffmpeg/out/bin/ffmpeg"
 
-python3 - "$WORK/unsigned.apk" "$WORK/dex/classes.dex" "$FF_BIN" <<'PY'
+python3 - "$WORK/unsigned.apk" "$WORK/dex/classes.dex" "$FF_BIN" "$HERE/../termux/gnu/find" <<'PY'
 import shutil, sys, zipfile, os
-apk, dex, ff = sys.argv[1], sys.argv[2], sys.argv[3]
+apk, dex, ff, gn = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 tmp = apk + ".tmp"
 with zipfile.ZipFile(apk) as zin, zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zout:
     for item in zin.infolist():
         zout.writestr(item, zin.read(item.filename))
     zout.write(dex, "classes.dex")
+    # 内置 GNU find：同一招，伪装成 lib/<abi>/libgnufind.so —— 命令弹窗的
+    # ":gnu find …" 就在 APP 进程里跑它，不借 Termux
+    if os.path.isfile(gn):
+        zi = zipfile.ZipInfo("lib/arm64-v8a/libgnufind.so", (2020, 1, 1, 0, 0, 0))
+        zi.external_attr = (0o755 & 0xFFFF) << 16
+        zi.compress_type = zipfile.ZIP_DEFLATED
+        with open(gn, "rb") as fh:
+            zout.writestr(zi, fh.read())
+        print("   内置 GNU find 已打包：%d KB" % (os.path.getsize(gn) // 1024))
+    else:
+        print("   ！没找到 termux/gnu/find，本包不带 :gnu")
     # 内置 ffmpeg：伪装成 lib/<abi>/libffmpeg.so，安装后落在 nativeLibraryDir，
     # 那里只读可执行（targetSdk 34 不能从可写目录 exec）
     if os.path.isfile(ff):
