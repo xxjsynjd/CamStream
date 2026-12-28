@@ -2661,6 +2661,65 @@ public class MainActivity extends Activity {
             @Override public void onClick(View v) { Privacy.openUrl(MainActivity.this); }
         });
         box.addView(priv);
+
+        /* 离线源码包：安装包里带着整个版本库，导出来就能 git clone，不联网 */
+        box.addView(PanelKit.sectionLabel(this, L.t("srcExport")));
+
+        boolean hasSrc = SourceExport.has(this);
+        String desc;
+        if (hasSrc) {
+            long bytes = SourceExport.bundleBytes(this);
+            desc = String.format(L.t("srcExportDesc"),
+                    SourceExport.infoField(this, "commits"),
+                    SourceExport.infoField(this, "tags"),
+                    SourceExport.infoField(this, "head"),
+                    bytes / 1048576.0);
+        } else {
+            desc = L.t("srcExportNone");
+        }
+        TextView srcTip = new TextView(this);
+        srcTip.setText(desc);
+        srcTip.setTextColor(Color.parseColor("#6B7280"));
+        srcTip.setTextSize(12);
+        srcTip.setPadding(0, (int) (dp * 4), 0, (int) (dp * 8));
+        box.addView(srcTip);
+
+        Button srcBtn = new Button(this);
+        srcBtn.setText(L.t("srcExportBtn"));
+        PanelKit.obsButton(srcBtn, dp);
+        srcBtn.setEnabled(hasSrc);
+        srcBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                try {
+                    SourceExport.start(MainActivity.this, REQ_SRC_EXPORT);
+                } catch (Throwable t) {
+                    DiagLog.log("打开源码导出对话框失败：" + t);
+                    Toast.makeText(MainActivity.this, L.t("srcExportFail") + t,
+                            Toast.LENGTH_LONG).show();
+                }
+            }
+        });
+        box.addView(srcBtn);
+
+        TextView srcHow = new TextView(this);
+        srcHow.setText(L.t("srcExportHow"));
+        srcHow.setTextColor(Color.parseColor("#6B7280"));
+        srcHow.setTextSize(11);
+        srcHow.setPadding(0, (int) (dp * 6), 0, pad);
+        box.addView(srcHow);
+    }
+
+    /** 把 assets 里的 bundle 等写成用户选的位置（SAF），完事报体积 */
+    private void doSrcExport(android.net.Uri uri) {
+        try {
+            final long n = SourceExport.write(this, uri);
+            DiagLog.log("离线源码包已导出到 " + uri + "（" + n + " 字节）");
+            Toast.makeText(this, String.format(L.t("srcExportOk"), n / 1048576.0),
+                    Toast.LENGTH_LONG).show();
+        } catch (Throwable t) {
+            DiagLog.log("导出离线源码包失败：" + t);
+            Toast.makeText(this, L.t("srcExportFail") + t, Toast.LENGTH_LONG).show();
+        }
     }
 
     /** 选样式表：OBS 的 .qss 和主题 .obt 都是纯文本，类型索性全开 */
@@ -3576,6 +3635,7 @@ public class MainActivity extends Activity {
     private static final int REQ_M3U_OUT = 24;
     private static final int REQ_PICK_SONG = 26;
     private static final int REQ_PICK_DIR = 27;
+    private static final int REQ_SRC_EXPORT = 28;   /* 导出离线源码包（git bundle） */
 
     /** 刷新集合下拉（增删改名后调） */
     /** 队列是 post 出去换的，等它落地再刷一遍界面，避免列表还停在旧队列 */
@@ -5703,6 +5763,7 @@ public class MainActivity extends Activity {
            否则加单曲 / 追加文件夹会在这一步被静默吞掉 */
         if (res != RESULT_OK || data == null) return;
         if (req == REQ_EXPORT) { if (data.getData() != null) doExport(data.getData()); }
+        else if (req == REQ_SRC_EXPORT) { if (data.getData() != null) doSrcExport(data.getData()); }
         else if (req == REQ_IMPORT) { if (data.getData() != null) doImport(data.getData()); }
         else if (req == REQ_QSS) doQssPick(data.getData());
         else if (req == REQ_M3U_IN) { if (data.getData() != null) doM3uImport(data.getData()); }

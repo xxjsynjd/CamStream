@@ -31,6 +31,69 @@ if [ ! -f "$APP/assets/server.p12" ]; then
   echo "    已生成自签证书 assets/server.p12"
 fi
 
+# ===== 离线源码包：整个版本库（全历史 + 全 tag）打成 bundle 塞进 assets =====
+# 对方解压后 `git clone camstream-history.bundle camstream` 就是一个完整仓库，不用联网。
+# 必须剔除历史里的二进制（dist/ 装的是历次 apk、tools/ 是 ffmpeg），否则全历史 841 MB。
+SRC_REPO="$HERE/.."
+BND="$APP/assets/camstream-history.bundle"
+MAPF="$APP/assets/camstream-sha-map.txt"
+INFO="$APP/assets/camstream-build-info.txt"
+echo "==> 0/6 离线源码包"
+if [ -d "$SRC_REPO/.git" ]; then
+  HEAD_SHA="$(git -C "$SRC_REPO" rev-parse HEAD)"
+  CACHE="${CAMSTREAM_SRCBUNDLE_CACHE:-$HOME/.cache/camstream-srcbundle}"
+  mkdir -p "$CACHE"
+  if [ -f "$CACHE/$HEAD_SHA.bundle" ] && [ -f "$CACHE/$HEAD_SHA.map" ] \
+     && [ -f "$CACHE/$HEAD_SHA.cnt" ]; then
+    cp "$CACHE/$HEAD_SHA.bundle" "$BND"
+    cp "$CACHE/$HEAD_SHA.map" "$MAPF"
+    echo "    复用缓存（HEAD ${HEAD_SHA:0:7}）"
+  else
+    T="$(mktemp -d)"
+    cat > "$T/rm.sh" <<'EOS'
+git rm -rq --cached --ignore-unmatch dist tools android/out 'harmonyos/sign/*.p12' \
+    'obs-plugin/winbuild/*.dll' 'obs-plugin/winbuild/*.exe'
+EOS
+    git clone -q --mirror "$SRC_REPO" "$T/h.git"
+    FILTER_BRANCH_SQUELCH_WARNING=1 git -C "$T/h.git" filter-branch -f \
+      --index-filter "sh $T/rm.sh" --tag-name-filter cat -- --all > "$T/fb.log" 2>&1
+    ( cd "$T/h.git" && rm -rf refs/original \
+        && git reflog expire --expire=now --all && git gc -q --prune=now )
+    # filter-branch 之后 HEAD 会是游离状态，bundle 就不带 HEAD，clone 出来是空工作区
+    # 把它接回 main（源仓库默认分支），bundle 才会带 HEAD，clone 才能自动检出
+    git -C "$T/h.git" symbolic-ref HEAD refs/heads/main 2>/dev/null || true
+    git -C "$T/h.git" bundle create "$T/h.bundle" HEAD --branches --tags > /dev/null 2>&1
+    # 对照表按「分支 + tag」取，两边顺序一一对应（不 prune 空提交，所以行数相等）
+    git -C "$SRC_REPO" rev-list --reverse --branches --tags > "$T/old.txt"
+    git -C "$T/h.git"  rev-list --reverse --branches --tags > "$T/new.txt"
+    { echo "# 本离线包的 commit <-> 线上仓库的 commit（重写历史后号不一样，逐条对照）"
+      paste -d' ' "$T/new.txt" "$T/old.txt"; } > "$T/map.txt"
+    git -C "$T/h.git" rev-list --count --branches --tags > "$T/cnt.txt"
+    cp "$T/h.bundle" "$BND"
+    cp "$T/map.txt" "$MAPF"
+    cp "$T/h.bundle" "$CACHE/$HEAD_SHA.bundle"
+    cp "$T/map.txt" "$CACHE/$HEAD_SHA.map"
+    cp "$T/cnt.txt" "$CACHE/$HEAD_SHA.cnt"
+    rm -rf "$T"
+    echo "    已生成 $(du -h "$BND" | cut -f1)（HEAD ${HEAD_SHA:0:7}）"
+  fi
+  {
+    echo "version=$VER"
+    echo "head=$(git -C "$SRC_REPO" rev-parse --short=12 HEAD)"
+    echo "headfast=$(git -C "$SRC_REPO" log -1 --format=%s)"
+    echo "tag=$(git -C "$SRC_REPO" describe --tags --abbrev=0 2>/dev/null || echo -)"
+    echo "headdate=$(git -C "$SRC_REPO" log -1 --format=%ad --date=short)"
+    echo "commits=$(cat "$CACHE/$HEAD_SHA.cnt" 2>/dev/null || echo 0)"
+    echo "tags=$(git -C "$SRC_REPO" tag | wc -l)"
+    echo "bundle_bytes=$(stat -c %s "$BND")"
+    echo "bundle_sha256=$(sha256sum "$BND" | cut -d' ' -f1)"
+    echo "built=$(date '+%Y-%m-%d %H:%M:%S')"
+  } > "$INFO"
+else
+  echo "    ！不在 git 仓库里，本包不带源码包"
+  rm -f "$BND" "$MAPF" "$INFO"
+fi
+
 echo "==> 1/6 资源编译"
 RES_ARG=""
 if [ -d "$APP/res" ]; then

@@ -34,3 +34,8 @@ tools/ffmpeg/build_x264.log
 tools/ffmpeg/deps/
 tools/ffmpeg/out-deps/
 tools/ffmpeg/out-deps-full/
+
+# 离线源码包（构建时由 build.sh 生成）
+android/app/assets/camstream-history.bundle
+android/app/assets/camstream-sha-map.txt
+android/app/assets/camstream-build-info.txt

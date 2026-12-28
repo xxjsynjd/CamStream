@@ -445,6 +445,19 @@ public final class L {
         M.put("termuxMissing", new String[]{"没装 Termux。camctl config 已复制到剪贴板，装好 Termux 后粘进去执行","Termux is not installed. camctl config has been copied — paste it in Termux once installed",null,null,null,null,null,null});
         M.put("termuxNoPerm", new String[]{"缺「Termux 命令执行」授权。弹框里点允许；没弹框就去 设置 → 应用 → CamStream → 权限（小米在「其他权限」）里打开，再回来重试。camctl config 已复制到剪贴板","Missing the Termux command-execution grant. Allow it in the dialog; if no dialog appears, open Settings → Apps → CamStream → Permissions (on MIUI: Other permissions), enable it and retry. camctl config is already copied",null,null,null,null,null,null});
         M.put("privacyPolicy", new String[]{"隐私政策","Privacy Policy",null,null,null,null,null,null});
+        M.put("srcExport", new String[]{"源代码（离线）","Source code (offline)",null,null,null,null,null,null});
+        M.put("srcExportBtn", new String[]{"导出源代码（离线包）","Export source (offline)",null,null,null,null,null,null});
+        M.put("srcExportDesc", new String[]{
+                "这个安装包带着整个版本库：%1$s 次提交 / %2$s 个 tag，最新 %3$s，源码包 %4$.1f MB。导出后在电脑上 git clone 这个文件就是一个完整仓库，不用联网，历史提交和每个 tag 都在。",
+                "This build carries the whole repository: %1$s commits / %2$s tags, latest %3$s, %4$.1f MB. Unzip and `git clone` the bundle to get a complete repo offline — full history and every tag.",
+                null,null,null,null,null,null});
+        M.put("srcExportHow", new String[]{
+                "导出的 zip 里是 camstream-history.bundle + SHA-MAP.txt + BUILD_INFO.txt + README.txt。\n还原：git clone camstream-history.bundle camstream",
+                "The exported zip holds camstream-history.bundle + SHA-MAP.txt + BUILD_INFO.txt + README.txt.\nRestore: git clone camstream-history.bundle camstream",
+                null,null,null,null,null,null});
+        M.put("srcExportOk", new String[]{"已导出源码包（%1$.1f MB）","Source package exported (%1$.1f MB)",null,null,null,null,null,null});
+        M.put("srcExportFail", new String[]{"导出失败：","Export failed: ",null,null,null,null,null,null});
+        M.put("srcExportNone", new String[]{"这个安装包没带源码包（构建时不在 git 仓库里，或跳过了生成步骤）","This build carries no source package (built outside a git repo, or the step was skipped)",null,null,null,null,null,null});
         M.put("privacyBody", new String[]{
                 "使用前请阅读以下要点，完整条款点下方链接：\n\n"
                 + "· 本应用是局域网音视频推流工具，摄像头画面与麦克风声音只在你指定的局域网内传输，不上传到任何服务器。\n"
