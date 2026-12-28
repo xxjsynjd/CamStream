@@ -1,0 +1,212 @@
+package com.xxjsynjd.remotecam;
+
+import java.io.File;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * 命令弹窗的解析与扫描。用户在播放列表页点 >_ 图标，弹一个输入框，敲一行命令就能
+ * 批量递归把某个类型的东西从任意目录拉进当前场景（"加壳"）。
+ *
+ * 语法：
+ *   add  [类型] <目录...> [-d N | --flat]
+ *   scan [类型] <目录...> [-d N | --flat]
+ *   help
+ *
+ * 类型：audio / video / all（默认），或直接写后缀 mp3,flac,mp4 —— 写什么就只挑什么。
+ * 目录：不以 / 开头的按 /sdcard/ 解析（"Music" = /sdcard/Music）。
+ * 递归：默认一直往子目录走（最多 8 层）；-d N 指定层数；--flat 只看当前这一层。
+ */
+public final class CmdBar {
+
+    public static final String[] AUDIO_EXT = {
+            ".mp3", ".m4a", ".aac", ".wav", ".ogg", ".oga", ".flac", ".opus"
+    };
+    public static final String[] VIDEO_EXT = {
+            ".mp4", ".m4v", ".mkv", ".webm", ".3gp", ".ts"
+    };
+
+    /** 一次扫描最多收这么多，防止手滑把整块盘塞进播放列表 */
+    public static final int MAX_FILES = 5000;
+
+    private CmdBar() { }
+
+    /** 解析出来的一条命令 */
+    public static final class Cmd {
+        public String name = "";                 /* add / scan / help */
+        public final List<String> exts = new ArrayList<String>();
+        public final List<String> dirs = new ArrayList<String>();
+        public int depth = 8;                    /* 0 = 只看当前目录 */
+        public String error;                     /* 非 null 就是解析失败的原因 */
+
+        public boolean isAdd() { return "add".equals(name); }
+        public boolean isScan() { return "scan".equals(name); }
+        public boolean isHelp() { return "help".equals(name); }
+    }
+
+    public static Cmd parse(String line) {
+        Cmd c = new Cmd();
+        if (line == null) { c.error = "空命令"; return c; }
+        String[] tk = line.trim().split("\\s+");
+        if (tk.length == 0 || tk[0].length() == 0) { c.error = "空命令"; return c; }
+
+        String head = tk[0].toLowerCase(Locale.ROOT);
+        if (head.equals("help") || head.equals("?") || head.equals("-h")) {
+            c.name = "help";
+            return c;
+        }
+        if (!head.equals("add") && !head.equals("scan") && !head.equals("find")) {
+            c.error = head;
+            return c;
+        }
+        c.name = head.equals("find") ? "scan" : head;
+
+        int i = 1;
+        /* 第二个词是类型还是一个目录：认得类型就吃，不认就当目录 */
+        if (i < tk.length && isTypeToken(tk[i])) {
+            addExts(c, tk[i]);
+            i++;
+        } else {
+            addAllMedia(c);
+        }
+        for (; i < tk.length; i++) {
+            String t = tk[i];
+            if (t.equals("--flat") || t.equals("-f")) { c.depth = 0; continue; }
+            if (t.equals("-r") || t.equals("--rec")) { continue; }   /* 默认就递归 */
+            if ((t.equals("-d") || t.equals("--depth")) && i + 1 < tk.length) {
+                try {
+                    int d = Integer.parseInt(tk[++i]);
+                    c.depth = Math.max(0, Math.min(d, 8));
+                } catch (Throwable ignored) {
+                    c.error = "-d 后面要跟层数";
+                    return c;
+                }
+                continue;
+            }
+            c.dirs.add(t);
+        }
+        if (c.dirs.isEmpty()) c.dirs.add("");     /* 空目录 = 当前曲库目录，由调用方填 */
+        if (c.exts.isEmpty()) addAllMedia(c);
+        return c;
+    }
+
+    private static boolean isTypeToken(String s) {
+        String t = s.toLowerCase(Locale.ROOT);
+        /* 只认 audio/video/all —— music、movie 不认，手机上 Music/Movies 本身就是常见目录名，
+           认了就变成"类型"而把目录吃掉 */
+        if (t.equals("audio") || t.equals("video") || t.equals("all")) return true;
+        /* 后缀清单：mp3,flac 这种一定算；单个 mp3 只有在同名的东西不是已存在目录时才算 */
+        if (t.indexOf(',') >= 0) {
+            for (String p : t.split(",")) {
+                String q = p.startsWith(".") ? p.substring(1) : p;
+                if (q.length() == 0 || q.length() > 5) return false;
+            }
+            return true;
+        }
+        return isExtWord(t) && !pathExists(t);
+    }
+
+    private static boolean isExtWord(String t) {
+        String q = t.startsWith(".") ? t.substring(1) : t;
+        if (q.length() == 0 || q.length() > 5) return false;
+        for (String e : AUDIO_EXT) if (e.substring(1).equals(q)) return true;
+        for (String e : VIDEO_EXT) if (e.substring(1).equals(q)) return true;
+        return false;
+    }
+
+    private static boolean pathExists(String t) {
+        if (t.startsWith("/")) return new File(t).exists();
+        return new File("/sdcard/" + t).exists() || new File("/storage/emulated/0/" + t).exists();
+    }
+
+    private static void addExts(Cmd c, String spec) {
+        String t = spec.toLowerCase(Locale.ROOT);
+        if (t.equals("audio")) {
+            c.exts.addAll(Arrays.asList(AUDIO_EXT));
+        } else if (t.equals("video")) {
+            c.exts.addAll(Arrays.asList(VIDEO_EXT));
+        } else if (t.equals("all")) {
+            addAllMedia(c);
+        } else {
+            for (String p : t.split(",")) {
+                String q = p.trim();
+                if (q.length() == 0) continue;
+                c.exts.add(q.startsWith(".") ? q : "." + q);
+            }
+        }
+    }
+
+    private static void addAllMedia(Cmd c) {
+        c.exts.addAll(Arrays.asList(AUDIO_EXT));
+        c.exts.addAll(Arrays.asList(VIDEO_EXT));
+    }
+
+    /** 目录写法：绝对路径原样用，其余按 /sdcard/ 解析（再退 /storage/emulated/0/） */
+    public static File resolve(String p) {
+        if (p == null || p.trim().length() == 0) return null;
+        String s = p.trim();
+        if (s.startsWith("/")) return new File(s);
+        if (s.startsWith("~/")) s = s.substring(1);
+        File a = new File("/sdcard/" + s);
+        if (a.exists()) return a;
+        File b = new File("/storage/emulated/0/" + s);
+        if (b.exists()) return b;
+        return a;                                  /* 都不在就把第一个带回去报错 */
+    }
+
+    /** 递归扫目录，按后缀清单过滤；返回按路径排序的结果 */
+    public static List<String> scan(Cmd c, File dir, List<String> out) {
+        if (out == null) out = new ArrayList<String>();
+        if (dir == null || !dir.exists()) return out;
+        walk(dir, c.depth, c.exts, out);
+        java.util.Collections.sort(out, new Comparator<String>() {
+            @Override public int compare(String a, String b) {
+                return a.compareToIgnoreCase(b);
+            }
+        });
+        return out;
+    }
+
+    private static void walk(File d, int depthLeft, List<String> exts, List<String> out) {
+        if (d == null || out.size() >= MAX_FILES) return;
+        File[] fs = d.listFiles();
+        if (fs == null) return;
+        Arrays.sort(fs, new Comparator<File>() {
+            @Override public int compare(File a, File b) {
+                return a.getName().compareToIgnoreCase(b.getName());
+            }
+        });
+        for (File f : fs) {
+            if (out.size() >= MAX_FILES) return;
+            if (f.isDirectory()) {
+                if (depthLeft > 0) walk(f, depthLeft - 1, exts, out);
+                continue;
+            }
+            String n = f.getName().toLowerCase(Locale.ROOT);
+            for (String e : exts) {
+                if (n.endsWith(e)) {
+                    if (f.length() > 0) out.add(f.getAbsolutePath());
+                    break;
+                }
+            }
+        }
+    }
+
+    /** 帮助正文（弹窗里当提示用） */
+    public static String help() {
+        return "路径不写 / 开头就按 /sdcard/ 算\n\n"
+                + "add audio Music          把 Music 里所有音频递归加进当前场景\n"
+                + "add video DCIM/Camera    所有视频\n"
+                + "add all Movies           音频 + 视频\n"
+                + "add mp3,flac Music       只挑这几种后缀，随便写\n"
+                + "add Music                不写类型 = 全部音视频\n"
+                + "scan audio Music         只扫不加，先看能扫到多少\n"
+                + "add audio Music -d 3     递归层数（默认 8 层）\n"
+                + "add audio Music --flat   只看这一层，不进子目录\n"
+                + "help                     看这段\n\n"
+                + "一次最多收 " + MAX_FILES + " 个文件；同名的重复项会按你选的处理。";
+    }
+}

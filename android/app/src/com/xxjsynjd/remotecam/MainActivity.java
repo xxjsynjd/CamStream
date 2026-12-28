@@ -553,8 +553,13 @@ public class MainActivity extends Activity {
                 new View.OnClickListener() {
                     @Override public void onClick(View v) { pickMediaIn(false); }
                 }, tdp);
+        /* 命令：敲一行就按类型递归拉进当前场景（命令行版的「加壳」） */
+        android.widget.ImageView plCmd = libIconBtn(R.drawable.ic_obs_cmd, L.t("cmdTip"),
+                new View.OnClickListener() {
+                    @Override public void onClick(View v) { showCmdBar(); }
+                }, tdp);
 
-        /* 六个图标挤在同一排里，等宽均分（OBS 底栏就是一整排图标按钮） */
+        /* 七个图标挤在同一排里，等宽均分（OBS 底栏就是一整排图标按钮） */
         int iconH = (int) (tdp * 42);
         LinearLayout libRow = new LinearLayout(this);
         libRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -563,7 +568,7 @@ public class MainActivity extends Activity {
         lrlp.topMargin = (int) (tdp * 6);
         libRow.setLayoutParams(lrlp);
         android.widget.ImageView[] libs = { rescanBtn, dirBtn, plImport, plExport,
-                plAddSong, plAddDir };
+                plAddSong, plAddDir, plCmd };
         for (int k = 0; k < libs.length; k++) {
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, iconH, 1f);
             lp.leftMargin = (int) (tdp * 3);
@@ -4792,6 +4797,109 @@ public class MainActivity extends Activity {
                 });
             }
         }, "append-scan").start();
+    }
+
+    /* ---------------- 命令弹窗：一行命令批量递归「加壳」 ---------------- */
+
+    private String cmdLast = "";
+
+    /** 空目录参数落在这里：播放器的曲库目录，没设就用配置里的 */
+    private String mediaDirNow() {
+        try {
+            if (player != null && player.dirValue().length() > 0) return player.dirValue();
+            return cfg.playerDir();
+        } catch (Throwable t) {
+            return "/sdcard";
+        }
+    }
+
+    private void showCmdBar() {
+        final android.widget.EditText ed = new android.widget.EditText(this);
+        ed.setSingleLine(true);
+        ed.setTextSize(14);
+        ed.setTypeface(android.graphics.Typeface.MONOSPACE);
+        ed.setHint(L.t("cmdHint"));
+        if (cmdLast.length() > 0) {
+            ed.setText(cmdLast);
+            ed.setSelection(ed.getText().length());
+        }
+        new ObsDialog(this)
+                .setTitle(L.t("cmdTitle"))
+                .setMessage(L.t("cmdHelp"))
+                .setView(ed)
+                .setPositiveButton(L.t("cmdRun"), new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int w) {
+                        runCmd(ed.getText().toString());
+                    }
+                })
+                .setNeutralButton(L.t("cmdHelpBtn"), new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int w) {
+                        showCmdHelp();
+                    }
+                })
+                .setNegativeButton(L.t("cancel"), null)
+                .show();
+    }
+
+    private void showCmdHelp() {
+        new ObsDialog(this)
+                .setTitle(L.t("cmdHelpTitle"))
+                .setMessage(CmdBar.help())
+                .setPositiveButton(L.t("ok"), null)
+                .show();
+    }
+
+    private void runCmd(final String line) {
+        final CmdBar.Cmd c = CmdBar.parse(line);
+        if (c.error != null) {
+            String msg = c.error.length() == 0 ? L.t("cmdEmpty")
+                    : String.format(L.t("cmdUnknown"), c.error);
+            Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (c.isHelp()) { showCmdHelp(); return; }
+        final java.util.List<java.io.File> dirs = new java.util.ArrayList<java.io.File>();
+        for (String p : c.dirs) {
+            String use = p.length() == 0 ? mediaDirNow() : p;
+            java.io.File f = CmdBar.resolve(use);
+            if (f == null || !f.exists() || !f.isDirectory()) {
+                Toast.makeText(this, String.format(L.t("cmdBadDir"), use), Toast.LENGTH_LONG).show();
+                return;
+            }
+            dirs.add(f);
+        }
+        cmdLast = line.trim();
+        new Thread(new Runnable() {
+            @Override public void run() {
+                final java.util.List<String> got = new java.util.ArrayList<String>();
+                for (java.io.File f : dirs) CmdBar.scan(c, f, got);
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        if (got.isEmpty()) {
+                            Toast.makeText(MainActivity.this, L.t("cmdNoMatch"),
+                                    Toast.LENGTH_LONG).show();
+                            return;
+                        }
+                        if (c.isScan()) { showCmdResult(got); return; }
+                        DiagLog.log("命令：" + line.trim() + " → 扫到 " + got.size() + " 个");
+                        appendToScene(got);
+                    }
+                });
+            }
+        }, "cmd-scan").start();
+    }
+
+    private void showCmdResult(java.util.List<String> got) {
+        StringBuilder s = new StringBuilder();
+        for (int i = 0; i < got.size() && i < 8; i++) {
+            s.append(new java.io.File(got.get(i)).getName()).append('\n');
+        }
+        if (got.size() > 8) s.append("…\n");
+        new ObsDialog(this)
+                .setTitle(L.t("cmdScanTitle"))
+                .setMessage(String.format(L.t("cmdScanFmt"), got.size(), s.toString()))
+                .setPositiveButton(L.t("ok"), null)
+                .show();
     }
 
     private static final String[] MEDIA_EXT = {

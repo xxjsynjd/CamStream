@@ -457,6 +457,22 @@ public final class L {
                 null,null,null,null,null,null});
         M.put("srcExportOk", new String[]{"已导出源码包（%1$.1f MB）","Source package exported (%1$.1f MB)",null,null,null,null,null,null});
         M.put("srcExportFail", new String[]{"导出失败：","Export failed: ",null,null,null,null,null,null});
+        M.put("cmdTitle", new String[]{"命令","Command",null,null,null,null,null,null});
+        M.put("cmdTip", new String[]{"命令（按类型批量递归导入）","Command (batch recursive import)",null,null,null,null,null,null});
+        M.put("cmdRun", new String[]{"执行","Run",null,null,null,null,null,null});
+        M.put("cmdHint", new String[]{"add audio Music","add audio Music",null,null,null,null,null,null});
+        M.put("cmdHelpBtn", new String[]{"完整用法","Full help",null,null,null,null,null,null});
+        M.put("cmdHelpTitle", new String[]{"命令用法","Command help",null,null,null,null,null,null});
+        M.put("cmdHelp", new String[]{
+                "一行命令，按类型把任意目录里的东西递归拉进当前场景。\n\n例子：\n  add audio Music\n  add video DCIM/Camera\n  scan mp3 Music\n\n类型写 audio / video / all，也可以直接写后缀（mp3,flac,mp4）。点「完整用法」看全部参数。",
+                "One line per import: pull a whole folder tree of one type into the current scene.\n\nExamples:\n  add audio Music\n  add video DCIM/Camera\n  scan mp3 Music\n\nType is audio / video / all, or a suffix list (mp3,flac,mp4). Tap \"Full help\" for every option.",
+                null,null,null,null,null,null});
+        M.put("cmdScanTitle", new String[]{"扫描结果","Scan result",null,null,null,null,null,null});
+        M.put("cmdScanFmt", new String[]{"扫到 %1$d 个文件：\n\n%2$s","Found %1$d files:\n\n%2$s",null,null,null,null,null,null});
+        M.put("cmdNoMatch", new String[]{"没扫到符合条件的文件","No matching files",null,null,null,null,null,null});
+        M.put("cmdBadDir", new String[]{"目录不存在：%1$s","No such folder: %1$s",null,null,null,null,null,null});
+        M.put("cmdUnknown", new String[]{"不认识的命令：%1$s（敲 help 看用法）","Unknown command: %1$s (try help)",null,null,null,null,null,null});
+        M.put("cmdEmpty", new String[]{"先敲个命令，比如 add audio Music","Type a command first, e.g. add audio Music",null,null,null,null,null,null});
         M.put("srcExportNone", new String[]{"这个安装包没带源码包（构建时不在 git 仓库里，或跳过了生成步骤）","This build carries no source package (built outside a git repo, or the step was skipped)",null,null,null,null,null,null});
         M.put("privacyBody", new String[]{
                 "使用前请阅读以下要点，完整条款点下方链接：\n\n"
