@@ -365,14 +365,24 @@ public final class Updater {
         return rel;
     }
 
-    /** 按所选镜像给出下载地址：该源有这版资产就用它，否则落到 Gitee 固定路径 */
+    /**
+     * 按所选镜像给出下载地址。
+     * 该源挂了这版安装包就用它；没挂（Gitee 附件配额满、极狐/AtomGit 没传）时
+     * 绝不能落到 Gitee 那个固定路径——那里一定 404，用户看到的就是"换成别的源就装不上"。
+     * 正确做法：借同版本里有资产的源，再不行就用 GitHub 的资产名，下载时会自动走国内镜像。
+     */
     private static String[] resolve(List<Rel> ok, String tag, String srcName) {
         for (Rel r : ok) {
             if (r.src.equals(srcName) && r.apk != null && cmp(r.tag, tag) == 0)
                 return new String[]{r.apk, r.apkName};
         }
+        for (Rel r : ok) {
+            if (r.apk != null && cmp(r.tag, tag) == 0)
+                return new String[]{r.apk, r.apkName};
+        }
         String v = ver(tag);
-        return new String[]{String.format(GITEE_DL, tag, v),
+        return new String[]{REPO_URL + "/releases/download/" + tag
+                + "/CameraStreamingService-" + v + ".apk",
                 "CameraStreamingService-" + v + ".apk"};
     }
 
@@ -475,9 +485,10 @@ public final class Updater {
             final Rel rr = all.get(k);
             boolean bad = rr.tag == null || rr.tag.length() == 0;
             failed[k] = bad;
+            boolean noApk = !bad && rr.apk == null;
             RadioButton rb = new RadioButton(act);
             rb.setText(bad ? rr.src + "（" + (rr.err == null ? L.t("srcUnreachable") : rr.err) + "）"
-                           : rr.src + "  " + rr.tag);
+                           : rr.src + "  " + rr.tag + (noApk ? L.t("noApkSuffix") : ""));
             rb.setTextSize(13f);
             rb.setId(7000 + k);
             rb.setPadding(pad, 0, pad, 0);
@@ -529,9 +540,16 @@ public final class Updater {
                             int idx = rg.getCheckedRadioButtonId() - 7000;
                             String pick = (idx >= 0 && idx < all.size()) ? all.get(idx).src : src;
                             String[] u = resolve(all, tag, pick);
-                            /* 手选的镜像没有这版安装包时，实际是从 Gitee 拿的 */
-                            if (!pick.equals(src) && !pick.equals("Gitee")
-                                    && u[0].indexOf("gitee.com") >= 0)
+                            /* 手选的源没有这版安装包时，说清楚实际从哪儿拿 */
+                            boolean own = false;
+                            for (int q = 0; q < all.size(); q++) {
+                                Rel r = all.get(q);
+                                if (pick.equals(r.src) && r.apk != null && u[0].equals(r.apk)) {
+                                    own = true;
+                                    break;
+                                }
+                            }
+                            if (!own)
                                 Toast.makeText(act, L.t("mirrorFallback"),
                                         Toast.LENGTH_LONG).show();
                             download(act, u[0], u[1]);
