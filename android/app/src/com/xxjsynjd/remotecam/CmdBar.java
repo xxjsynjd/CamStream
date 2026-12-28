@@ -12,6 +12,9 @@ import java.util.Locale;
  * 批量递归把某个类型的东西从任意目录拉进当前场景（"加壳"）。
  *
  * 语法：
+ *   cd  [目录]    切当前目录（cd .. 退一层，cd - 回上一个，cd 空 = /sdcard）
+ *   pwd           看当前目录
+ *   ls   [目录]   列目录内容（目录名带 /）
  *   add  [类型] <目录...> [-d N | --flat]
  *   scan [类型] <目录...> [-d N | --flat]
  *   help
@@ -40,11 +43,15 @@ public final class CmdBar {
         public final List<String> exts = new ArrayList<String>();
         public final List<String> dirs = new ArrayList<String>();
         public int depth = 8;                    /* 0 = 只看当前目录 */
+        public String arg = "";                  /* cd/ls 的路径参数；cd - 记作 "-" */
         public String error;                     /* 非 null 就是解析失败的原因 */
 
         public boolean isAdd() { return "add".equals(name); }
         public boolean isScan() { return "scan".equals(name); }
         public boolean isHelp() { return "help".equals(name); }
+        public boolean isCd() { return "cd".equals(name); }
+        public boolean isPwd() { return "pwd".equals(name); }
+        public boolean isLs() { return "ls".equals(name); }
     }
 
     public static Cmd parse(String line) {
@@ -56,6 +63,22 @@ public final class CmdBar {
         if (tk.length == 0 || tk[0].length() == 0) { c.error = "空命令"; return c; }
 
         String head = tk[0].toLowerCase(Locale.ROOT);
+        /* Termux 那几条最基本的目录切换命令，先在这里吃掉 */
+        if (head.equals("cd") || head.equals("chdir")) {
+            c.name = "cd";
+            c.arg = joinArgs(tk, 1);
+            return c;
+        }
+        if (head.equals("pwd")) { c.name = "pwd"; return c; }
+        if (head.equals("ls") || head.equals("ll") || head.equals("dir")) {
+            c.name = "ls";
+            String a = joinArgs(tk, 1);
+            if (a.equals("-l") || a.equals("-a") || a.equals("-la") || a.equals("-al")
+                    || a.equals("-l -a") || a.equals("-a -l")) a = "";
+            if (a.startsWith("-")) a = a.replaceFirst("^-[a-zA-Z]+\\s*", "");
+            c.arg = a;
+            return c;
+        }
         if (head.equals("help") || head.equals("?") || head.equals("-h")) {
             c.name = "help";
             return c;
@@ -97,6 +120,50 @@ public final class CmdBar {
         if (c.dirs.isEmpty()) c.dirs.add("");     /* 空目录 = 当前曲库目录，由调用方填 */
         if (c.exts.isEmpty()) addAllMedia(c);
         return c;
+    }
+
+    /** 把第 n 个词之后的参数拼回去（路径里带空格也不至于被切断） */
+    private static String joinArgs(String[] tk, int from) {
+        StringBuilder b = new StringBuilder();
+        for (int i = from; i < tk.length; i++) {
+            if (b.length() > 0) b.append(' ');
+            b.append(tk[i]);
+        }
+        return b.toString();
+    }
+
+    /** /sdcard（不存在就退 /storage/emulated/0） */
+    public static String home() {
+        if (new File("/sdcard").isDirectory()) return "/sdcard";
+        if (new File("/storage/emulated/0").isDirectory()) return "/storage/emulated/0";
+        return "/sdcard";
+    }
+
+    /** 路径美化：能规范化就规范化，别在界面上漏出 /sdcard/Music/../Music 这种 */
+    public static String norm(File f) {
+        if (f == null) return "";
+        try {
+            String p = f.getCanonicalPath();
+            return p == null || p.length() == 0 ? f.getAbsolutePath() : p;
+        } catch (Throwable t) {
+            return f.getAbsolutePath();
+        }
+    }
+
+    /** 列目录：子目录带结尾 /，返回 null 表示读不了 */
+    public static List<String> lsList(File dir) {
+        if (dir == null || !dir.isDirectory()) return null;
+        File[] fs = dir.listFiles();
+        if (fs == null) return null;
+        List<String> out = new ArrayList<String>();
+        Arrays.sort(fs, new Comparator<File>() {
+            @Override public int compare(File a, File b) {
+                if (a.isDirectory() != b.isDirectory()) return a.isDirectory() ? -1 : 1;
+                return a.getName().compareToIgnoreCase(b.getName());
+            }
+        });
+        for (File f : fs) out.add(f.isDirectory() ? f.getName() + "/" : f.getName());
+        return out;
     }
 
     /** 是不是 Termux 里那条 find 的写法 */
@@ -237,17 +304,26 @@ public final class CmdBar {
         c.exts.addAll(Arrays.asList(VIDEO_EXT));
     }
 
-    /** 目录写法：绝对路径原样用，其余按 /sdcard/ 解析（再退 /storage/emulated/0/） */
+    /** 老老实实按 /sdcard 打底的老行为（没有 cwd 时用） */
     public static File resolve(String p) {
-        if (p == null || p.trim().length() == 0) return null;
-        String s = p.trim();
+        return resolve(p, null);
+    }
+
+    /**
+     * 按当前目录解析：/ 开头原样；~ 展开；其余接在 cwd 后面（像 Termux 那样）。
+     * cwd 为空时退回 /sdcard，找不到再试 /storage/emulated/0。
+     */
+    public static File resolve(String p, String cwd) {
+        String s = p == null ? "" : p.trim();
+        String base = (cwd == null || cwd.trim().length() == 0) ? home() : cwd.trim();
+        if (s.length() == 0) return new File(base);
+        if (s.equals("~")) return new File(home());
+        if (s.startsWith("~/")) return new File(home() + s.substring(1));
         if (s.startsWith("/")) return new File(s);
-        if (s.startsWith("~/")) s = s.substring(1);
-        File a = new File("/sdcard/" + s);
-        if (a.exists()) return a;
-        File b = new File("/storage/emulated/0/" + s);
-        if (b.exists()) return b;
-        return a;                                  /* 都不在就把第一个带回去报错 */
+        File a = new File(base, s);
+        if (a.exists() || base.equals(home())) return a;
+        File b = new File(home(), s);
+        return b.exists() ? b : a;
     }
 
     /** 递归扫目录，按后缀清单过滤；返回按路径排序的结果 */
@@ -290,7 +366,11 @@ public final class CmdBar {
 
     /** 帮助正文（弹窗里当提示用） */
     public static String help() {
-        return "路径不写 / 开头就按 /sdcard/ 算\n\n"
+        return "路径不写 / 开头就按当前目录算（cd 切）\n\n"
+                + "pwd                      看现在在哪\n"
+                + "cd Music                 进 Music（cd .. 退一层，cd - 回上一个，cd 空回 /sdcard）\n"
+                + "ls                       列当前目录（目录名带 /）\n"
+                + "ls DCIM                  列别的目录\n\n"
                 + "add audio Music          把 Music 里所有音频递归加进当前场景\n"
                 + "add video DCIM/Camera    所有视频\n"
                 + "add all Movies           音频 + 视频\n"

@@ -4802,6 +4802,40 @@ public class MainActivity extends Activity {
     /* ---------------- 命令弹窗：一行命令批量递归「加壳」 ---------------- */
 
     private String cmdLast = "";
+    private String cmdCwd = "";        /* 命令弹窗的当前目录，跟 Termux 的 pwd 一个意思 */
+    private String cmdPrev = "";       /* cd - 回上一个用的 */
+
+    /** 当前目录：没设过就用曲库目录；设过但已经不在了就退回曲库目录 */
+    private String cmdCwdNow() {
+        if (cmdCwd.length() > 0) return cmdCwd;
+        String s = null;
+        try {
+            s = getSharedPreferences("acl", MODE_PRIVATE).getString("cmd_cwd", "");
+        } catch (Throwable ignored) { }
+        if (s == null || s.length() == 0) s = mediaDirNow();
+        if (!new java.io.File(s).isDirectory()) s = mediaDirNow();
+        cmdCwd = s;
+        return cmdCwd;
+    }
+
+    private void setCmdCwd(String p) {
+        cmdPrev = cmdCwdNow();
+        cmdCwd = p;
+        try {
+            getSharedPreferences("acl", MODE_PRIVATE).edit()
+                    .putString("cmd_cwd", cmdCwd)
+                    .putString("cmd_cwd_prev", cmdPrev).apply();
+        } catch (Throwable ignored) { }
+    }
+
+    private String cmdPrevNow() {
+        if (cmdPrev.length() > 0) return cmdPrev;
+        try {
+            String s = getSharedPreferences("acl", MODE_PRIVATE).getString("cmd_cwd_prev", "");
+            if (s != null) cmdPrev = s;
+        } catch (Throwable ignored) { }
+        return cmdPrev;
+    }
 
     /** 空目录参数落在这里：播放器的曲库目录，没设就用配置里的 */
     private String mediaDirNow() {
@@ -4825,7 +4859,7 @@ public class MainActivity extends Activity {
         }
         new ObsDialog(this)
                 .setTitle(L.t("cmdTitle"))
-                .setMessage(L.t("cmdHelp"))
+                .setMessage(L.t("cmdHelp") + "\n\n" + cmdCwdNow())
                 .setView(ed)
                 .setPositiveButton(L.t("cmdRun"), new android.content.DialogInterface.OnClickListener() {
                     @Override public void onClick(android.content.DialogInterface d, int w) {
@@ -4858,10 +4892,87 @@ public class MainActivity extends Activity {
             return;
         }
         if (c.isHelp()) { showCmdHelp(); return; }
+
+        /* pwd：把当前目录直接吐出来 */
+        if (c.isPwd()) {
+            Toast.makeText(this, String.format(L.t("cmdCdOk"), cmdCwdNow()), Toast.LENGTH_LONG).show();
+            return;
+        }
+        /* cd：切目录（cd .. / cd - / cd 空 都按 Termux 的语义） */
+        if (c.isCd()) {
+            String here = cmdCwdNow();
+            String arg = c.arg == null ? "" : c.arg.trim();
+            String target;
+            if (arg.equals("-")) {
+                String prev = cmdPrevNow();
+                if (prev.length() == 0 || !new java.io.File(prev).isDirectory()) {
+                    Toast.makeText(this, L.t("cmdNoPrev"), Toast.LENGTH_LONG).show();
+                    return;
+                }
+                target = prev;
+            } else if (arg.length() == 0) {
+                target = CmdBar.home();
+            } else {
+                target = CmdBar.norm(CmdBar.resolve(arg, here));
+            }
+            java.io.File nf = new java.io.File(target);
+            if (!nf.isDirectory()) {
+                Toast.makeText(this, String.format(L.t("cmdBadDir"), target), Toast.LENGTH_LONG).show();
+                return;
+            }
+            setCmdCwd(CmdBar.norm(nf));
+            cmdLast = line.trim();
+            Toast.makeText(this, String.format(L.t("cmdCdOk"), cmdCwd), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        /* ls：列目录，目录名带 / */
+        if (c.isLs()) {
+            final java.io.File d = CmdBar.resolve(c.arg, cmdCwdNow());
+            if (d == null || !d.isDirectory()) {
+                Toast.makeText(this, String.format(L.t("cmdBadDir"),
+                        c.arg.length() == 0 ? cmdCwdNow() : c.arg), Toast.LENGTH_LONG).show();
+                return;
+            }
+            cmdLast = line.trim();
+            new Thread(new Runnable() {
+                @Override public void run() {
+                    final java.util.List<String> names = CmdBar.lsList(d);
+                    final String path = CmdBar.norm(d);
+                    runOnUiThread(new Runnable() {
+                        @Override public void run() {
+                            if (names == null) {
+                                Toast.makeText(MainActivity.this,
+                                        String.format(L.t("cmdLsDenied"), path), Toast.LENGTH_LONG).show();
+                                return;
+                            }
+                            StringBuilder b = new StringBuilder(path).append("\n\n");
+                            if (names.isEmpty()) {
+                                b.append(L.t("cmdLsEmpty"));
+                            } else {
+                                int cap = 60;
+                                for (int i = 0; i < names.size() && i < cap; i++) {
+                                    if (i > 0) b.append("\n");
+                                    b.append(names.get(i));
+                                }
+                                if (names.size() > cap)
+                                    b.append("\n").append(String.format(L.t("cmdLsMore"), names.size() - cap));
+                            }
+                            new ObsDialog(MainActivity.this)
+                                    .setTitle(L.t("cmdLsTitle"))
+                                    .setMessage(b.toString())
+                                    .setPositiveButton(L.t("ok"), null)
+                                    .show();
+                        }
+                    });
+                }
+            }, "cmd-ls").start();
+            return;
+        }
+
         final java.util.List<java.io.File> dirs = new java.util.ArrayList<java.io.File>();
         for (String p : c.dirs) {
-            String use = p.length() == 0 ? mediaDirNow() : p;
-            java.io.File f = CmdBar.resolve(use);
+            String use = p.length() == 0 ? cmdCwdNow() : p;
+            java.io.File f = CmdBar.resolve(use, cmdCwdNow());
             if (f == null || !f.exists() || !f.isDirectory()) {
                 Toast.makeText(this, String.format(L.t("cmdBadDir"), use), Toast.LENGTH_LONG).show();
                 return;

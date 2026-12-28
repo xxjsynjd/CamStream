@@ -464,13 +464,19 @@ public final class L {
         M.put("cmdHelpBtn", new String[]{"完整用法","Full help",null,null,null,null,null,null});
         M.put("cmdHelpTitle", new String[]{"命令用法","Command help",null,null,null,null,null,null});
         M.put("cmdHelp", new String[]{
-                "一行命令，按类型把任意目录里的东西递归拉进当前场景。\n\n例子：\n  add audio Music\n  add video DCIM/Camera\n  scan mp3 Music\n\n类型写 audio / video / all，也可以直接写后缀（mp3,flac,mp4）。点「完整用法」看全部参数。",
-                "One line per import: pull a whole folder tree of one type into the current scene.\n\nExamples:\n  add audio Music\n  add video DCIM/Camera\n  scan mp3 Music\n\nType is audio / video / all, or a suffix list (mp3,flac,mp4). Tap \"Full help\" for every option.",
+                "一行命令，按类型把任意目录里的东西递归拉进当前场景。\n\n例子：\n  add audio Music\n  add video DCIM/Camera\n  scan mp3 Music\n\n类型写 audio / video / all，也可以直接写后缀（mp3,flac,mp4）。点「完整用法」看全部参数。\n\n目录也能切，跟 Termux 一样：cd Music / cd .. / cd - / pwd / ls。",
+                "One line per import: pull a whole folder tree of one type into the current scene.\n\nExamples:\n  add audio Music\n  add video DCIM/Camera\n  scan mp3 Music\n\nType is audio / video / all, or a suffix list (mp3,flac,mp4). Tap \"Full help\" for every option.\n\nNavigation works like Termux too: cd Music / cd .. / cd - / pwd / ls.",
                 null,null,null,null,null,null});
         M.put("cmdScanTitle", new String[]{"扫描结果","Scan result",null,null,null,null,null,null});
         M.put("cmdScanFmt", new String[]{"扫到 %1$d 个文件：\n\n%2$s","Found %1$d files:\n\n%2$s",null,null,null,null,null,null});
         M.put("cmdNoMatch", new String[]{"没扫到符合条件的文件","No matching files",null,null,null,null,null,null});
         M.put("cmdBadDir", new String[]{"目录不存在：%1$s","No such folder: %1$s",null,null,null,null,null,null});
+        M.put("cmdCdOk", new String[]{"当前目录：%1$s","Now in: %1$s",null,null,null,null,null,null});
+        M.put("cmdNoPrev", new String[]{"没有上一个目录可回","No previous folder to go back to",null,null,null,null,null,null});
+        M.put("cmdLsTitle", new String[]{"目录内容","Folder contents",null,null,null,null,null,null});
+        M.put("cmdLsEmpty", new String[]{"（空目录）","(empty)",null,null,null,null,null,null});
+        M.put("cmdLsMore", new String[]{"…还有 %1$d 项","…and %1$d more",null,null,null,null,null,null});
+        M.put("cmdLsDenied", new String[]{"读不了这个目录：%1$s","Cannot read this folder: %1$s",null,null,null,null,null,null});
         M.put("cmdUnknown", new String[]{"不认识的命令：%1$s（敲 help 看用法）","Unknown command: %1$s (try help)",null,null,null,null,null,null});
         M.put("cmdEmpty", new String[]{"先敲个命令，比如 add audio Music","Type a command first, e.g. add audio Music",null,null,null,null,null,null});
         M.put("pickCmdPh", new String[]{"/ 搜本层　: 跑命令（回车执行）","/ filter here   : run a command (Enter)",null,null,null,null,null,null});
