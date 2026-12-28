@@ -142,10 +142,12 @@ public final class SourceExport {
                 .append("    tag 数：").append(tags).append("\n\n");
         s.append("还原成仓库（不需要联网）：\n\n");
         String tag = infoField(c, "tag");
-        if (tag.length() == 0 || tag.equals("-")) tag = "main";
-        s.append("    git clone --branch ").append(tag).append(' ')
-                .append(A_BUNDLE).append(" camstream\n");
-        s.append("    cd camstream\n\n");
+        if (tag.length() == 0 || tag.equals("-")) tag = "v1.0";
+        s.append("    git clone ").append(A_BUNDLE).append(" camstream\n");
+        s.append("    cd camstream        # 默认检出 main，就是本安装包对应的源码\n\n");
+        s.append("回到某个历史版本：\n\n");
+        s.append("    git checkout ").append(tag)
+                .append("        # 最近的 tag，换成别的 tag 也行\n\n");
         s.append("看看历史：\n\n");
         s.append("    git log --oneline | head\n");
         s.append("    git tag | wc -l\n\n");
