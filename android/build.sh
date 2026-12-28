@@ -51,8 +51,11 @@ if [ -d "$SRC_REPO/.git" ]; then
   else
     T="$(mktemp -d)"
     cat > "$T/rm.sh" <<'EOS'
-git rm -rq --cached --ignore-unmatch dist tools android/out 'harmonyos/sign/*.p12' \
-    'obs-plugin/winbuild/*.dll' 'obs-plugin/winbuild/*.exe'
+git rm -rq --cached --ignore-unmatch dist tools apk android/out \
+    'installer/*.apk' 'installer/*.exe' \
+    'obs-plugin/*.dll' 'obs-plugin/*.exe' \
+    'obs-plugin/winbuild/*.dll' 'obs-plugin/winbuild/*.exe' \
+    'harmonyos/sign/*.p12'
 EOS
     git clone -q --mirror "$SRC_REPO" "$T/h.git"
     FILTER_BRANCH_SQUELCH_WARNING=1 git -C "$T/h.git" filter-branch -f \
