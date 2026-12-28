@@ -272,6 +272,49 @@ public class PickMediaActivity extends Activity {
         pathLab.setText(dir.getAbsolutePath());
     }
 
+    /** -exec 真执行：把整段交给随包 GNU find，外部命令由它 fork/exec 逐个跑，输出原样给人看 */
+    private void runFindExec(String line) {
+        final String args = CmdBar.findArgs(line);
+        final int myGen = ++findGen;
+        findCancel = false;
+        pathLab.setText(L.t("pickCmdRunning"));
+        final String base = dir == null ? "/sdcard" : dir.getAbsolutePath();
+        new Thread(new Runnable() {
+            @Override public void run() {
+                final StringBuilder why = new StringBuilder();
+                final String out = GnuFind.run(PickMediaActivity.this, base, args, why);
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        if (myGen != findGen || isFinishing()) return;
+                        if (out == null) {
+                            pathLab.setText(L.t("pickCmdPh"));
+                            Toast.makeText(PickMediaActivity.this,
+                                    String.format(L.t("cmdGnuFail"), why.toString()),
+                                    Toast.LENGTH_LONG).show();
+                            return;
+                        }
+                        StringBuilder s = new StringBuilder();
+                        int n = 0;
+                        for (String x : out.split("\n")) {
+                            if (x.trim().length() == 0) continue;
+                            if (s.length() > 6000) { s.append("…\n"); break; }
+                            s.append(x).append('\n');
+                            n++;
+                        }
+                        if (n == 0) s.append(L.t("cmdNoMatch"));
+                        pathLab.setText(String.format(L.t("cmdExecDone"), n));
+                        new ObsDialog(PickMediaActivity.this)
+                                .setTitle(L.t("cmdExecTitle"))
+                                .setMessage(s.toString())
+                                .setPositiveButton(L.t("ok"), null)
+                                .show();
+                        DiagLog.log("find -exec " + args + " → " + n + " 行");
+                    }
+                });
+            }
+        }).start();
+    }
+
     /** 这一条是不是 ":gnu ..." —— 是就整串交给随包编的 GNU find */
     private static boolean isGnuExpr(String expr) {
         if (expr == null || expr.length() < 3) return false;
@@ -360,6 +403,8 @@ public class PickMediaActivity extends Activity {
             Toast.makeText(this, L.t("pickCmdHint"), Toast.LENGTH_LONG).show();
             return;
         }
+        /* find 后面跟 -exec 的是「找到并执行」，得真跑，不能只勾选 */
+        if (word.equals("find") && CmdBar.hasRealExec(line)) { runFindExec(line); return; }
         /* 剩下的：只认 find 写法和带通配符的写法，别的一律报错，不能默默变成「搜全部」 */
         if (!word.equals("find") && line.indexOf('*') < 0) {
             if (cmdBox != null) cmdBox.setText("");

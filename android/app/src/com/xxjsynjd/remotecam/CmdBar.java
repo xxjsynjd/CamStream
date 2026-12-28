@@ -202,6 +202,29 @@ public final class CmdBar {
         return line.indexOf("-name") >= 0 || line.indexOf("-iname") >= 0;
     }
 
+    /** 这条 find 里的 -exec 是不是「真执行外部命令」，而不是 APP 自己的 add 动作 */
+    public static boolean hasRealExec(String line) {
+        if (line == null) return false;
+        String[] tk = tokenize(line);
+        for (int i = 0; i < tk.length; i++) {
+            if (!"-exec".equals(tk[i])) continue;
+            if (i + 1 >= tk.length) return true;   /* 少参数也照真执行，报错交给 GNU find 说 */
+            String w = tk[i + 1];
+            int sl = w.lastIndexOf('/');
+            if (sl >= 0) w = w.substring(sl + 1);
+            return !"add".equalsIgnoreCase(w);
+        }
+        return false;
+    }
+
+    /** 去掉开头那个 gnu / find 词，剩下的就是 GNU find 的参数 */
+    public static String findArgs(String line) {
+        String a = line == null ? "" : line.trim();
+        if (a.regionMatches(true, 0, "gnu", 0, 3)) a = a.substring(3).trim();
+        else if (a.regionMatches(true, 0, "find", 0, 4)) a = a.substring(4).trim();
+        return a;
+    }
+
     /** find -name "*.mp3" -o -name "*.flac" -maxdepth 3 -exec add {} \; → Cmd */
     private static Cmd parseFind(String line) {
         Cmd c = new Cmd();

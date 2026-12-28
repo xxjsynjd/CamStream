@@ -4930,6 +4930,11 @@ public class MainActivity extends Activity {
     }
 
     private void runCmd(final String line) {
+        /* find … -exec <外部命令> { } ; 是「找到并执行」，先把这种拦下来真跑一遍 */
+        String bare = line == null ? "" : line.trim();
+        if (bare.startsWith(":")) bare = bare.substring(1).trim();
+        if (CmdBar.hasRealExec(bare)) { runFindExec(bare); return; }
+
         final CmdBar.Cmd c = CmdBar.parse(line);
         if (c.error != null) {
             String msg = c.error.length() == 0 ? L.t("cmdEmpty")
@@ -5091,6 +5096,44 @@ public class MainActivity extends Activity {
                 });
             }
         }, "cmd-scan").start();
+    }
+
+    /** -exec 真执行：整段交给随包 GNU find，命令由它 execvp 逐个跑，输出用对话框给人看 */
+    private void runFindExec(final String line) {
+        final String args = CmdBar.findArgs(line);
+        final String cwd = cmdCwdNow();
+        Toast.makeText(this, L.t("cmdGnuRunning"), Toast.LENGTH_SHORT).show();
+        new Thread(new Runnable() {
+            @Override public void run() {
+                final StringBuilder why = new StringBuilder();
+                final String out = GnuFind.run(MainActivity.this, cwd, args, why);
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        if (out == null) {
+                            Toast.makeText(MainActivity.this,
+                                    String.format(L.t("cmdGnuFail"), why.toString()),
+                                    Toast.LENGTH_LONG).show();
+                            return;
+                        }
+                        StringBuilder s = new StringBuilder();
+                        int n = 0;
+                        for (String x : out.split("\n")) {
+                            if (x.trim().length() == 0) continue;
+                            if (s.length() > 6000) { s.append("…\n"); break; }
+                            s.append(x).append('\n');
+                            n++;
+                        }
+                        if (n == 0) s.append(L.t("cmdNoMatch"));
+                        new ObsDialog(MainActivity.this)
+                                .setTitle(L.t("cmdExecTitle"))
+                                .setMessage(s.toString())
+                                .setPositiveButton(L.t("ok"), null)
+                                .show();
+                        DiagLog.log("find -exec " + args + " → " + n + " 行");
+                    }
+                });
+            }
+        }, "cmd-exec").start();
     }
 
     private void showCmdResult(java.util.List<String> got) {
