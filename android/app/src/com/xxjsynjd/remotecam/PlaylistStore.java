@@ -50,6 +50,8 @@ public final class PlaylistStore {
         /** 每个实例的自定义名字（OBS 里源可以在菜单里 Rename）；没有就按类型自动编号 */
         public final java.util.LinkedHashMap<String, String> srcNames =
                 new java.util.LinkedHashMap<String, String>();
+        /** 上次在这个场景里编辑（选中）的是哪一路媒体源：切走再切回来还落在这一路 */
+        public String editInst = "";
         public Scene(String n) { name = n; }
 
         /** 这个实例的曲目；没有就建一个空的 */
@@ -134,7 +136,7 @@ public final class PlaylistStore {
         if (loaded) return;
         loaded = true;
         try {
-            if (!file.isFile()) return;
+            if (!file.isFile()) { fileMissing(); return; }
             InputStreamReader r = new InputStreamReader(new FileInputStream(file), "UTF-8");
             StringBuilder sb = new StringBuilder();
             char[] buf = new char[4096];
@@ -197,6 +199,7 @@ public final class PlaylistStore {
                                 if (nv.length() > 0) sc.srcNames.put(nk, nv);
                             }
                         }
+                        sc.editInst = so.optString("editInst", "");
                         JSONObject pr = so.optJSONObject("props");
                         if (pr != null) {
                             java.util.Iterator<String> it = pr.keys();
@@ -249,6 +252,16 @@ public final class PlaylistStore {
         if (current.length() == 0 || indexOf(current) < 0) current = sets.get(0).name;
     }
 
+    /** 没配置文件时的兜底：至少有一套「默认」集合和一个场景，别让调用方拿到空名字 */
+    private void fileMissing() {
+        Set st = new Set("默认");
+        Scene sc0 = st.scene();
+        sc0.sources.add("player");                 /* 跟 load() 里补的默认一致 */
+        sets.add(st);
+        current = st.name;
+        save();
+    }
+
     private synchronized void save() {
         try {
             JSONObject o = new JSONObject();
@@ -283,6 +296,7 @@ public final class PlaylistStore {
                     sco.put("instTrackKeys", itKeys);
                     JSONObject pro = new JSONObject();
                     for (String k : sc.props.keySet()) pro.put(k, sc.props.get(k));
+                    sco.put("editInst", sc.editInst);
                     sco.put("props", pro);
                     JSONObject nm = new JSONObject();
                     for (String k : sc.srcNames.keySet()) nm.put(k, sc.srcNames.get(k));
@@ -464,6 +478,27 @@ public final class PlaylistStore {
         save();
         DiagLog.log("源重命名：" + inst + " → " + (v.length() == 0 ? "（自动名）" : v)
                 + "（" + col + " / " + scene + "）");
+    }
+
+    /** 上次编辑的源：切场景回来还落在这一路 */
+    public synchronized String editInst(String col, String scene) {
+        load();
+        int i = indexOf(col);
+        if (i < 0) return "";
+        Scene sc = sets.get(i).scene(scene);
+        return sc == null ? "" : sc.editInst;
+    }
+
+    public synchronized void setEditInst(String col, String scene, String inst) {
+        load();
+        int i = indexOf(col);
+        if (i < 0) return;
+        Scene sc = sets.get(i).scene(scene);
+        if (sc == null) return;
+        String v = inst == null ? "" : inst;
+        if (v.equals(sc.editInst)) return;
+        sc.editInst = v;
+        save();
     }
 
     /** 往某个实例的播放列表尾部追加 */

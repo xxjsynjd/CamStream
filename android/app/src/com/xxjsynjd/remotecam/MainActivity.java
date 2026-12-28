@@ -4085,6 +4085,10 @@ public class MainActivity extends Activity {
         }
         if (id.equals(curInst)) { refreshPlayList(); return; }
         curInst = id;
+        try {
+            PlaylistStore pE = PlaylistStore.get(this);
+            pE.setEditInst(pE.currentName(), pE.curSceneName(pE.currentName()), id);
+        } catch (Throwable ignored) { }
         DiagLog.log("选中源：" + sourceName(id));
         refreshPlayList();
         refreshSourcesPage();
@@ -4701,6 +4705,11 @@ public class MainActivity extends Activity {
                 .setItems(labels, new android.content.DialogInterface.OnClickListener() {
                     @Override public void onClick(android.content.DialogInterface d, int which) {
                         curInst = media.get(which);
+                        try {
+                            PlaylistStore pE2 = PlaylistStore.get(MainActivity.this);
+                            String cE = pE2.currentName();
+                            pE2.setEditInst(cE, pE2.curSceneName(cE), curInst);
+                        } catch (Throwable ignored) { }
                         DiagLog.log("播放列表正在编辑：" + sourceName(curInst));
                         refreshPlayList();
                         refreshSourcesPage();
@@ -4771,6 +4780,7 @@ public class MainActivity extends Activity {
             for (int i = before; i < after.size(); i++) newly.add(new java.io.File(after.get(i)));
             pl3.appendQueue(newly, true);
         }
+        try { ps.setEditInst(col, scene, curInst); } catch (Throwable ignored) { }
         int skipped = paths.size() - add;
         Toast.makeText(this, String.format(L.t("appendDone"), add, skipped),
                 Toast.LENGTH_SHORT).show();
@@ -5345,8 +5355,36 @@ public class MainActivity extends Activity {
                 DiagLog.log("切到场景 " + name + "：恢复麦克风采集");
             }
         }
-        if (!mediaIds.contains(curInst)) curInst = ps.firstMediaInst(col, name);
-        DiagLog.log("场景源：" + col + " / " + name + "（" + srcs + "）");
+        /* 切回来别乱跳源：优先回到上次在这个场景里编辑的那一路；
+           它不在这个场景里，就挑真有曲目的那一路，最后才退回第一路 */
+        if (!mediaIds.contains(curInst)) {
+            String remember = ps.editInst(col, name);
+            if (remember.length() > 0 && mediaIds.contains(remember)) {
+                curInst = remember;
+            } else {
+                String pick = "";
+                int best = 0;
+                for (String id2 : mediaIds) {
+                    int c2 = ps.tracksOf(col, name, id2).size();
+                    if (c2 > best) { best = c2; pick = id2; }
+                }
+                curInst = best > 0 ? pick : ps.firstMediaInst(col, name);
+            }
+            DiagLog.log("切场景后编辑源落到：" + (curInst == null ? "player" : curInst));
+        }
+        /* 老数据兜底：平铺曲目有、player 这一路的列表却是空（旧版只写了平铺），补回去 */
+        java.util.List<String> flat = ps.tracksOf(col, name);
+        if ("player".equals(curInst) && !flat.isEmpty()
+                && ps.tracksOf(col, name, "player").isEmpty()) {
+            java.util.List<java.io.File> tobk = new java.util.ArrayList<java.io.File>();
+            for (String fp : flat) tobk.add(new java.io.File(fp));
+            ps.replaceTracks(col, name, "player", tobk);
+            if (player != null) player.setQueue(sceneFiles(col, name, "player"), 0, false);
+            DiagLog.log("场景 " + name + " 的曲目从平铺列表补回 player：" + flat.size() + " 首");
+            postSyncViews();
+        }
+        DiagLog.log("场景源：" + col + " / " + name + "（" + srcs + "） · 编辑中：" + curInst
+                + "（" + ps.tracksOf(col, name, curInst).size() + " 首）");
         syncViews();
     }
 
