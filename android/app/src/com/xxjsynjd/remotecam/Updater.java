@@ -573,19 +573,7 @@ public final class Updater {
         final java.util.concurrent.atomic.AtomicReference<HttpURLConnection> connRef =
                 new java.util.concurrent.atomic.AtomicReference<HttpURLConnection>();
 
-        /* 进度做成「通知面板那条」的样子：卡片贴在界面顶部，图标 + 标题 + 明细 + 细进度条 + 取消。
-         * 之前的做法是模态对话框 + 系统 ProgressBar，形状离用户认的那条通知差太远，也把人锁住。 */
-        final NotifyCard.Ctl card = NotifyCard.show(act, L.t("downloading"), "0% · 0 KB",
-                new Runnable() {
-                    public void run() {
-                        cancelled.set(true);
-                        HttpURLConnection c = connRef.get();
-                        if (c != null) {
-                            try { c.disconnect(); } catch (Throwable ignored) {}
-                        }
-                    }
-                });
-
+        /* 进度只在通知面板里给：界面上不弹任何东西，别挡操作，也别多出一堆卡片 */
         final Handler ui = new Handler(Looper.getMainLooper());
         new Thread(new Runnable() {
             public void run() {
@@ -596,26 +584,25 @@ public final class Updater {
                     if (cancelled.get()) break;
                     final int step = a;
                     final int total = chain.size();
-                    if (a > 0 && card != null) {
-                        card.update(L.t("mirrorTry") + (step + 1) + "/" + total, -1);
+                    if (a > 0) {
+                        notifyProgress(act, L.t("mirrorTry") + (step + 1) + "/" + total, -1);
                     }
                     try {
-                        fetch(act, chain.get(a), name, cancelled, connRef, ui, card);
+                        fetch(act, chain.get(a), name, cancelled, connRef, ui);
                         return;                                   /* 下完了，直接收工 */
                     } catch (Exception e) {
                         if (cancelled.get()) return;
                         last = e;
                     }
                 }
-                Updater.notify(act, -1);
                 final Exception fe = last;
                 final boolean canc = cancelled.get();
                 ui.post(new Runnable() {
                     public void run() {
-                        if (card != null) card.close();
                         if (canc) {
                             Toast.makeText(act, L.t("cancel"), Toast.LENGTH_SHORT).show();
                         } else {
+                            notifyFail(act, msg(fe));
                             Toast.makeText(act, L.t("dlFailPrefix") + msg(fe), Toast.LENGTH_LONG).show();
                         }
                     }
@@ -628,7 +615,7 @@ public final class Updater {
     private static void fetch(final Activity act, final String url, final String name,
                               final java.util.concurrent.atomic.AtomicBoolean cancelled,
                               final java.util.concurrent.atomic.AtomicReference<HttpURLConnection> connRef,
-                              final Handler ui, final NotifyCard.Ctl card) throws Exception {
+                              final Handler ui) throws Exception {
                 File dir = ApkProvider.dir(act);
                 File out = new File(dir, name);
                 File part = new File(dir, name + ".part");
@@ -661,15 +648,13 @@ public final class Updater {
                             final int pct = total > 0 ? (int) Math.min(100, g * 100 / total)
                                                       : (int) ((now - t0) / 1e9 * 10) % 100;
                             if (total > 0) lastPct = pct;
-                            if (card != null) {
-                                if (total > 0) {
-                                    card.update(pct + "% · " + mb(g) + " / " + mb(total) + " · "
-                                            + String.format("%.1f MB/s", mbps), pct);
-                                } else {
-                                    card.update(mb(g) + " · " + String.format("%.1f MB/s", mbps), -1);
-                                }
+                            if (total > 0) {
+                                notifyProgress(act, pct + "% · " + mb(g) + " / " + mb(total)
+                                        + " · " + String.format("%.1f MB/s", mbps), pct);
+                            } else {
+                                notifyProgress(act, mb(g) + " · "
+                                        + String.format("%.1f MB/s", mbps), -1);
                             }
-                            Updater.notify(act, total > 0 ? pct : 0);
                         }
                     }
                     fo.close();
@@ -678,7 +663,6 @@ public final class Updater {
                     if (got <= 0) throw new Exception("空响应");
                     if (out.exists() && !out.delete()) throw new Exception("cannot replace " + name);
                     if (!part.renameTo(out)) throw new Exception("rename failed");
-                    Updater.notify(act, -1);
                     /* 公共下载目录再留一份，方便自己收着或分给别人 */
                     try {
                         File pub = new File(Environment.getExternalStoragePublicDirectory(
@@ -693,14 +677,13 @@ public final class Updater {
                     } catch (Exception ignored) {
                     }
                     final File apk = out;
+                    notifyDone(act);
                     ui.post(new Runnable() {
                         public void run() {
-                            if (card != null) card.close();
                             install(act, apk);
                         }
                     });
                 } catch (Exception e) {
-                    Updater.notify(act, -1);
                     if (!cancelled.get()) {
                         try { part.delete(); } catch (Throwable ignored) {}
                     }
@@ -718,28 +701,84 @@ public final class Updater {
     }
 
     /** 下载进度通知：pct < 0 表示收掉 */
-    private static void notify(Activity act, int pct) {
+    /**
+     * 下载进度只发在通知面板里：标题、明细（百分比/大小/速度）、细进度条。
+     * pct<0 表示给不出百分比（还在换镜像），进度条转不确定态。
+     */
+    private static void notifyProgress(Activity act, String detail, int pct) {
         try {
             android.app.NotificationManager m =
                     (android.app.NotificationManager) act.getSystemService(Context.NOTIFICATION_SERVICE);
-            if (pct < 0) {
-                m.cancel(7001);
-                return;
-            }
-            if (android.os.Build.VERSION.SDK_INT >= 26 && m.getNotificationChannel(UPD_CH) == null)
-                m.createNotificationChannel(new android.app.NotificationChannel(
-                        UPD_CH, L.t("availTitle"), android.app.NotificationManager.IMPORTANCE_LOW));
-            android.app.Notification.Builder b =
-                    android.os.Build.VERSION.SDK_INT >= 26
-                            ? new android.app.Notification.Builder(act, UPD_CH)
-                            : new android.app.Notification.Builder(act);
-            b.setSmallIcon(android.R.drawable.stat_sys_download)
-                    .setContentTitle(L.t("pkgDesc"))
-                    .setProgress(100, pct, false)
-                    .setOngoing(true);
+            if (m == null) return;
+            android.app.Notification.Builder b = notifBase(act, L.t("downloading"));
+            b.setContentText(detail)
+                    .setStyle(new android.app.Notification.BigTextStyle().bigText(detail))
+                    .setProgress(100, pct < 0 ? 0 : pct, pct < 0)
+                    .setOngoing(true)
+                    .setOnlyAlertOnce(true);
             m.notify(7001, b.build());
         } catch (Exception ignored) {
         }
+    }
+
+    private static void notifyDone(Activity act) {
+        try {
+            android.app.NotificationManager m =
+                    (android.app.NotificationManager) act.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (m == null) return;
+            android.app.Notification.Builder b = notifBase(act, L.t("downloaded"));
+            b.setContentText(L.t("downloadedTip"))
+                    .setOngoing(false)
+                    .setAutoCancel(true)
+                    .setContentIntent(backIntent(act));
+            m.notify(7001, b.build());
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static void notifyFail(Activity act, String why) {
+        try {
+            android.app.NotificationManager m =
+                    (android.app.NotificationManager) act.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (m == null) return;
+            android.app.Notification.Builder b = notifBase(act, L.t("dlFailPrefix") + why);
+            b.setOngoing(false).setAutoCancel(true);
+            m.notify(7001, b.build());
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** 点通知回到 APP（不承诺"点一下直接装"，装的动作还是安装器自己完成） */
+    private static android.app.PendingIntent backIntent(Activity act) {
+        android.content.Intent it = new android.content.Intent(act, MainActivity.class);
+        it.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
+                | android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        int f = android.app.PendingIntent.FLAG_UPDATE_CURRENT;
+        if (android.os.Build.VERSION.SDK_INT >= 23) f |= android.app.PendingIntent.FLAG_IMMUTABLE;
+        return android.app.PendingIntent.getActivity(act, 0, it, f);
+    }
+
+    private static android.app.Notification.Builder notifBase(Activity act, String title) {
+        android.app.Notification.Builder b =
+                android.os.Build.VERSION.SDK_INT >= 26
+                        ? new android.app.Notification.Builder(act, UPD_CH)
+                        : new android.app.Notification.Builder(act);
+        try {
+            android.app.NotificationManager m =
+                    (android.app.NotificationManager) act.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (android.os.Build.VERSION.SDK_INT >= 26 && m != null && m.getNotificationChannel(UPD_CH) == null) {
+                android.app.NotificationChannel ch = new android.app.NotificationChannel(
+                        UPD_CH, L.t("availTitle"), android.app.NotificationManager.IMPORTANCE_DEFAULT);
+                ch.setShowBadge(false);
+                m.createNotificationChannel(ch);
+            }
+        } catch (Throwable ignored) {
+        }
+        b.setSmallIcon(android.R.drawable.stat_sys_download)
+                .setContentTitle(title)
+                .setShowWhen(false)
+                .setPriority(android.app.Notification.PRIORITY_LOW);
+        return b;
     }
 
     /* ——— 先试 Shizuku 静默装（免 root），不行再弹系统安装器 ——— */
