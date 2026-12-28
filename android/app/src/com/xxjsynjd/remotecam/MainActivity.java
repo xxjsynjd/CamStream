@@ -5289,38 +5289,41 @@ public class MainActivity extends Activity {
             /* 播放列表跟着场景走：这个场景有几首就是几首，空场景就把队列清空，
                绝不沿用上一个场景的队列（也不偷偷回落到曲库目录） */
             boolean wasPlaying = player.isPlayingNow();
-            /* 路径失效（换卡、把文件夹挪了）就按文件名去曲库目录里再找一遍，找不到才算真丢 */
-            java.util.List<java.io.File> files = sceneFiles(col, name,
-                    mediaIds.isEmpty() ? "player" : mediaIds.get(0));
-            int lost = Math.max(0, ps.tracksOf(col, name,
-                    mediaIds.isEmpty() ? "player" : mediaIds.get(0)).size() - files.size());
-            /* 这个场景的媒体源属性先灌进去，下一次起播就按它来 */
-            String mainInst = mediaIds.isEmpty() ? "player" : mediaIds.get(0);
-            boolean loopOn = ps.srcFlag(col, name, mainInst, "loop", true);
-            boolean hwOn = ps.srcFlag(col, name, mainInst, "hw", true);
-            int trk = ps.srcInt(col, name, mainInst, "track", 0);
+            /* 主实例只在场景真的挂了「播放器」时才装列表。场景里只有「播放器 2」这类追加实例时，
+               主实例保持空着 —— 以前这里按「第一路」取，把 2 号的曲目灌进了主实例，
+               2 号自己反倒空着，切回来就显示 0 首。 */
+            boolean hasMain = mediaIds.contains("player");
+            java.util.List<java.io.File> files = hasMain
+                    ? sceneFiles(col, name, "player")
+                    : new java.util.ArrayList<java.io.File>();
+            int lost = hasMain
+                    ? Math.max(0, ps.tracksOf(col, name, "player").size() - files.size()) : 0;
+            boolean loopOn = ps.srcFlag(col, name, "player", "loop", true);
+            boolean hwOn = ps.srcFlag(col, name, "player", "hw", true);
+            int trk = ps.srcInt(col, name, "player", "track", 0);
             player.applySourceProps(loopOn, hwOn, trk,
-                    ps.srcFlag(col, name, mainInst, "ffmpegOn", false));
-            player.setFfmpegOptions(ps.srcProp(col, name, mainInst, "ffmpeg", ""));
-            boolean autoActive = ps.srcFlag(col, name, mainInst, "autoActive", false);
+                    ps.srcFlag(col, name, "player", "ffmpegOn", false));
+            player.setFfmpegOptions(ps.srcProp(col, name, "player", "ffmpeg", ""));
+            boolean autoActive = ps.srcFlag(col, name, "player", "autoActive", false);
             /* 本来就在放就接着放；勾了「源激活时自动播放」也直接从头起；
                冷启动恢复队列时不要自己出声 */
-            player.setQueue(files, 0, wantPl && (wasPlaying || autoActive));
+            player.setQueue(files, 0, hasMain && (wasPlaying || autoActive));
             playerPlaying = wantPl;
-            DiagLog.log("切到场景 " + col + " / " + name + "：" + files.size() + " 首"
+            DiagLog.log("切到场景 " + col + " / " + name + "：player " + files.size() + " 首"
                     + (lost > 0 ? "（" + lost + " 个文件找不到，已跳过）" : "")
-                    + (wantPl ? "" : "（本场景播放器源关着）"));
+                    + (hasMain ? "" : "（本场景没挂主播放器）"));
             postSyncViews();
         } else if (wantPl != playerPlaying) {
             toggleSource("player");
         }
 
-        /* 场景里另外添加的播放器实例：各自装自己的队列、各自出声（OBS 里两个媒体源同时出） */
-        if (switched && mediaIds.size() > 1) {
-            for (int k = 1; k < mediaIds.size(); k++) {
-                String inst = mediaIds.get(k);
+        /* 场景里挂的每一路追加实例（播放器 2、播放器 3…）各自装自己那份列表，跟主实例无关 */
+        if (switched) {
+            for (String inst : mediaIds) {
+                if ("player".equals(inst)) continue;
                 Player pl = playerFor(inst);
                 java.util.List<java.io.File> files2 = sceneFiles(col, name, inst);
+                int lost2 = Math.max(0, ps.tracksOf(col, name, inst).size() - files2.size());
                 pl.applySourceProps(ps.srcFlag(col, name, inst, "loop", true),
                         ps.srcFlag(col, name, inst, "hw", true),
                         ps.srcInt(col, name, inst, "track", 0),
@@ -5328,7 +5331,8 @@ public class MainActivity extends Activity {
                 pl.setFfmpegOptions(ps.srcProp(col, name, inst, "ffmpeg", ""));
                 boolean auto2 = ps.srcFlag(col, name, inst, "autoActive", false);
                 pl.setQueue(files2, 0, auto2 || pl.isPlayingNow());
-                DiagLog.log("场景 " + col + " / " + name + "：" + inst + " 装 " + files2.size() + " 首");
+                DiagLog.log("场景 " + col + " / " + name + "：" + inst + " 装 " + files2.size() + " 首"
+                        + (lost2 > 0 ? "（" + lost2 + " 个文件找不到）" : ""));
             }
         }
         if (switched) {
