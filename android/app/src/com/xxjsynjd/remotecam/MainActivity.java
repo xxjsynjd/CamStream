@@ -5366,20 +5366,25 @@ public class MainActivity extends Activity {
             String remember = ps.editInst(col, name);
             boolean remOk = remember.length() > 0 && mediaIds.contains(remember)
                     && !ps.tracksOf(col, name, remember).isEmpty();
+            /* 头上这一路有几首、哪一路最多，先算出来：只靠「这一路非空」不够 ——
+               留下了 1 首的旧路、而真正那 12 首在另一路上，就是它把界面卡在 1 首。 */
+            String pick = "";
+            int best = 0;
+            int hereN = curInst == null ? 0 : ps.tracksOf(col, name, curInst).size();
+            for (String id2 : mediaIds) {
+                int c2 = ps.tracksOf(col, name, id2).size();
+                if (c2 > best) { best = c2; pick = id2; }
+            }
             if (remOk) {
                 curInst = remember;
-            } else if (curInst != null && mediaIds.contains(curInst)
-                    && !ps.tracksOf(col, name, curInst).isEmpty()) {
-                /* 手上这一路本来就有曲目，不动它 */
+            } else if (best > hereN) {
+                /* 别的那一路比手上这路多，就跟多的走 */
+                curInst = pick;
+            } else if (curInst != null && mediaIds.contains(curInst) && hereN > 0) {
+                /* 手上这一路本来就是最多的，不动它 */
             } else if (remember.length() > 0 && mediaIds.contains(remember)) {
                 curInst = remember;
             } else {
-                String pick = "";
-                int best = 0;
-                for (String id2 : mediaIds) {
-                    int c2 = ps.tracksOf(col, name, id2).size();
-                    if (c2 > best) { best = c2; pick = id2; }
-                }
                 curInst = best > 0 ? pick : ps.firstMediaInst(col, name);
             }
             DiagLog.log("切场景后编辑源落到：" + (curInst == null ? "player" : curInst)
@@ -5670,8 +5675,22 @@ public class MainActivity extends Activity {
                     : " · " + L.t("srcEdit") + " " + sourceName(curInst);
             /* 库里的条数跟显示的不一致时把它也报出来，一眼能看出是哪一层不对 */
             if (stored.size() != n) inst = inst + "，库 " + stored.size() + " 首";
+            /* 这个场景挂着好几路媒体源时，每路各有几首一并写在标题上：
+               哪一路是 0、哪一路装了几十首，一眼就能看出来 */
+            String sceneNow = ps.curSceneName(col);
+            java.util.List<String> ms = new java.util.ArrayList<String>();
+            for (String sid : ps.sourcesOf(col, sceneNow))
+                if (PlaylistStore.isMedia(sid)) ms.add(sid);
+            if (ms.size() > 1) {
+                StringBuilder sb = new StringBuilder(" · ");
+                for (String sid : ms) {
+                    sb.append(sourceName(sid)).append(' ')
+                            .append(ps.tracksOf(col, sceneNow, sid).size()).append("首 ");
+                }
+                inst = inst + sb.toString().trim();
+            }
             listTitle.setText(String.format(L.t("listCountFmt"), n,
-                    col + " / " + ps.curSceneName(col) + inst));
+                    col + " / " + sceneNow + inst));
         }
     }
 
