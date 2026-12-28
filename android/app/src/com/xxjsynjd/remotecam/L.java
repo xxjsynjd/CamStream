@@ -473,6 +473,16 @@ public final class L {
         M.put("cmdBadDir", new String[]{"目录不存在：%1$s","No such folder: %1$s",null,null,null,null,null,null});
         M.put("cmdUnknown", new String[]{"不认识的命令：%1$s（敲 help 看用法）","Unknown command: %1$s (try help)",null,null,null,null,null,null});
         M.put("cmdEmpty", new String[]{"先敲个命令，比如 add audio Music","Type a command first, e.g. add audio Music",null,null,null,null,null,null});
+        M.put("pickCmdPh", new String[]{"/ 搜本层　: 跑命令（回车执行）","/ filter here   : run a command (Enter)",null,null,null,null,null,null});
+        M.put("pickCmdHint", new String[]{
+                "例：/mp3 只留本层名字带 mp3 的；:find -name \"*.mp3\" -exec add {} \\; 从当前目录往下递归全挑出来。认 -name / -iname / -maxdepth / -type f / -o。",
+                "e.g. /mp3 keeps files here whose name contains mp3; :find -name \"*.mp3\" -exec add {} \\; walks everything below and picks them all. Supports -name / -iname / -maxdepth / -type f / -o.",
+                null,null,null,null,null,null});
+        M.put("pickCmdRunning", new String[]{"正在搜索…","Searching…",null,null,null,null,null,null});
+        M.put("pickCmdFound", new String[]{"匹配 %1$d 个文件，已全部勾上","%1$d files matched, all selected",null,null,null,null,null,null});
+        M.put("pickCmdTooMany", new String[]{"匹配 %1$d 个（到上限了，再用 -maxdepth 缩范围）","%1$d matched (hit the cap — narrow it with -maxdepth)",null,null,null,null,null,null});
+        M.put("pickCmdBad", new String[]{"这条命令看不懂：只认 -name / -iname / -maxdepth / -type f / -o / -exec add {} \\;","Can't parse that: only -name / -iname / -maxdepth / -type f / -o / -exec add {} \\; are understood",null,null,null,null,null,null});
+        M.put("pickFilterFound", new String[]{"本层匹配 %1$d 个","%1$d matched here",null,null,null,null,null,null});
         M.put("srcExportNone", new String[]{"这个安装包没带源码包（构建时不在 git 仓库里，或跳过了生成步骤）","This build carries no source package (built outside a git repo, or the step was skipped)",null,null,null,null,null,null});
         M.put("privacyBody", new String[]{
                 "使用前请阅读以下要点，完整条款点下方链接：\n\n"

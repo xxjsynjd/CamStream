@@ -4,14 +4,20 @@ import android.app.Activity;
 import android.content.Intent;
 import android.graphics.Color;
 import android.os.Bundle;
+import android.text.Editable;
+import android.text.InputType;
+import android.text.TextWatcher;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.inputmethod.EditorInfo;
 import android.widget.AdapterView;
 import android.widget.BaseAdapter;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -26,6 +32,11 @@ import java.util.List;
  *
  * mode = song   ：文件可多选，返回 paths（ArrayList&lt;String&gt;）
  * mode = folder ：点「选这个文件夹」，返回 folder（String）
+ *
+ * song 模式顶部还有一条命令行（照 Termux 里 find 的习惯）：
+ *   /mp3                                   本层搜名字含 mp3 的文件
+ *   :find -name "*.mp3" -exec add {} \;    从当前目录往下递归，把 mp3 全挑出来并勾上
+ * 认得 -name / -iname / -maxdepth / -type f / -o / -exec … ; ，其余参数会提示看不懂。
  */
 public class PickMediaActivity extends Activity {
 
@@ -39,14 +50,29 @@ public class PickMediaActivity extends Activity {
             ".mp4", ".m4v", ".mkv", ".webm", ".3gp", ".ts"
     };
 
+    /** 递归搜索的安全阀：扫太多会卡，命中太多列表也没法看 */
+    private static final int MAX_SCAN = 200000;
+    private static final int MAX_HITS = 3000;
+
     private String mode = "song";
     private File dir;
     private final List<File> rows = new ArrayList<File>();
     private final List<String> picked = new ArrayList<String>();
     private final List<Boolean> isDir = new ArrayList<Boolean>();
+    /** 当前目录这一层的内容（不过滤），/ 模式只在这上面筛 */
+    private final List<File> levelRows = new ArrayList<File>();
+    /** 命令搜索结果；null 表示在浏览目录 */
+    private List<File> hitRows = null;
+    private String filter = "";
     private ListView list;
     private TextView pathLab;
+    private TextView cmdHint;
+    private EditText cmdBox;
     private Button okBtn;
+
+    /** 每次执行命令 +1，老线程回灌时对不上就丢掉 */
+    private int findGen = 0;
+    private volatile boolean findCancel = false;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -64,7 +90,7 @@ public class PickMediaActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(Color.parseColor("#1E1E1E"));
 
-        float dp = getResources().getDisplayMetrics().density;
+        final float dp = getResources().getDisplayMetrics().density;
 
         TextView title = new TextView(this);
         title.setText("song".equals(mode) ? "添加单曲" : "追加文件夹");
@@ -78,6 +104,49 @@ public class PickMediaActivity extends Activity {
         pathLab.setTextSize(11);
         pathLab.setPadding((int) (dp * 14), 0, (int) (dp * 14), (int) (dp * 8));
         root.addView(pathLab);
+
+        /* 命令行：只在挑文件的模式里出现，选文件夹时用不上 */
+        if ("song".equals(mode)) {
+            cmdBox = new EditText(this);
+            cmdBox.setSingleLine(true);
+            cmdBox.setTextSize(13);
+            cmdBox.setTypeface(android.graphics.Typeface.MONOSPACE);
+            cmdBox.setTextColor(Color.parseColor("#E5E7EB"));
+            cmdBox.setHintTextColor(Color.parseColor("#6B7280"));
+            cmdBox.setHint(L.t("pickCmdPh"));
+            cmdBox.setBackgroundColor(Color.parseColor("#2A2A2A"));
+            cmdBox.setInputType(InputType.TYPE_CLASS_TEXT);
+            cmdBox.setImeOptions(EditorInfo.IME_ACTION_SEARCH | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+            cmdBox.setPadding((int) (dp * 10), (int) (dp * 7), (int) (dp * 10), (int) (dp * 7));
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            clp.setMargins((int) (dp * 10), 0, (int) (dp * 10), (int) (dp * 4));
+            root.addView(cmdBox, clp);
+
+            cmdHint = new TextView(this);
+            cmdHint.setText(L.t("pickCmdHint"));
+            cmdHint.setTextColor(Color.parseColor("#6B7280"));
+            cmdHint.setTextSize(10);
+            cmdHint.setPadding((int) (dp * 14), 0, (int) (dp * 14), (int) (dp * 6));
+            root.addView(cmdHint);
+
+            cmdBox.addTextChangedListener(new TextWatcher() {
+                @Override public void beforeTextChanged(CharSequence s, int a, int b2, int c) { }
+                @Override public void onTextChanged(CharSequence s, int a, int b2, int c) { }
+                @Override public void afterTextChanged(Editable s) { onCmdChanged(s.toString()); }
+            });
+            cmdBox.setOnEditorActionListener(new TextView.OnEditorActionListener() {
+                @Override public boolean onEditorAction(TextView v, int action, android.view.KeyEvent e) {
+                    String text = v.getText().toString();
+                    if (text.startsWith(":")) {
+                        runFind(text.substring(1).trim());
+                        return true;
+                    }
+                    return false;
+                }
+            });
+        }
 
         list = new ListView(this);
         list.setDivider(null);
@@ -93,7 +162,10 @@ public class PickMediaActivity extends Activity {
         cancel.setText(L.t("cancel"));
         cancel.setTextSize(12);
         cancel.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { finish(); }
+            @Override public void onClick(View v) {
+                findCancel = true;
+                finish();
+            }
         });
         bar.addView(cancel, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
@@ -122,6 +194,9 @@ public class PickMediaActivity extends Activity {
             @Override public void onItemClick(AdapterView<?> p, View v, int pos, long id) {
                 File f = rows.get(pos);
                 if (isDir.get(pos)) {
+                    /* 从搜索结果里点目录：回到浏览，别让结果列表和 dir 打架 */
+                    hitRows = null;
+                    if (cmdBox != null) cmdBox.setText("");
                     dir = f;
                     loadDir();
                     return;
@@ -137,14 +212,203 @@ public class PickMediaActivity extends Activity {
         loadDir();
     }
 
-    private void loadDir() {
-        rows.clear();
-        isDir.clear();
-        File parent = dir.getParentFile();
-        if (parent != null) {
-            rows.add(parent);
-            isDir.add(true);
+    @Override protected void onDestroy() {
+        findCancel = true;
+        super.onDestroy();
+    }
+
+    /* ---------------- 命令行：/ 本层搜索，: 跑 find ---------------- */
+
+    private void onCmdChanged(String text) {
+        if (cmdBox == null) return;
+        if (text.startsWith(":")) {
+            /* 命令模式：等回车再跑，输入过程中别反复扫盘 */
+            filter = "";
+            if (hitRows == null) applyView();
+            if (cmdHint != null) cmdHint.setText(L.t("pickCmdHint"));
+            return;
         }
+        findCancel = true;           /* 一改输入就放弃上一条命令的结果 */
+        hitRows = null;
+        if (text.startsWith("/")) {
+            filter = text.substring(1).trim().toLowerCase();
+        } else {
+            filter = "";
+        }
+        applyView();
+    }
+
+    /** 跑 find：从当前目录往下递归，把匹配到的媒体文件全勾上 */
+    private void runFind(String expr) {
+        final Cmd c = parseCmd(expr);
+        if (c == null) {
+            Toast.makeText(this, L.t("pickCmdBad"), Toast.LENGTH_LONG).show();
+            return;
+        }
+        final int myGen = ++findGen;
+        findCancel = false;
+        pathLab.setText(L.t("pickCmdRunning"));
+        final File start = dir;
+        new Thread(new Runnable() {
+            @Override public void run() {
+                final List<File> hits = new ArrayList<File>();
+                final int[] scanned = new int[] { 0 };
+                scan(start, c, 0, hits, scanned);
+                final boolean cut = hits.size() >= MAX_HITS || scanned[0] >= MAX_SCAN;
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        if (myGen != findGen || isFinishing()) return;
+                        hitRows = hits;
+                        rows.clear();
+                        isDir.clear();
+                        picked.clear();
+                        for (File f : hits) {
+                            rows.add(f);
+                            isDir.add(false);
+                            picked.add(f.getAbsolutePath());
+                        }
+                        pathLab.setText(cut
+                                ? String.format(L.t("pickCmdTooMany"), hits.size())
+                                : String.format(L.t("pickCmdFound"), hits.size()));
+                        refreshOk();
+                        ((BaseAdapter) list.getAdapter()).notifyDataSetChanged();
+                        list.setSelection(0);
+                        DiagLog.log("命令 " + expr + " 命中 " + hits.size() + " 个（扫了 "
+                                + scanned[0] + " 项）");
+                    }
+                });
+            }
+        }).start();
+    }
+
+    /** 解析 find 那套参数；认不出的返回 null */
+    private static class Cmd {
+        final List<String> globs = new ArrayList<String>();
+        final List<Boolean> icase = new ArrayList<Boolean>();
+        int maxDepth = 99;
+    }
+
+    private Cmd parseCmd(String expr) {
+        List<String> tk = tokenize(expr);
+        Cmd c = new Cmd();
+        for (int i = 0; i < tk.size(); i++) {
+            String t = tk.get(i);
+            if ("find".equals(t) || ".".equals(t)) continue;
+            if ("-name".equals(t) || "-iname".equals(t)) {
+                if (i + 1 >= tk.size()) return null;
+                c.globs.add(tk.get(++i));
+                c.icase.add("-iname".equals(t));
+            } else if ("-maxdepth".equals(t)) {
+                if (i + 1 >= tk.size()) return null;
+                try {
+                    c.maxDepth = Integer.parseInt(tk.get(++i));
+                } catch (Exception e) {
+                    return null;
+                }
+                if (c.maxDepth < 0) return null;
+            } else if ("-type".equals(t)) {
+                if (i + 1 >= tk.size()) return null;
+                i++;                          /* 只处理文件，-type 的值不参与筛选 */
+            } else if ("-exec".equals(t)) {
+                i = skipExec(tk, i);
+                if (i < 0) return null;
+            } else if ("-o".equals(t) || "-or".equals(t) || "-a".equals(t)
+                    || "-and".equals(t) || "-print".equals(t) || "-print0".equals(t)) {
+                /* 逻辑连接和打印项，结果一样 */
+            } else if (!t.startsWith("-") && c.globs.isEmpty()) {
+                c.globs.add(t);               /* 裸写 *.mp3 也认 */
+                c.icase.add(false);
+            } else {
+                return null;
+            }
+        }
+        return c.globs.isEmpty() ? null : c;
+    }
+
+    /** 跳过 -exec … ; 这一段，返回分号所在下标 */
+    private static int skipExec(List<String> tk, int i) {
+        for (int j = i + 1; j < tk.size(); j++) {
+            if (";".equals(tk.get(j)) || "\\;".equals(tk.get(j))) return j;
+        }
+        return -1;
+    }
+
+    /** 按 shell 的规矩切词：双引号里算一个词，反斜杠转义下一个字符 */
+    private static List<String> tokenize(String s) {
+        List<String> out = new ArrayList<String>();
+        StringBuilder cur = new StringBuilder();
+        boolean inQuote = false, has = false;
+        for (int i = 0; i < s.length(); i++) {
+            char ch = s.charAt(i);
+            if (inQuote) {
+                if (ch == '"') inQuote = false;
+                else if (ch == '\\' && i + 1 < s.length()) cur.append(s.charAt(++i));
+                else cur.append(ch);
+                continue;
+            }
+            if (ch == '"') { inQuote = true; has = true; continue; }
+            if (ch == '\\' && i + 1 < s.length()) { cur.append(s.charAt(++i)); has = true; continue; }
+            if (ch == ' ' || ch == '\t' || ch == '\n') {
+                if (has || cur.length() > 0) {
+                    out.add(cur.toString());
+                    cur.setLength(0);
+                    has = false;
+                }
+                continue;
+            }
+            cur.append(ch);
+        }
+        if (has || cur.length() > 0) out.add(cur.toString());
+        return out;
+    }
+
+    private static boolean matchAny(String name, Cmd c) {
+        for (int i = 0; i < c.globs.size(); i++) {
+            if (matchGlob(name, c.globs.get(i), c.icase.get(i))) return true;
+        }
+        return false;
+    }
+
+    /** 通配符 → 正则：* 任意串、? 单字符 */
+    private static boolean matchGlob(String name, String glob, boolean icase) {
+        StringBuilder re = new StringBuilder();
+        for (int i = 0; i < glob.length(); i++) {
+            char ch = glob.charAt(i);
+            if (ch == '*') re.append(".*");
+            else if (ch == '?') re.append('.');
+            else if ("\\.[]{}()+-^$|".indexOf(ch) >= 0) re.append('\\').append(ch);
+            else re.append(ch);
+        }
+        try {
+            return name.matches((icase ? "(?i)" : "") + re);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private void scan(File d, Cmd c, int depth, List<File> hits, int[] scanned) {
+        if (findCancel || hits.size() >= MAX_HITS || scanned[0] >= MAX_SCAN) return;
+        File[] fs = d.listFiles();
+        if (fs == null) return;
+        for (File f : fs) {
+            if (findCancel || hits.size() >= MAX_HITS || scanned[0] >= MAX_SCAN) return;
+            scanned[0]++;
+            if (f.isDirectory()) {
+                if (depth + 1 > c.maxDepth) continue;
+                scan(f, c, depth + 1, hits, scanned);
+            } else if (depth <= c.maxDepth && isMedia(f.getName()) && matchAny(f.getName(), c)) {
+                hits.add(f);
+            }
+        }
+    }
+
+    /* ---------------- 目录浏览 / 过滤 ---------------- */
+
+    private void loadDir() {
+        hitRows = null;
+        levelRows.clear();
+        File parent = dir.getParentFile();
+        if (parent != null) levelRows.add(parent);
         File[] fs = dir.listFiles();
         if (fs != null) {
             Arrays.sort(fs, new java.util.Comparator<File>() {
@@ -154,19 +418,51 @@ public class PickMediaActivity extends Activity {
                 }
             });
             for (File f : fs) {
-                if (f.isDirectory()) {
+                if (f.isDirectory()) levelRows.add(f);
+                else if (isMedia(f.getName())) levelRows.add(f);
+            }
+        }
+        applyView();
+        list.setSelection(0);
+    }
+
+    /** 按当前状态铺列表：浏览（可带 / 关键字）或命令结果 */
+    private void applyView() {
+        rows.clear();
+        isDir.clear();
+        int matched = 0;
+        if (hitRows != null) {
+            for (File f : hitRows) {
+                rows.add(f);
+                isDir.add(false);
+            }
+            pathLab.setText(dir.getAbsolutePath() + "  →  " + hitRows.size() + " 个结果");
+        } else {
+            for (File f : levelRows) {
+                boolean isParent = f.equals(dir.getParentFile());
+                if (isParent) {
                     rows.add(f);
                     isDir.add(true);
-                } else if (isMedia(f.getName())) {
+                    continue;
+                }
+                if (f.isDirectory()) {
+                    if (filter.length() > 0) continue;   /* 搜索只看文件 */
+                    rows.add(f);
+                    isDir.add(true);
+                } else {
+                    if (filter.length() > 0
+                            && f.getName().toLowerCase().indexOf(filter) < 0) continue;
+                    if (filter.length() > 0) matched++;
                     rows.add(f);
                     isDir.add(false);
                 }
             }
+            pathLab.setText(filter.length() > 0
+                    ? dir.getAbsolutePath() + "  →  " + String.format(L.t("pickFilterFound"), matched)
+                    : dir.getAbsolutePath());
         }
-        pathLab.setText(dir.getAbsolutePath());
         refreshOk();
         ((BaseAdapter) list.getAdapter()).notifyDataSetChanged();
-        list.setSelection(0);
     }
 
     private void refreshOk() {

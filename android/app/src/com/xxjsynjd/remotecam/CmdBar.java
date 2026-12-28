@@ -50,6 +50,8 @@ public final class CmdBar {
     public static Cmd parse(String line) {
         Cmd c = new Cmd();
         if (line == null) { c.error = "空命令"; return c; }
+        /* find 那套写法（-name "*.mp3" -exec add {} \;）先在这里分流，其余走 add/scan 语法 */
+        if (looksLikeFind(line)) return parseFind(line);
         String[] tk = line.trim().split("\\s+");
         if (tk.length == 0 || tk[0].length() == 0) { c.error = "空命令"; return c; }
 
@@ -86,11 +88,102 @@ public final class CmdBar {
                 }
                 continue;
             }
+            if (t.startsWith("-")) {                  /* 不认识的开关，别当成目录去扫 */
+                c.error = "不认识这个参数：" + t;
+                return c;
+            }
             c.dirs.add(t);
         }
         if (c.dirs.isEmpty()) c.dirs.add("");     /* 空目录 = 当前曲库目录，由调用方填 */
         if (c.exts.isEmpty()) addAllMedia(c);
         return c;
+    }
+
+    /** 是不是 Termux 里那条 find 的写法 */
+    private static boolean looksLikeFind(String line) {
+        return line.indexOf("-name") >= 0 || line.indexOf("-iname") >= 0;
+    }
+
+    /** find -name "*.mp3" -o -name "*.flac" -maxdepth 3 -exec add {} \; → Cmd */
+    private static Cmd parseFind(String line) {
+        Cmd c = new Cmd();
+        c.name = "add";
+        String[] tk = tokenize(line);
+        for (int i = 0; i < tk.length; i++) {
+            String t = tk[i];
+            if ("find".equalsIgnoreCase(t) || ".".equals(t)) continue;
+            if ("-name".equals(t) || "-iname".equals(t)) {
+                if (i + 1 >= tk.length) { c.error = "-name 后面要跟一个通配符"; return c; }
+                String g = tk[++i];
+                String ext = globExt(g);
+                if (ext == null) { c.error = "只认 *.后缀 这种写法：" + g; return c; }
+                c.exts.add(ext);
+            } else if ("-maxdepth".equals(t)) {
+                if (i + 1 >= tk.length) { c.error = "-maxdepth 后面要跟层数"; return c; }
+                try {
+                    c.depth = Math.max(0, Math.min(Integer.parseInt(tk[++i]), 8));
+                } catch (Throwable e) {
+                    c.error = "-maxdepth 后面要跟层数";
+                    return c;
+                }
+            } else if ("-type".equals(t)) {
+                if (i + 1 >= tk.length) { c.error = "-type 后面要跟 f"; return c; }
+                i++;                                   /* 只认文件，值不参与筛选 */
+            } else if ("-exec".equals(t)) {
+                while (i + 1 < tk.length && !";".equals(tk[i + 1])) i++;
+                if (i + 1 >= tk.length) { c.error = "-exec 后面少了 ;"; return c; }
+                i++;
+            } else if ("-o".equals(t) || "-or".equals(t) || "-a".equals(t) || "-and".equals(t)
+                    || "-print".equals(t) || "-print0".equals(t)) {
+                /* 逻辑连接不改变「这些类型的都要」 */
+            } else if (!t.startsWith("-")) {
+                c.dirs.add(t);
+            } else {
+                c.error = t;
+                return c;
+            }
+        }
+        if (c.exts.isEmpty()) { c.error = "-name 后面要跟一个通配符"; return c; }
+        if (c.dirs.isEmpty()) c.dirs.add("");          /* 空目录 = 当前曲库目录 */
+        return c;
+    }
+
+    /** "*.mp3" → ".mp3"；认不出就 null（只支持整扩展名通配） */
+    private static String globExt(String g) {
+        String s = g.toLowerCase(Locale.ROOT);
+        if (!s.startsWith("*.")) return null;
+        String ext = s.substring(1);
+        if (ext.length() < 2 || ext.indexOf('*') >= 0 || ext.indexOf('?') >= 0) return null;
+        return ext;
+    }
+
+    /** 切词：双引号算一个词，反斜杠转义下一个字符（\; 这种） */
+    private static String[] tokenize(String s) {
+        List<String> out = new ArrayList<String>();
+        StringBuilder cur = new StringBuilder();
+        boolean q = false, has = false;
+        for (int i = 0; i < s.length(); i++) {
+            char ch = s.charAt(i);
+            if (q) {
+                if (ch == '"') q = false;
+                else if (ch == '\\' && i + 1 < s.length()) cur.append(s.charAt(++i));
+                else cur.append(ch);
+                continue;
+            }
+            if (ch == '"') { q = true; has = true; continue; }
+            if (ch == '\\' && i + 1 < s.length()) { cur.append(s.charAt(++i)); has = true; continue; }
+            if (ch == ' ' || ch == '\t') {
+                if (has || cur.length() > 0) {
+                    out.add(cur.toString());
+                    cur.setLength(0);
+                    has = false;
+                }
+                continue;
+            }
+            cur.append(ch);
+        }
+        if (has || cur.length() > 0) out.add(cur.toString());
+        return out.toArray(new String[0]);
     }
 
     private static boolean isTypeToken(String s) {
@@ -206,6 +299,8 @@ public final class CmdBar {
                 + "scan audio Music         只扫不加，先看能扫到多少\n"
                 + "add audio Music -d 3     递归层数（默认 8 层）\n"
                 + "add audio Music --flat   只看这一层，不进子目录\n"
+                + "find -name \"*.mp3\"       也行：Termux 那条 find 的写法，-exec add {} \\; 可以照抄\n"
+                + "find -name \"*.mp3\" -o -name \"*.flac\" -maxdepth 3\n"
                 + "help                     看这段\n\n"
                 + "一次最多收 " + MAX_FILES + " 个文件；同名的重复项会按你选的处理。";
     }
