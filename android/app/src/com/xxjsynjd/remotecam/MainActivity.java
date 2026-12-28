@@ -5356,10 +5356,22 @@ public class MainActivity extends Activity {
             }
         }
         /* 切回来别乱跳源：优先回到上次在这个场景里编辑的那一路；
-           它不在这个场景里，就挑真有曲目的那一路，最后才退回第一路 */
-        if (!mediaIds.contains(curInst)) {
+           它不在这个场景、或者那一路上没有曲目，就挑真有曲目的那一路，最后才退回第一路。
+           注意 switched：从只有「播放器」的场景切回来时，curInst 会停在 player（它确实挂在
+           这个场景里），可曲目躺在 player#2 上 —— 那种情况下「还在本场景里」不足以说明能用，
+           所以切场景一律重选一次。 */
+        String storeHere = curInst == null ? "" : String.valueOf(ps.tracksOf(col, name, curInst).size());
+        if (switched || curInst == null || !mediaIds.contains(curInst)
+                || ps.tracksOf(col, name, curInst).isEmpty()) {
             String remember = ps.editInst(col, name);
-            if (remember.length() > 0 && mediaIds.contains(remember)) {
+            boolean remOk = remember.length() > 0 && mediaIds.contains(remember)
+                    && !ps.tracksOf(col, name, remember).isEmpty();
+            if (remOk) {
+                curInst = remember;
+            } else if (curInst != null && mediaIds.contains(curInst)
+                    && !ps.tracksOf(col, name, curInst).isEmpty()) {
+                /* 手上这一路本来就有曲目，不动它 */
+            } else if (remember.length() > 0 && mediaIds.contains(remember)) {
                 curInst = remember;
             } else {
                 String pick = "";
@@ -5370,12 +5382,13 @@ public class MainActivity extends Activity {
                 }
                 curInst = best > 0 ? pick : ps.firstMediaInst(col, name);
             }
-            DiagLog.log("切场景后编辑源落到：" + (curInst == null ? "player" : curInst));
+            DiagLog.log("切场景后编辑源落到：" + (curInst == null ? "player" : curInst)
+                    + "（切前那一路有 " + storeHere + " 首）");
         }
-        /* 老数据兜底：平铺曲目有、player 这一路的列表却是空（旧版只写了平铺），补回去 */
+        /* 老数据兜底：平铺曲目有、player 这一路的列表却是空（旧版只写了平铺），补回去。
+           跟当前编辑哪一路无关：只要主实例那份是空的、平铺里有东西，就是没同步。 */
         java.util.List<String> flat = ps.tracksOf(col, name);
-        if ("player".equals(curInst) && !flat.isEmpty()
-                && ps.tracksOf(col, name, "player").isEmpty()) {
+        if (!flat.isEmpty() && ps.tracksOf(col, name, "player").isEmpty()) {
             java.util.List<java.io.File> tobk = new java.util.ArrayList<java.io.File>();
             for (String fp : flat) tobk.add(new java.io.File(fp));
             ps.replaceTracks(col, name, "player", tobk);
@@ -5597,10 +5610,31 @@ public class MainActivity extends Activity {
         return p;
     }
 
+    /** 上一次按库重灌播放器队列的时间（防止 setQueue 还没落到 UI 线程时反复重灌） */
+    private long plRebuildAt = 0;
+
     /** 重建播放列表（曲目数变了才调，别每 500ms 都重建） */
     private void refreshPlayList() {
         Player p = cur();
         if (playList == null || playAdapter == null || p == null) return;
+        PlaylistStore psr = PlaylistStore.get(this);
+        String colR = psr.currentName();
+        String sceneR = psr.curSceneName(colR);
+        java.util.List<String> stored = psr.tracksOf(colR, sceneR, curInst);
+        /* 播放器队列是空的、库里有曲目：说明这一路的队列没灌进来（切场景、文件一时读不到、
+           或者历史版本只写了平铺列表）。列表以库里为准，先按库重灌再显示，别显示 0 首。 */
+        if (p.count() == 0 && !stored.isEmpty()) {
+            long now = android.os.SystemClock.uptimeMillis();
+            if (now - plRebuildAt > 1500) {
+                plRebuildAt = now;
+                java.util.List<java.io.File> all = new java.util.ArrayList<java.io.File>();
+                for (String s : stored) all.add(new java.io.File(s));
+                p.setQueue(all, 0, false);
+                DiagLog.log("列表兜底：库里有 " + stored.size() + " 首，播放器队列是空的，已重灌（"
+                        + colR + " / " + sceneR + " / " + curInst + "）");
+                return;
+            }
+        }
         int n = p.count();
         java.util.List<String> rows = new java.util.ArrayList<String>(n);
         for (int i = 0; i < n; i++)

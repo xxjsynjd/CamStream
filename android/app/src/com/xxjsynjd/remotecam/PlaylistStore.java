@@ -185,6 +185,10 @@ public final class PlaylistStore {
                         }
                         if (!sc.instTracks.containsKey("player")) {
                             sc.instTracks.put("player", new ArrayList<String>(sc.tracks));
+                        } else if (sc.instTracks.get("player").isEmpty() && !sc.tracks.isEmpty()) {
+                            /* 早期版本的追加只写了平铺列表：主实例那份空着，就从平铺补回，
+                               否则一 save 就把曲目全写没了 */
+                            sc.instTracks.get("player").addAll(sc.tracks);
                         }
                         for (String sid : sc.sources) {
                             if (isMedia(sid) && !sc.instTracks.containsKey(sid))
@@ -278,9 +282,10 @@ public final class PlaylistStore {
                     JSONArray ss = new JSONArray();
                     for (String id : sc.sources) ss.put(id);
                     sco.put("sources", ss);
-                    /* 主实例的列表同时镜像进 tracks（旧版本读得到） */
+                    /* 主实例的列表同时镜像进 tracks（旧版本读得到）。主实例那份要是空的、
+                       平铺里却有东西，别拿空的去把 tracks 洗掉。 */
                     List<String> main = sc.instTracks.get("player");
-                    if (main == null) main = sc.tracks;
+                    if (main == null || (main.isEmpty() && !sc.tracks.isEmpty())) main = sc.tracks;
                     JSONArray sts = new JSONArray();
                     for (String p : main) sts.put(p);
                     sco.put("tracks", sts);
@@ -425,18 +430,9 @@ public final class PlaylistStore {
         return true;
     }
 
-    /** 换掉指定场景的播放列表 */
+    /** 换掉指定场景的播放列表（等于换主实例那一份） */
     public synchronized boolean replaceTracks(String col, String scene, List<File> files) {
-        load();
-        int i = indexOf(col);
-        if (i < 0) return false;
-        Scene sc = sets.get(i).scene(scene);
-        if (sc == null) return false;
-        sc.tracks.clear();
-        if (files != null)
-            for (File f : files) sc.tracks.add(f.getAbsolutePath());
-        save();
-        return true;
+        return replaceTracks(col, scene, "player", files);
     }
 
     /** 指定实例的播放列表 */
@@ -603,22 +599,9 @@ public final class PlaylistStore {
     /** 往指定场景的播放列表尾部追加：返回真正加进去的条数（已存在的算重复，看 allowDup） */
     public synchronized int appendTracks(String col, String scene, List<String> paths,
                                         boolean allowDup) {
-        load();
-        int i = indexOf(col);
-        if (i < 0 || paths == null) return 0;
-        Scene sc = sets.get(i).scene(scene);
-        if (sc == null) return 0;
-        int add = 0;
-        for (String p : paths) {
-            if (p == null || p.length() == 0) continue;
-            if (!allowDup && sc.tracks.contains(p)) continue;
-            sc.tracks.add(p);
-            add++;
-        }
-        if (add > 0) save();
-        DiagLog.log("播放列表追加：" + add + " 首 → " + col + " / " + scene
-                + "（共 " + sc.tracks.size() + "）");
-        return add;
+        /* 老签名等于「往主实例加」：必须走带实例的那条路，否则只写平铺，
+           主实例那份一直空着，下一次 save 就把曲目洗没了 */
+        return appendTracks(col, scene, "player", paths, allowDup);
     }
 
     public synchronized void setCurrent(String name) {
