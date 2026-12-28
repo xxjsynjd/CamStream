@@ -387,11 +387,16 @@ static const char *rc_manifest_header(void)
 		else blog(LOG_WARNING, "[remote-camera] CamManifest.xml 内容不匹配");
 		}
 	}
+	static bool warned_missing = false;
 	if (!src) {
 		src = RC_DEFAULT_MANIFEST;
 		n = strlen(src);
-		blog(LOG_INFO, "[remote-camera] 未找到 CamManifest.xml（%s），用内置默认清单",
-		     path[0] ? path : "(无路径)");
+		/* 只提示一次：这段代码每次建连都要跑，重连风暴会把日志窗刷满 */
+		if (!warned_missing) {
+			warned_missing = true;
+			blog(LOG_INFO, "[remote-camera] 未找到 CamManifest.xml（%s），用内置默认清单（此后不再提示）",
+			     path[0] ? path : "(无路径)");
+		}
 	}
 
 	char b64[6144];
@@ -403,8 +408,14 @@ static const char *rc_manifest_header(void)
 	 * 于是平板一直被喂 No Signal Input。转义只属于 query，不属于 header。 */
 	snprintf(hdr, sizeof hdr, "X-Cam-Manifest: %s\r\n", b64);
 
-	blog(LOG_INFO, "[remote-camera] 已加载 CamManifest.xml（%d 字节，请求头 %d 字节）",
-	     (int)n, (int)strlen(hdr));
+	/* 同理：内容没变就不重复刷 */
+	static int last_n = -1, last_h = -1;
+	if ((int)n != last_n || (int)strlen(hdr) != last_h) {
+		last_n = (int)n;
+		last_h = (int)strlen(hdr);
+		blog(LOG_INFO, "[remote-camera] 已加载 CamManifest.xml（%d 字节，请求头 %d 字节）",
+		     last_n, last_h);
+	}
 	return hdr;
 }
 
@@ -2211,8 +2222,21 @@ static bool rc_is_error_line(const char *s)
 	return false;
 }
 
-/* 可被 running/log_wanted 打断的等待：销毁时不必干等满 3 秒 */
+/* 退避等待：只受 running 打断。
+ *
+ * 以前这里还看 log_wanted，原本想问的是「日志转发关掉时别干等」——可这个函数
+ * 是所有取流/音频线程共用的退避，而 log_wanted 默认 false，于是它们的重连退避
+ * 全变成零等待：连接一失败就立刻再连，13ms 一轮，日志刷屏、CPU 打满、画面不刷新。
+ * 日志线程要的「可打断」单独用 rc_nap_log_nw。 */
 static void rc_nap_log(struct rc_data *ctx, int ms)
+{
+	int step = 100;
+	for (int t = 0; t < ms && ctx->running; t += step)
+		os_sleep_ms(step);
+}
+
+/* 日志线程专用：关掉日志转发时立刻返回，不必等满重连间隔 */
+static void rc_nap_log_nw(struct rc_data *ctx, int ms)
 {
 	int step = 100;
 	for (int t = 0; t < ms && ctx->running && ctx->log_wanted; t += step)
@@ -2247,19 +2271,19 @@ static void *rc_log_thread(void *param)
 		if (rc_parse_url(url, &is_http, &tls, host, sizeof(host), &port, path,
 				 sizeof(path)) != 0 ||
 		    !is_http || port <= 0) {
-			rc_nap_log(ctx, 3000);
+			rc_nap_log_nw(ctx, 3000);
 			continue;
 		}
 
 		rc_sock_t fd = rc_connect(ctx, host, port, 5, true);
 		if (fd == RC_INVALID_SOCK) {
-			rc_nap_log(ctx, 3000);
+			rc_nap_log_nw(ctx, 3000);
 			continue;
 		}
 		if (tls && !rc_tls_attach(fd, host)) {
 			blog(LOG_ERROR, "[remote-camera][TLS] 日志流建链失败");
 			if (rc_untrack_fd(ctx, fd, true)) RC_CLOSE(fd);
-			rc_nap_log(ctx, 3000);
+			rc_nap_log_nw(ctx, 3000);
 			continue;
 		}
 		rc_set_recv_timeout(fd, 30); /* 服务端只在有日志时才发数据，超时太短会一直重连 */
@@ -2274,7 +2298,7 @@ static void *rc_log_thread(void *param)
 			 rc_manifest_header(), rc_tok_header(), rc_web_tok_header());
 		if (rc_io_wr(fd, req, strlen(req)) <= 0) {
 			if (rc_untrack_fd(ctx, fd, true)) { rc_tls_detach(fd); RC_CLOSE(fd); }
-			rc_nap_log(ctx, 3000);
+			rc_nap_log_nw(ctx, 3000);
 			continue;
 		}
 
@@ -2814,6 +2838,7 @@ static void *rc_audio_thread(void *param)
 			rc_untrack_audio(ctx, fd);
 			rc_tls_detach(fd);
 			RC_CLOSE(fd);
+			blog(LOG_WARNING, "[remote-camera] 音频请求发送失败 %s:%d，1 秒后重连", host, port);
 			rc_nap_log(ctx, 1000);
 			continue;
 		}
@@ -2914,7 +2939,7 @@ static void rc_login_async(struct rc_data *ctx, const char *why);
 
 static void *rc_create(obs_data_t *settings, obs_source_t *source)
 {
-	blog(LOG_INFO, "[remote-camera][UI] create 进 (build=1.8.19-pair-plain)");
+	blog(LOG_INFO, "[remote-camera][UI] create 进 (build=1.8.20-pair-plain)");
 	struct rc_data *ctx = (struct rc_data *)bzalloc(sizeof(*ctx));
 	ctx->source = source;
 	pthread_mutex_init(&ctx->lock, NULL);
