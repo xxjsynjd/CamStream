@@ -46,8 +46,8 @@ public final class Updater {
                     "https://api.github.com/repos/xxjsynjd/CamStream/releases/latest",
                     "https://github.com/xxjsynjd/CamStream", "gh"},
             {"Gitee", "gitee.com",
-                    "https://gitee.com/api/v5/repos/xxjsynjd01/camstream/releases/latest",
-                    "https://gitee.com/xxjsynjd01/camstream", "v5"},
+                    "https://gitee.com/api/v5/repos/xxjsynjd01/camstream-dist/releases/latest",
+                    "https://gitee.com/xxjsynjd01/camstream-dist", "v5"},
             {"极狐GitLab", "jihulab.com",
                     "https://jihulab.com/api/v4/projects/xxjsynjd%2Fcamstream/releases",
                     "https://jihulab.com/xxjsynjd/camstream", "gl"},
@@ -57,8 +57,9 @@ public final class Updater {
     };
 
     /** Gitee 组织仓库的固定下载路径，任何源缺资产都往这里回退 */
+    /** 分发仓库：每版在这里挂一个 apk 附件，源码那个仓库附件配额满了 */
     private static final String GITEE_DL =
-            "https://gitee.com/xxjsynjd01/camstream/releases/download/%s/CameraStreamingService-%s.apk";
+            "https://gitee.com/xxjsynjd01/camstream-dist/releases/download/%s/CameraStreamingService-%s.apk";
 
     /**
      * GitHub 的发行版资产落在 release-assets.githubusercontent.com，国内多数网络拉不动，
@@ -201,10 +202,8 @@ public final class Updater {
                     }
                     if (best.apk == null) {
                         String v = ver(best.tag);
-                        /* 资产名是「CameraStreamingService-<版本>.apk」，拼错了就是 404，
-                           所以这里跟 tag 的版本号对齐（下载时还会自动换成国内镜像地址） */
-                        best.apk = REPO_URL + "/releases/download/" + best.tag
-                                + "/CameraStreamingService-" + v + ".apk";
+                        /* 先走分发仓库（国内直连）；它没有再由下载环节换成 GitHub 资产+镜像 */
+                        best.apk = String.format(GITEE_DL, best.tag, v);
                         best.apkName = "CameraStreamingService-" + v + ".apk";
                     }
                     if (best.html == null || best.html.length() == 0) {
@@ -381,8 +380,8 @@ public final class Updater {
                 return new String[]{r.apk, r.apkName};
         }
         String v = ver(tag);
-        return new String[]{REPO_URL + "/releases/download/" + tag
-                + "/CameraStreamingService-" + v + ".apk",
+        /* 分销仓库的固定路径：国内直连、免登录，比走 GitHub 镜像稳 */
+        return new String[]{String.format(GITEE_DL, tag, v),
                 "CameraStreamingService-" + v + ".apk"};
     }
 
