@@ -112,6 +112,12 @@ public final class CmdBar {
             c.error = head;
             return c;
         }
+        /* 光写一个 find（或 find .）不算命令：那样会退化成「扫全部」，看着像莫名其妙搜了一堆 */
+        if (head.equals("find") && tk.length <= 2
+                && (tk.length == 1 || tk[1].equals("."))) {
+            c.error = "find 后面要跟条件，例如 find -name \"*.mp3\"；要真 find 用 gnu find";
+            return c;
+        }
         c.name = head.equals("find") ? "scan" : head;
 
         int i = 1;

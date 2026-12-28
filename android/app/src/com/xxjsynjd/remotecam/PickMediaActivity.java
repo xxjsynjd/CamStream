@@ -56,6 +56,8 @@ public class PickMediaActivity extends Activity {
 
     private String mode = "song";
     private File dir;
+    /** cd - 用：上一个目录 */
+    private String lastDir;
     private final List<File> rows = new ArrayList<File>();
     private final List<String> picked = new ArrayList<String>();
     private final List<Boolean> isDir = new ArrayList<Boolean>();
@@ -244,6 +246,32 @@ public class PickMediaActivity extends Activity {
     }
 
     /** 跑 find：从当前目录往下递归，把匹配到的媒体文件全勾上 */
+    /** cd：按 Termux 的语义切目录（.. 上一级、- 回上一个、空回 /sdcard、其余按当前目录解析） */
+    private void cmdCd(String arg) {
+        String a = arg == null ? "" : arg.trim();
+        File t;
+        if (a.length() == 0) {
+            t = new File(CmdBar.home());
+        } else if (a.equals("..")) {
+            t = dir.getParentFile();
+        } else if (a.equals("-")) {
+            t = new File(lastDir == null ? CmdBar.home() : lastDir);
+        } else {
+            t = CmdBar.resolve(a, dir.getAbsolutePath());
+        }
+        if (t == null || !t.isDirectory()) {
+            Toast.makeText(this, String.format(L.t("cmdBadDir"), a), Toast.LENGTH_LONG).show();
+            return;
+        }
+        lastDir = dir.getAbsolutePath();
+        dir = t;
+        shareCwd();
+        if (cmdBox != null) cmdBox.setText("");
+        findCancel = true;
+        loadDir();
+        pathLab.setText(dir.getAbsolutePath());
+    }
+
     /** 这一条是不是 ":gnu ..." —— 是就整串交给随包编的 GNU find */
     private static boolean isGnuExpr(String expr) {
         if (expr == null || expr.length() < 3) return false;
@@ -300,7 +328,44 @@ public class PickMediaActivity extends Activity {
     }
 
     private void runFind(String expr) {
-        if (isGnuExpr(expr)) { runGnu(expr.length() > 3 ? expr.substring(3).trim() : ""); return; }
+        /* 先认命令词。原来这里直接丢给 parseCmd，而 parseCmd 会把任何不以 - 开头的
+           第一个词当成文件通配符 —— 于是 :cd / :ls / :pwd 这种单字命令全变成「搜一个叫
+           cd 的文件」，看着就像"敲什么都在搜索"。命令就是命令，得先分流掉。 */
+        String line = expr == null ? "" : expr.trim();
+        int sp = line.indexOf(' ');
+        String word = (sp < 0 ? line : line.substring(0, sp)).toLowerCase(java.util.Locale.ROOT);
+        String rest = sp < 0 ? "" : line.substring(sp + 1).trim();
+
+        if (word.equals("gnu")) { runGnu(rest); return; }
+        if (word.equals("cd") || word.equals("chdir")) { cmdCd(rest); return; }
+        if (word.equals("pwd")) {
+            if (cmdBox != null) cmdBox.setText("");
+            pathLab.setText(dir.getAbsolutePath());
+            Toast.makeText(this, dir.getAbsolutePath(), Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (word.equals("ls") || word.equals("ll") || word.equals("dir")) {
+            if (cmdBox != null) cmdBox.setText("");
+            pathLab.setText(dir.getAbsolutePath());
+            Toast.makeText(this, L.t("pickLsHint"), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (word.equals("add") || word.equals("scan")) {
+            if (cmdBox != null) cmdBox.setText("");
+            Toast.makeText(this, L.t("pickAddHint"), Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (word.equals("help") || word.equals("?")) {
+            if (cmdBox != null) cmdBox.setText("");
+            Toast.makeText(this, L.t("pickCmdHint"), Toast.LENGTH_LONG).show();
+            return;
+        }
+        /* 剩下的：只认 find 写法和带通配符的写法，别的一律报错，不能默默变成「搜全部」 */
+        if (!word.equals("find") && line.indexOf('*') < 0) {
+            if (cmdBox != null) cmdBox.setText("");
+            Toast.makeText(this, L.t("pickCmdBad"), Toast.LENGTH_LONG).show();
+            return;
+        }
         final Cmd c = parseCmd(expr);
         if (c == null) {
             Toast.makeText(this, L.t("pickCmdBad"), Toast.LENGTH_LONG).show();
@@ -376,8 +441,9 @@ public class PickMediaActivity extends Activity {
             } else if ("-o".equals(t) || "-or".equals(t) || "-a".equals(t)
                     || "-and".equals(t) || "-print".equals(t) || "-print0".equals(t)) {
                 /* 逻辑连接和打印项，结果一样 */
-            } else if (!t.startsWith("-") && c.globs.isEmpty()) {
-                c.globs.add(t);               /* 裸写 *.mp3 也认 */
+            } else if (!t.startsWith("-") && c.globs.isEmpty()
+                    && (t.indexOf('*') >= 0 || t.indexOf('.') >= 0)) {
+                c.globs.add(t);               /* 裸写 *.mp3 / mp3 这种才当通配符 */
                 c.icase.add(false);
             } else {
                 return null;

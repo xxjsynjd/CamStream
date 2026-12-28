@@ -483,9 +483,11 @@ public final class L {
         M.put("cmdEmpty", new String[]{"先敲个命令，比如 add audio Music","Type a command first, e.g. add audio Music",null,null,null,null,null,null});
         M.put("pickCmdPh", new String[]{"/ 搜本层　: 跑命令（回车执行）","/ filter here   : run a command (Enter)",null,null,null,null,null,null});
         M.put("pickCmdHint", new String[]{
-                "例：/mp3 只留本层名字带 mp3 的；:find -name \"*.mp3\" -exec add {} \\; 从当前目录往下递归全挑出来。认 -name / -iname / -maxdepth / -type f / -o。要真 find 就写 :gnu find …（随包的 GNU find，本机直接跑）。",
+                "例：/mp3 只留本层名字带 mp3 的；:find -name \"*.mp3\" -exec add {} \\; 从当前目录往下递归全挑出来。认 -name / -iname / -maxdepth / -type f / -o。要真 find 就写 :gnu find …（随包的 GNU find，本机直接跑）。另有 :cd / :pwd / :ls / :help。",
                 "e.g. /mp3 keeps files here whose name contains mp3; :find -name \"*.mp3\" -exec add {} \\; walks everything below and picks them all. Supports -name / -iname / -maxdepth / -type f / -o. For real find use :gnu find … (the bundled GNU find, run locally).",
                 null,null,null,null,null,null});
+        M.put("pickLsHint", new String[]{"这个页面本来就在列当前目录；要看别的目录用 :cd 路径","This page already lists the current folder; use :cd <path> to go elsewhere",null,null,null,null,null,null});
+        M.put("pickAddHint", new String[]{"add / scan 在播放列表页的命令弹窗里用；这里只用 :gnu 和 :find 挑文件","add / scan live in the playlist command bar; here use :gnu or :find to pick files",null,null,null,null,null,null});
         M.put("pickCmdRunning", new String[]{"正在搜索…","Searching…",null,null,null,null,null,null});
         M.put("pickCmdFound", new String[]{"匹配 %1$d 个文件，已全部勾上","%1$d files matched, all selected",null,null,null,null,null,null});
         M.put("pickCmdTooMany", new String[]{"匹配 %1$d 个（到上限了，再用 -maxdepth 缩范围）","%1$d matched (hit the cap — narrow it with -maxdepth)",null,null,null,null,null,null});
