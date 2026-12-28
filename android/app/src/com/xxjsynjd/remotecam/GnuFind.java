@@ -61,7 +61,14 @@ final class GnuFind {
         }
         List<String> cmd = new ArrayList<String>();
         cmd.add(p);
-        cmd.addAll(splitArgs(args == null ? "" : args));
+        List<String> av = splitArgs(args == null ? "" : args);
+        /* 允许照 Termux 的习惯写成 "find -name …" / "gnu find …"：真 find 不接受把
+           find 当搜索起点，所以开头那个 find / gnu 词在这儿剥掉 */
+        while (!av.isEmpty()
+                && ("find".equalsIgnoreCase(av.get(0)) || "gnu".equalsIgnoreCase(av.get(0)))) {
+            av.remove(0);
+        }
+        cmd.addAll(av);
         if (cmd.size() == 1) {
             if (why != null) why.append("gnu 后面要跟参数，例如 gnu find . -name \"*.mp3\" -print");
             return null;
