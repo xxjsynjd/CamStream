@@ -532,7 +532,51 @@ public final class Updater {
     private static File PENDING;
 
     private static void download(final Activity act, final String url, final String name) {
-        Toast.makeText(act, L.t("downloading"), Toast.LENGTH_SHORT).show();
+        final java.util.concurrent.atomic.AtomicBoolean cancelled =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
+        final java.util.concurrent.atomic.AtomicReference<HttpURLConnection> connRef =
+                new java.util.concurrent.atomic.AtomicReference<HttpURLConnection>();
+
+        /* 应用内进度框。
+         * 以前进度只出现在通知栏那条，通知被折叠/没权限时，界面就是一片静默——
+         * 用户根本分不出是在下载还是卡住了。这里给自绘面板 + 百分比 + 速度，
+         * 顺带能取消（取消就是断开连接，.part 会被清掉）。 */
+        final float dp = act.getResources().getDisplayMetrics().density;
+        final TextView info = new TextView(act);
+        info.setTextColor(android.graphics.Color.parseColor("#B4B4B4"));
+        info.setTextSize(13);
+        info.setText("0% · 0 KB");
+        info.setPadding(0, (int) (dp * 10), 0, 0);
+
+        final android.widget.ProgressBar bar =
+                new android.widget.ProgressBar(act, null, android.R.attr.progressBarStyleHorizontal);
+        bar.setMax(100);
+        try {
+            bar.setProgressTintList(android.content.res.ColorStateList.valueOf(PanelKit.PRIMARY));
+        } catch (Throwable ignored) {
+        }
+
+        LinearLayout box = new LinearLayout(act);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.addView(bar, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, (int) (dp * 6)));
+        box.addView(info);
+
+        final ObsDialog dlg = new ObsDialog(act)
+                .setTitle(L.t("downloading"))
+                .setView(box)
+                .setCancelable(false)
+                .setNegativeButton(L.t("cancel"), new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int w) {
+                        cancelled.set(true);
+                        HttpURLConnection c = connRef.get();
+                        if (c != null) {
+                            try { c.disconnect(); } catch (Throwable ignored) {}
+                        }
+                    }
+                });
+        dlg.show();
+
         final Handler ui = new Handler(Looper.getMainLooper());
         new Thread(new Runnable() {
             public void run() {
@@ -542,31 +586,52 @@ public final class Updater {
                 HttpURLConnection c = null;
                 try {
                     c = (HttpURLConnection) new URL(url).openConnection();
+                    connRef.set(c);
                     c.setConnectTimeout(10000);
                     c.setReadTimeout(30000);
                     c.setInstanceFollowRedirects(true);
                     c.setRequestProperty("User-Agent", "CameraStreamingService");
                     int code = c.getResponseCode();
                     if (code != 200) throw new Exception("HTTP " + code);
-                    int total = c.getContentLength();
+                    final int total = c.getContentLength();
                     java.io.InputStream in = c.getInputStream();
                     java.io.FileOutputStream fo = new java.io.FileOutputStream(part);
                     byte[] buf = new byte[64 * 1024];
-                    long got = 0;
+                    long got = 0, t0 = System.nanoTime(), lastUi = 0;
                     int n, lastPct = -1;
                     while ((n = in.read(buf)) > 0) {
+                        if (cancelled.get()) throw new Exception("cancelled");
                         fo.write(buf, 0, n);
                         got += n;
-                        if (total > 0) {
-                            int pct = (int) (got * 100 / total);
-                            if (pct / 5 != lastPct / 5) {
-                                lastPct = pct;
-                                Updater.notify(act, pct);
-                            }
+                        long now = System.nanoTime();
+                        if (now - lastUi > 120_000_000L) {
+                            lastUi = now;
+                            final long g = got;
+                            final double secs = (now - t0) / 1e9;
+                            final double mbps = secs > 0.1 ? (g / 1048576.0) / secs : 0;
+                            final int pct = total > 0 ? (int) Math.min(100, g * 100 / total)
+                                                      : (int) ((now - t0) / 1e9 * 10) % 100;
+                            if (total > 0) lastPct = pct;
+                            ui.post(new Runnable() {
+                                public void run() {
+                                    if (total > 0) {
+                                        bar.setIndeterminate(false);
+                                        bar.setProgress(pct);
+                                        info.setText(pct + "% · "
+                                                + mb(g) + " / " + mb(total) + " · "
+                                                + String.format("%.1f MB/s", mbps));
+                                    } else {
+                                        bar.setIndeterminate(true);
+                                        info.setText(mb(g) + " · " + String.format("%.1f MB/s", mbps));
+                                    }
+                                }
+                            });
+                            Updater.notify(act, total > 0 ? pct : 0);
                         }
                     }
                     fo.close();
                     in.close();
+                    if (cancelled.get()) throw new Exception("cancelled");
                     if (out.exists() && !out.delete()) throw new Exception("cannot replace " + name);
                     if (!part.renameTo(out)) throw new Exception("rename failed");
                     Updater.notify(act, -1);
@@ -586,15 +651,25 @@ public final class Updater {
                     final File apk = out;
                     ui.post(new Runnable() {
                         public void run() {
+                            dlg.dismiss();
                             install(act, apk);
                         }
                     });
                 } catch (final Exception e) {
                     Updater.notify(act, -1);
+                    if (!cancelled.get()) {
+                        try { part.delete(); } catch (Throwable ignored) {}
+                    }
+                    final boolean canc = cancelled.get();
                     ui.post(new Runnable() {
                         public void run() {
-                            Toast.makeText(act, L.t("dlFailPrefix") + msg(e),
-                                    Toast.LENGTH_LONG).show();
+                            dlg.dismiss();
+                            if (canc) {
+                                Toast.makeText(act, L.t("cancel"), Toast.LENGTH_SHORT).show();
+                            } else {
+                                Toast.makeText(act, L.t("dlFailPrefix") + msg(e),
+                                        Toast.LENGTH_LONG).show();
+                            }
                         }
                     });
                 } finally {
@@ -602,6 +677,12 @@ public final class Updater {
                 }
             }
         }).start();
+    }
+
+    /** 1024 进制的人类可读大小 */
+    private static String mb(long b) {
+        if (b >= 1048576) return String.format("%.1f MB", b / 1048576.0);
+        return String.format("%.0f KB", b / 1024.0);
     }
 
     /** 下载进度通知：pct < 0 表示收掉 */
