@@ -60,6 +60,26 @@ public final class Updater {
     private static final String GITEE_DL =
             "https://gitee.com/xxjsynjd01/camstream/releases/download/%s/CameraStreamingService-%s.apk";
 
+    /**
+     * GitHub 的发行版资产落在 release-assets.githubusercontent.com，国内多数网络拉不动，
+     * 直接下就是「下载失败」。这几个前缀能把同一个资产转成国内可达的地址，
+     * 按顺序试，前面的通就停。
+     */
+    private static final String[] GH_MIRROR = {
+            "https://ghproxy.net/",
+            "https://gh-proxy.com/",
+    };
+
+    /** 把 GitHub 资产地址展开成一串候选：镜像优先，原始地址放最后兜底 */
+    private static List<String> urlChain(String u) {
+        List<String> l = new ArrayList<String>();
+        if (u != null && u.startsWith("https://github.com/") && u.indexOf("/releases/download/") > 0) {
+            for (int i = 0; i < GH_MIRROR.length; i++) l.add(GH_MIRROR[i] + u);
+        }
+        l.add(u);
+        return l;
+    }
+
     private static final String REPO_URL = "https://github.com/xxjsynjd/CamStream";
 
     /** 下载镜像偏好：智能选择开关 + 手选的源名 */
@@ -133,7 +153,7 @@ public final class Updater {
                         Object[] w = viaWeb();
                         gh.tag = (String) w[0];
                         gh.apk = (String) w[1];
-                        gh.apkName = "CameraStreamingService.apk";
+                        gh.apkName = "CameraStreamingService-" + ver(gh.tag) + ".apk";
                         gh.html = REPO_URL + "/releases/tag/" + gh.tag;
                         gh.err = null;
                         ok.add(0, gh);
@@ -149,7 +169,7 @@ public final class Updater {
                         best.src = "GitHub";
                         best.tag = (String) w[0];
                         best.apk = (String) w[1];
-                        best.apkName = "CameraStreamingService.apk";
+                        best.apkName = "CameraStreamingService-" + ver(best.tag) + ".apk";
                         best.html = REPO_URL + "/releases/tag/" + best.tag;
                         Rel g0 = all.get(0);
                         g0.tag = best.tag;
@@ -162,7 +182,8 @@ public final class Updater {
                     }
                 } else {
                     for (Rel r : ok) {
-                        if (best == null || cmp(r.tag, best.tag) > 0) best = r;
+                        if (best == null || cmp(r.tag, best.tag) > 0
+                                || (cmp(r.tag, best.tag) == 0 && rank(r) < rank(best))) best = r;
                     }
                 }
                 if (best == null || best.tag == null || best.tag.length() == 0) {
@@ -180,7 +201,10 @@ public final class Updater {
                     }
                     if (best.apk == null) {
                         String v = ver(best.tag);
-                        best.apk = String.format(GITEE_DL, best.tag, v);
+                        /* 资产名是「CameraStreamingService-<版本>.apk」，拼错了就是 404，
+                           所以这里跟 tag 的版本号对齐（下载时还会自动换成国内镜像地址） */
+                        best.apk = REPO_URL + "/releases/download/" + best.tag
+                                + "/CameraStreamingService-" + v + ".apk";
                         best.apkName = "CameraStreamingService-" + v + ".apk";
                     }
                     if (best.html == null || best.html.length() == 0) {
@@ -215,6 +239,18 @@ public final class Updater {
                 });
             }
         }).start();
+    }
+
+    /**
+     * 取源优先级：国内直连的先上，GitHub 放最后——它的资产域名在国内基本拉不动。
+     * 只有同版本时才拿来比，版本更高的源照样优先。
+     */
+    private static int rank(Rel r) {
+        if (r == null) return 9;
+        if ("极狐GitLab".equals(r.src)) return 0;
+        if ("Gitee".equals(r.src)) return 1;
+        if ("AtomGit".equals(r.src)) return 2;
+        return 3;
     }
 
     /** 四源各自的状态，一行一个；没查通的写明原因，别让它悄悄消失 */
@@ -373,7 +409,7 @@ public final class Updater {
         if (i > 0) tag = java.net.URLDecoder.decode(u.substring(i + 5), "UTF-8");
         if (tag.length() == 0) throw new Exception("no tag in " + u);
         return new Object[]{tag,
-                REPO_URL + "/releases/latest/download/CameraStreamingService.apk"};
+                REPO_URL + "/releases/download/" + tag + "/CameraStreamingService-" + ver(tag) + ".apk"};
     }
 
     private static void showNew(final Activity act, String cur, final String tag,
@@ -580,6 +616,52 @@ public final class Updater {
         final Handler ui = new Handler(Looper.getMainLooper());
         new Thread(new Runnable() {
             public void run() {
+                /* GitHub 资产在国内常拉不动：按镜像 → 原始地址顺序试，哪个通就用哪个 */
+                final List<String> chain = urlChain(url);
+                Exception last = null;
+                for (int a = 0; a < chain.size(); a++) {
+                    if (cancelled.get()) break;
+                    final int step = a;
+                    final int total = chain.size();
+                    if (a > 0) {
+                        ui.post(new Runnable() {
+                            public void run() {
+                                bar.setIndeterminate(true);
+                                info.setText(L.t("mirrorTry") + (step + 1) + "/" + total);
+                            }
+                        });
+                    }
+                    try {
+                        fetch(act, chain.get(a), name, cancelled, connRef, ui, bar, info, dlg);
+                        return;                                   /* 下完了，直接收工 */
+                    } catch (Exception e) {
+                        if (cancelled.get()) return;
+                        last = e;
+                    }
+                }
+                Updater.notify(act, -1);
+                final Exception fe = last;
+                final boolean canc = cancelled.get();
+                ui.post(new Runnable() {
+                    public void run() {
+                        dlg.dismiss();
+                        if (canc) {
+                            Toast.makeText(act, L.t("cancel"), Toast.LENGTH_SHORT).show();
+                        } else {
+                            Toast.makeText(act, L.t("dlFailPrefix") + msg(fe), Toast.LENGTH_LONG).show();
+                        }
+                    }
+                });
+            }
+        }).start();
+    }
+
+    /** 拉一个候选地址；成功就改好名并拉起安装器，失败抛异常让上层换下一个镜像 */
+    private static void fetch(final Activity act, final String url, final String name,
+                              final java.util.concurrent.atomic.AtomicBoolean cancelled,
+                              final java.util.concurrent.atomic.AtomicReference<HttpURLConnection> connRef,
+                              final Handler ui, final android.widget.ProgressBar bar,
+                              final TextView info, final ObsDialog dlg) throws Exception {
                 File dir = ApkProvider.dir(act);
                 File out = new File(dir, name);
                 File part = new File(dir, name + ".part");
@@ -592,7 +674,7 @@ public final class Updater {
                     c.setInstanceFollowRedirects(true);
                     c.setRequestProperty("User-Agent", "CameraStreamingService");
                     int code = c.getResponseCode();
-                    if (code != 200) throw new Exception("HTTP " + code);
+                    if (code != 200 && code != 206) throw new Exception("HTTP " + code);
                     final int total = c.getContentLength();
                     java.io.InputStream in = c.getInputStream();
                     java.io.FileOutputStream fo = new java.io.FileOutputStream(part);
@@ -632,6 +714,7 @@ public final class Updater {
                     fo.close();
                     in.close();
                     if (cancelled.get()) throw new Exception("cancelled");
+                    if (got <= 0) throw new Exception("空响应");
                     if (out.exists() && !out.delete()) throw new Exception("cannot replace " + name);
                     if (!part.renameTo(out)) throw new Exception("rename failed");
                     Updater.notify(act, -1);
@@ -655,28 +738,16 @@ public final class Updater {
                             install(act, apk);
                         }
                     });
-                } catch (final Exception e) {
+                } catch (Exception e) {
                     Updater.notify(act, -1);
                     if (!cancelled.get()) {
                         try { part.delete(); } catch (Throwable ignored) {}
                     }
-                    final boolean canc = cancelled.get();
-                    ui.post(new Runnable() {
-                        public void run() {
-                            dlg.dismiss();
-                            if (canc) {
-                                Toast.makeText(act, L.t("cancel"), Toast.LENGTH_SHORT).show();
-                            } else {
-                                Toast.makeText(act, L.t("dlFailPrefix") + msg(e),
-                                        Toast.LENGTH_LONG).show();
-                            }
-                        }
-                    });
+                    throw e;
                 } finally {
                     if (c != null) c.disconnect();
+                    connRef.set(null);
                 }
-            }
-        }).start();
     }
 
     /** 1024 进制的人类可读大小 */
