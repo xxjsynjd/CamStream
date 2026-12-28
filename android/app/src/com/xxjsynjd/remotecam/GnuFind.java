@@ -68,6 +68,9 @@ final class GnuFind {
                 && ("find".equalsIgnoreCase(av.get(0)) || "gnu".equalsIgnoreCase(av.get(0)))) {
             av.remove(0);
         }
+        /* 真 find 必须有搜索起点：只写 -name … 会报 "paths must precede expression"，
+           照 find 的老习惯不写起点就是当前目录，这里补一个 . */
+        if (av.isEmpty() || av.get(0).startsWith("-")) av.add(0, ".");
         cmd.addAll(av);
         if (cmd.size() == 1) {
             if (why != null) why.append("gnu 后面要跟参数，例如 gnu find . -name \"*.mp3\" -print");
