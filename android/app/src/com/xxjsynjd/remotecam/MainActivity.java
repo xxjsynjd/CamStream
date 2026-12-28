@@ -4726,8 +4726,9 @@ public class MainActivity extends Activity {
         try {
             Intent it = new Intent(this, PickMediaActivity.class);
             it.putExtra(PickMediaActivity.EXT_MODE, song ? "song" : "folder");
-            String start = player != null && player.dirValue().length() > 0
-                    ? player.dirValue() : cfg.playerDir();
+            /* 起点跟命令弹窗的 pwd 走：cd 到哪个目录，追加音频就从哪个目录开 */
+            String start = cmdCwdNow();
+            if (!new java.io.File(start).isDirectory()) start = mediaDirNow();
             it.putExtra(PickMediaActivity.EXT_START, start);
             startActivityForResult(it, song ? REQ_PICK_SONG : REQ_PICK_DIR);
         } catch (Throwable t) {
@@ -4815,16 +4816,19 @@ public class MainActivity extends Activity {
     private String cmdCwd = "";        /* 命令弹窗的当前目录，跟 Termux 的 pwd 一个意思 */
     private String cmdPrev = "";       /* cd - 回上一个用的 */
 
-    /** 当前目录：没设过就用曲库目录；设过但已经不在了就退回曲库目录 */
+    /** 当前目录：没设过就用曲库目录；设过但已经不在了就退回曲库目录。
+        追加本地音频页面的当前目录就是同一个 key（acl/cmd_cwd），那边点进点出目录这里跟着变 */
     private String cmdCwdNow() {
-        if (cmdCwd.length() > 0) return cmdCwd;
         String s = null;
         try {
             s = getSharedPreferences("acl", MODE_PRIVATE).getString("cmd_cwd", "");
         } catch (Throwable ignored) { }
-        if (s == null || s.length() == 0) s = mediaDirNow();
-        if (!new java.io.File(s).isDirectory()) s = mediaDirNow();
-        cmdCwd = s;
+        if (s != null && s.length() > 0 && new java.io.File(s).isDirectory()) {
+            cmdCwd = s;
+            return s;
+        }
+        if (cmdCwd.length() > 0 && new java.io.File(cmdCwd).isDirectory()) return cmdCwd;
+        cmdCwd = mediaDirNow();
         return cmdCwd;
     }
 

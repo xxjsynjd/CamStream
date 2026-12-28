@@ -79,11 +79,15 @@ public class PickMediaActivity extends Activity {
         Secure.apply(this);
         mode = getIntent() == null ? "song" : getIntent().getStringExtra(EXT_MODE);
         if (!"folder".equals(mode)) mode = "song";
+        /* 当前目录和命令弹窗的 pwd 共用一份（acl/cmd_cwd）：命令里 cd 到哪儿这里就从哪儿开，
+           这里点进、点上一级出去，命令里 pwd 也跟着变。以前两边各记各的，看着像两个目录 */
         String st = getIntent() == null ? null : getIntent().getStringExtra(EXT_START);
+        if (st == null || st.length() == 0) st = acl().getString("cmd_cwd", "");
         dir = new File(st != null && st.length() > 0 ? st : "/sdcard");
         if (!dir.isDirectory()) dir = new File("/sdcard");
         if (!dir.isDirectory()) dir = new File("/sdcard/Music");
         if (!dir.isDirectory()) dir = new File("/");
+        shareCwd();
         DiagLog.log("打开媒体选择器（" + mode + "）起始 " + dir.getAbsolutePath());
 
         LinearLayout root = new LinearLayout(this);
@@ -198,6 +202,7 @@ public class PickMediaActivity extends Activity {
                     hitRows = null;
                     if (cmdBox != null) cmdBox.setText("");
                     dir = f;
+                    shareCwd();
                     loadDir();
                     return;
                 }
@@ -403,6 +408,17 @@ public class PickMediaActivity extends Activity {
     }
 
     /* ---------------- 目录浏览 / 过滤 ---------------- */
+
+    private android.content.SharedPreferences acl() {
+        return getSharedPreferences("acl", MODE_PRIVATE);
+    }
+
+    /** 把这里的当前目录交给命令弹窗的 pwd：两边同一个 key，谁动了另一头都看得见 */
+    private void shareCwd() {
+        try {
+            acl().edit().putString("cmd_cwd", dir.getAbsolutePath()).apply();
+        } catch (Throwable ignored) { }
+    }
 
     private void loadDir() {
         hitRows = null;
