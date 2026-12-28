@@ -69,17 +69,22 @@ public final class CmdBar {
     public static Cmd parse(String line) {
         Cmd c = new Cmd();
         if (line == null) { c.error = "空命令"; return c; }
-        /* gnu 先分流：:gnu find -name "*.mp3" -print 这种整串交给真正的 GNU find */
-        if (looksLikeGnu(line)) {
+        /* 两边的提示都写成 ":gnu …"，冒号只是「这是命令」的标记，解析时统一剥掉，
+           否则 ":gnu find -name …" 会因为带 -name 被下面的 find 分流吃掉，变成搜索 */
+        String raw = line.trim();
+        if (raw.startsWith(":")) raw = raw.substring(1).trim();
+        if (raw.length() == 0) { c.error = "空命令"; return c; }
+
+        /* gnu 先分流：gnu find -name "*.mp3" -print 整串交给真正的 GNU find */
+        if (looksLikeGnu(raw)) {
             c.name = "gnu";
-            String t = line.trim();
-            c.arg = t.length() > 3 ? t.substring(3).trim() : "";
+            c.arg = raw.length() > 3 ? raw.substring(3).trim() : "";
             if (c.arg.length() == 0) c.error = "gnu 后面要跟参数，例如 gnu find . -name \"*.mp3\" -print";
             return c;
         }
-        /* find 那套写法（-name "*.mp3" -exec add {} \;）先在这里分流，其余走 add/scan 语法 */
-        if (looksLikeFind(line)) return parseFind(line);
-        String[] tk = line.trim().split("\\s+");
+        /* find 那套写法（-name "*.mp3" -exec add {} \;）再分流，其余走 add/scan 语法 */
+        if (looksLikeFind(raw)) return parseFind(raw);
+        String[] tk = raw.split("\\s+");
         if (tk.length == 0 || tk[0].length() == 0) { c.error = "空命令"; return c; }
 
         String head = tk[0].toLowerCase(Locale.ROOT);
@@ -400,7 +405,10 @@ public final class CmdBar {
                 + "add audio Music -d 3     递归层数（默认 8 层）\n"
                 + "add audio Music --flat   只看这一层，不进子目录\n"
                 + "find -name \"*.mp3\"       也行：Termux 那条 find 的写法，-exec add {} \\; 可以照抄\n"
-                + "find -name \"*.mp3\" -o -name \"*.flac\" -maxdepth 3\n"
+                + "find -name \"*.mp3\" -o -name \"*.flac\" -maxdepth 3\n\n"
+                + "gnu find -name \"*.mp3\" -print   跑随包的真 GNU find（参数原样透传，\n"
+                + "gnu find . -newermt \"2025-12-01\"  -newermt / -size / -regex 这些都认）\n"
+                + "  写 :gnu … 也一样，前面的冒号会被忽略\n"
                 + "help                     看这段\n\n"
                 + "一次最多收 " + MAX_FILES + " 个文件；同名的重复项会按你选的处理。";
     }
