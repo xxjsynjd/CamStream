@@ -564,6 +564,8 @@ public class MainActivity extends Activity {
         plBox.addView(plDropLine, new android.widget.FrameLayout.LayoutParams(
                 android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
                 Math.max(2, (int) (tdp * 2f))));
+        /* 只在创建时提到最上层一次；拖动过程中不再动它，免得每帧重排整个列表 */
+        plDropLine.bringToFront();
         listPage.addView(plBox, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
         /* —— 底部这一排：只留图标，文字全部去掉（图标含义放在长按提示里） —— */
@@ -3965,22 +3967,36 @@ public class MainActivity extends Activity {
         int[] bots = new int[kids];
         for (int k = 0; k < kids; k++) {
             View ch = playList.getChildAt(k);
-            tops[k] = ch == null ? 0 : ch.getTop();
-            bots[k] = ch == null ? 0 : ch.getBottom();
+            /* 取不到 view 时退化成一条零高边界、接在上一行下沿。
+               不能塞 0——塞 0 会让它跑到列表最顶上，插位直接跳回第一行 */
+            if (ch == null) {
+                tops[k] = k > 0 ? bots[k - 1] : 0;
+                bots[k] = tops[k];
+            } else {
+                tops[k] = ch.getTop();
+                bots[k] = ch.getBottom();
+            }
         }
         float[] aim = DropAim.aim(y, tops, bots);
         int insert = (int) aim[0];
         float edge = aim[1];
-        plDropInsert = insert;
-        if (plDropLine != null && plDropLine.getLayoutParams() != null) {
-            int h = plDropLine.getLayoutParams().height;
-            android.widget.FrameLayout.LayoutParams lp =
-                    (android.widget.FrameLayout.LayoutParams) plDropLine.getLayoutParams();
-            lp.topMargin = Math.round(edge - h / 2f);
-            plDropLine.setLayoutParams(lp);
+        if (plDropLine != null) {
+            int h = plDropLine.getLayoutParams() == null
+                    ? Math.max(2, (int) (tdp * 2f))
+                    : plDropLine.getLayoutParams().height;
+            /* 滞回：白线已经在一条边界上时，新算出来的边界离它不到 6dp 就不动，
+               免得行边界差一两像素就把插位带偏一行 */
+            if (plDropInsert >= 0 && plDropLine.getVisibility() == View.VISIBLE) {
+                float cur = plDropLine.getTranslationY() + h / 2f;
+                if (Math.abs(edge - cur) < tdp * 6f) return plDropInsert;
+            }
+            /* 只用 translationY 平移：不碰 LayoutParams、不调 bringToFront。
+               那两样每帧都会 requestLayout，把 ListView 反复重排，
+               行边界跟着抖，插位就在这一抖里算偏了 */
+            plDropLine.setTranslationY(edge - h / 2f);
             plDropLine.setVisibility(View.VISIBLE);
-            plDropLine.bringToFront();
         }
+        plDropInsert = insert;
         return insert;
     }
 
