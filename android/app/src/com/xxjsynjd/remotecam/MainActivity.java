@@ -6249,12 +6249,12 @@ public class MainActivity extends Activity {
                                                    android.view.ViewGroup parent) {
             LinearLayout row;
             LinearLayout box;
-            android.widget.CheckBox ck;
+            android.widget.ImageView ck;
             TextView tv;
             TextView sub;
             if (conv instanceof LinearLayout && ((LinearLayout) conv).getChildCount() == 2) {
                 row = (LinearLayout) conv;
-                ck = (android.widget.CheckBox) row.getChildAt(0);
+                ck = (android.widget.ImageView) row.getChildAt(0);
                 box = (LinearLayout) row.getChildAt(1);
                 tv = (TextView) box.getChildAt(0);
                 sub = (TextView) box.getChildAt(1);
@@ -6267,7 +6267,10 @@ public class MainActivity extends Activity {
                 row.setMinimumHeight((int) (MainActivity.this.getResources()
                         .getDisplayMetrics().density * 46));
 
-                ck = new android.widget.CheckBox(MainActivity.this);
+                /* 勾选框照 OBS 主题自绘：空心灰框 + 同色对勾（Mark），不用系统 CheckBox
+                   那种 Material 方块；26dp 的小图标外面留 30dp 的点击区 */
+                ck = new android.widget.ImageView(MainActivity.this);
+                ck.setScaleType(android.widget.ImageView.ScaleType.CENTER);
                 ck.setClickable(true);
                 ck.setFocusable(false);
                 LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
@@ -6335,16 +6338,20 @@ public class MainActivity extends Activity {
             float d = row.getResources().getDisplayMetrics().density;
             row.setBackground(PanelKit.itemBg(on, d, PanelKit.GREY6));
 
-            ck.setOnCheckedChangeListener(null);
-            ck.setChecked(plChecked.contains(real));
+            final boolean checked = plChecked.contains(Integer.valueOf(real));
+            ck.setImageDrawable(new Mark(checked, d));
             ck.setTag(Integer.valueOf(real));
-            ck.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
-                @Override public void onCheckedChanged(android.widget.CompoundButton b, boolean on) {
-                    Object t = b.getTag();
+            ck.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    Object t = v.getTag();
                     if (!(t instanceof Integer)) return;
                     int r = ((Integer) t).intValue();
-                    if (on) plChecked.add(Integer.valueOf(r));
-                    else plChecked.remove(Integer.valueOf(r));
+                    if (plChecked.contains(Integer.valueOf(r))) plChecked.remove(Integer.valueOf(r));
+                    else plChecked.add(Integer.valueOf(r));
+                    /* 点完就地换图，不用等整表刷新 */
+                    ((android.widget.ImageView) v).setImageDrawable(
+                            new Mark(plChecked.contains(Integer.valueOf(r)),
+                                    v.getResources().getDisplayMetrics().density));
                 }
             });
             /* 勾选框本身可点，会把 ListView 的长按吞掉：按住它也算长按拖行 */
