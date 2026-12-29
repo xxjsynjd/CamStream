@@ -148,9 +148,9 @@ public class SceneCanvas extends View {
      * 打开：画幅钉死在 (0,0)-(1,1)，源可以出框，框外不输出。
      */
     public void frameRect(RectF out) {
-        /* 开和关用的是同一个画幅：开启只是把框冻住（不随对象撑大），
-           大小还是开之前的状态，不是重置成输入尺寸 */
-        if (hasFrame) { out.set(frm); return; }
+        /* 开：框冻结在打开这个模式之前那一刻的状态，拖什么都不动
+           关：框就贴着所有内容（内容包围盒），拖到哪框跟到哪 */
+        if (freeMove && hasFrame) { out.set(frm); return; }
         /* 没有记录过画幅：就先按内容包围盒起一个 */
         float l = Float.MAX_VALUE, t = Float.MAX_VALUE, r = -Float.MAX_VALUE, b = -Float.MAX_VALUE;
         for (Layer ly : layers) {
@@ -229,6 +229,13 @@ public class SceneCanvas extends View {
 
     /** 「不限定视频模式」：开了就能把源拖出画幅 */
     public void setFreeMove(boolean on) {
+        if (on) {
+            /* 开之前先把当前那个框拍下来，开了就用这一份，谁也别想动它 */
+            frameRect(vFrame);
+            frm.set(vFrame);
+            hasFrame = true;
+            if (frameCb != null) frameCb.onFrame(frm.left, frm.top, frm.right, frm.bottom);
+        }
         freeMove = on;
         invalidate();
     }
@@ -527,7 +534,6 @@ public class SceneCanvas extends View {
                     ny = clamp(ny, -LIMIT, LIMIT);
                     ly.x = nx;
                     ly.y = ny;
-                    growTo(ly);
                 } else if (mod == MOD_CROP) {
                     /* 裁剪：框变小→源窗口等比变小，像素密度不变，所以"裁"不会把画面缩掉 */
                     float nw = clamp(startW + dx, 0.02f, 4f);
@@ -556,7 +562,6 @@ public class SceneCanvas extends View {
                     ly.w = w;
                     ly.h = clamp(w * ratio0, Math.max(0.02f, dp * 10 / pxY()), 4f);
                 }
-                growTo(ly);
                 if (cb != null) cb.onRect(sel, ly);
                 keepVisible(px, py);
                 invalidate();

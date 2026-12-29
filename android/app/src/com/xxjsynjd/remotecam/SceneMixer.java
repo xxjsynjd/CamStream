@@ -173,13 +173,13 @@ public class SceneMixer {
      *  - edge 按图层右边缘/下边缘：把画布收到内容实际占用的那点范围，右边和下边的黑边不要
      */
     /* 画幅在场景坐标里的范围：不限定视频模式=钉死 (0,0)-(1,1)；
-       关闭时画幅跟着源走，取所有可见源的包围盒 */
+       开关两态：关=实时包围盒，开=冻结快照 */
     private float fx0 = 0f, fy0 = 0f, fx1 = 1f, fy1 = 1f;
 
     private void applyFrame(PlaylistStore.Scene sc) {
-        /* 开和关都按存下来的画幅出图：开启=框冻结（不随源撑大），关闭=源越界时会被撑大 */
-        /* 关闭态：画幅是场景里存的那一个 —— 编辑器里框不动，只有源越界时才被撑大 */
-        try {
+        /* 开：用冻结下来的画幅（打开开关那一刻存的），拖什么都不变
+           关：实时取所有可见源的包围盒 */
+        if (new Config(ctx).freeMove()) try {
             PlaylistStore ps = PlaylistStore.get(ctx);
             String a = ps.srcProp(col, sc.name, "@frame", "x0", null);
             if (a != null) {
