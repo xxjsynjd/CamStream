@@ -37,6 +37,7 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
     private TextView hint;
     private TextView opLabel;
     private TextView eyeBtn;
+    private TextView modeTip;
 
     private final List<SceneCanvas.Layer> layers = new ArrayList<SceneCanvas.Layer>();
     private int sel = 0;
@@ -88,6 +89,43 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
         } catch (Throwable t) {
             DiagLog.log("编辑器底图解码失败：" + t);
         }
+    }
+
+    /* ---------------- 音量键当修饰键 ---------------- */
+
+    @Override public boolean onKeyDown(int code, android.view.KeyEvent e) {
+        if (code == android.view.KeyEvent.KEYCODE_VOLUME_UP) {
+            canvas.setModifier(SceneCanvas.MOD_FREE);
+            if (modeTip != null) modeTip.setText("拖柄：自由缩放（不等比）");
+            toastOnce("上键按住：拖手柄 = 自由缩放（不等比）");
+            return true;
+        }
+        if (code == android.view.KeyEvent.KEYCODE_VOLUME_DOWN) {
+            canvas.setModifier(SceneCanvas.MOD_CROP);
+            if (modeTip != null) modeTip.setText("拖柄：裁剪画面（内容不缩放，框变小=裁掉）");
+            toastOnce("下键按住：拖手柄 = 裁剪画面（内容不缩放）");
+            return true;
+        }
+        return super.onKeyDown(code, e);
+    }
+
+    @Override public boolean onKeyUp(int code, android.view.KeyEvent e) {
+        if (code == android.view.KeyEvent.KEYCODE_VOLUME_UP
+                || code == android.view.KeyEvent.KEYCODE_VOLUME_DOWN) {
+            canvas.setModifier(SceneCanvas.MOD_ASPECT);
+            if (modeTip != null) modeTip.setText("拖柄：等比缩放　（按住音量+ = 自由缩放，音量− = 裁剪）");
+            lastTip = 0;
+            return true;
+        }
+        return super.onKeyUp(code, e);
+    }
+
+    private long lastTip;
+    private void toastOnce(String t) {
+        long now = System.currentTimeMillis();
+        if (now - lastTip < 800) return;
+        lastTip = now;
+        Toast.makeText(this, t, Toast.LENGTH_SHORT).show();
     }
 
     /* ---------------- 界面 ---------------- */
@@ -142,6 +180,13 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
         chipBar.setPadding(dp(8), dp(6), dp(8), dp(6));
         hs.addView(chipBar);
         root.addView(hs);
+
+        modeTip = new TextView(this);
+        modeTip.setText("拖柄：等比缩放　（按住音量+ = 自由缩放，音量− = 裁剪）");
+        modeTip.setTextSize(11);
+        modeTip.setTextColor(Color.parseColor("#7D8590"));
+        modeTip.setPadding(dp(10), 0, dp(10), dp(4));
+        root.addView(modeTip);
 
         LinearLayout r1 = row();
         eyeBtn = btn("眼睛", new View.OnClickListener() {
@@ -245,6 +290,7 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
             ly.w = pf(ps.srcProp(col, sceneName, inst, "w", "1"));
             ly.h = pf(ps.srcProp(col, sceneName, inst, "h", "1"));
             ly.op = (int) pf(ps.srcProp(col, sceneName, inst, "op", "100"));
+            ly.crop = "1".equals(ps.srcProp(col, sceneName, inst, "crop", "0"));
             if (ly.w <= 0.01f) ly.w = 1f;
             if (ly.h <= 0.01f) ly.h = 1f;
             layers.add(ly);
@@ -283,7 +329,7 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
             final int idx = i;
             SceneCanvas.Layer ly = layers.get(i);
             TextView c = new TextView(this);
-            c.setText((i + 1) + "  " + ly.label + "  "
+            c.setText((i + 1) + (ly.crop ? "✂ " : "  ") + ly.label + "  "
                     + Math.round(ly.w * 100) + "%×" + Math.round(ly.h * 100) + "%");
             c.setTextSize(12);
             c.setPadding(dp(10), dp(6), dp(10), dp(6));
@@ -402,6 +448,11 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
         ps.setSrcProp(col, sceneName, ly.inst, "w", fmt(ly.w));
         ps.setSrcProp(col, sceneName, ly.inst, "h", fmt(ly.h));
         applyOutput();
+    }
+
+    @Override public void onCrop(int i, SceneCanvas.Layer ly) {
+        ps.setSrcProp(col, sceneName, ly.inst, "crop", ly.crop ? "1" : "0");
+        rebuildChips();
     }
 
     @Override public void onSelect(int i) {

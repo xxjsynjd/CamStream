@@ -25,12 +25,14 @@ public class SceneCanvas extends View {
         public String label = "";
         public float x, y, w, h;
         public int op = 100;
+        public boolean crop;          /* 裁剪模式：内容不缩放，框变小=裁掉，框变大=露出更多 */
         public Bitmap still;          /* 静帧预览，没有就是灰块 */
     }
 
     public interface OnEdit {
         void onRect(int i, Layer ly);
         void onSelect(int i);
+        void onCrop(int i, Layer ly);     /* 裁剪标记变了要落盘 */
     }
 
     private final List<Layer> layers = new ArrayList<Layer>();
@@ -53,6 +55,12 @@ public class SceneCanvas extends View {
     /* edge 档时输出范围（0~1），范围外要压暗，跟实际输出对齐 */
     private boolean edgeMode;
     private float outR = 1f, outB = 1f;
+
+    /** 拖手柄时的修饰：0 等比缩放，1 自由缩放（音量上键），2 裁剪（音量下键） */
+    public static final int MOD_ASPECT = 0, MOD_FREE = 1, MOD_CROP = 2;
+    private int mod = MOD_ASPECT;
+    private float ratio0 = 1f;        /* 起拖时的宽高比，等比缩放靠它 */
+    private float w0, h0;
 
     private int sel = -1;
     private int mode;                 /* 0 空闲 1 移动 2 缩放 */
@@ -93,6 +101,8 @@ public class SceneCanvas extends View {
         sel = selected;
         invalidate();
     }
+
+    public void setModifier(int m) { mod = m; }
 
     public void setCamera(Bitmap b) {
         cam = b;
@@ -144,7 +154,18 @@ public class SceneCanvas extends View {
             rectOf(ly, tmp);
             fill.setAlpha(Math.max(0, Math.min(255, ly.op * 255 / 100)));
             if (ly.still != null && !ly.still.isRecycled()) {
-                c.drawBitmap(ly.still, null, tmp, fill);
+                if (ly.crop) {
+                    /* 裁剪：把静帧按整幅 cover 画上去，再裁到框里，跟输出同一套算法 */
+                    c.save();
+                    c.clipRect(tmp);
+                    RectF full2 = new RectF(0, 0, W, H);
+                    RectF src2 = coverRect(ly.still.getWidth(), ly.still.getHeight(), W, H);
+                    src2.round(tmpI);
+                    c.drawBitmap(ly.still, tmpI, full2, fill);
+                    c.restore();
+                } else {
+                    c.drawBitmap(ly.still, null, tmp, fill);
+                }
             } else {
                 c.drawRect(tmp, placeholder);
             }
@@ -218,6 +239,11 @@ public class SceneCanvas extends View {
                 rectOf(ly, tmp);
                 float s = dp * 24;
                 mode = (px > tmp.right - s && py > tmp.bottom - s) ? 2 : 1;
+                if (mode == 2) {
+                    w0 = Math.max(0.01f, ly.w);
+                    h0 = Math.max(0.01f, ly.h);
+                    ratio0 = ly.h / w0;          /* 默认等比：按起拖那一刻的比例走 */
+                }
                 grabX = (px / (float) W - ly.x);
                 grabY = (py / (float) H - ly.y);
                 invalidate();
@@ -230,9 +256,25 @@ public class SceneCanvas extends View {
                 if (mode == 1) {
                     ly.x = clamp(fx - grabX, 0f, 1f - ly.w);
                     ly.y = clamp(fy - grabY, 0f, 1f - ly.h);
-                } else {
+                } else if (mod == MOD_CROP) {
+                    /* 裁剪：只改窗口，内容不缩放（画的时候按整幅 cover 再 clip） */
+                    if (!ly.crop) { ly.crop = true; if (cb != null) cb.onCrop(sel, ly); }
                     ly.w = clamp(fx - ly.x, 0.05f, 1f - ly.x);
                     ly.h = clamp(fy - ly.y, 0.05f, 1f - ly.y);
+                } else if (mod == MOD_FREE) {
+                    /* 音量上键：自由缩放，宽高各算各的 */
+                    if (ly.crop) { ly.crop = false; if (cb != null) cb.onCrop(sel, ly); }
+                    ly.w = clamp(fx - ly.x, 0.05f, 1f - ly.x);
+                    ly.h = clamp(fy - ly.y, 0.05f, 1f - ly.y);
+                    w0 = ly.w; h0 = ly.h; ratio0 = ly.h / Math.max(0.01f, ly.w);
+                } else {
+                    /* 默认：等比缩放 */
+                    if (ly.crop) { ly.crop = false; if (cb != null) cb.onCrop(sel, ly); }
+                    ly.w = clamp(fx - ly.x, 0.05f, 1f - ly.x);
+                    float h = ly.w * ratio0;
+                    if (ly.y + h > 1f) { h = 1f - ly.y; ly.w = h / Math.max(0.01f, ratio0); }
+                    ly.h = clamp(h, 0.05f, 1f - ly.y);
+                    w0 = ly.w; h0 = ly.h;
                 }
                 if (cb != null) cb.onRect(sel, ly);
                 invalidate();

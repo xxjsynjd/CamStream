@@ -45,6 +45,7 @@ public class SceneMixer {
     public static final String K_CAM = "scene.cam";
 
     private static final class Layer {
+        boolean crop;
         String inst = "";
         Player pl;
         PlayerVideo pv;
@@ -127,6 +128,7 @@ public class SceneMixer {
             ly.h = f(sc.props.get(inst + K_H), 1f);
             ly.op = (int) Math.max(0, Math.min(100, f(sc.props.get(inst + K_OP), 100f)));
             ly.vis = !"0".equals(sc.props.get(inst + ".vis"));
+            ly.crop = "1".equals(sc.props.get(inst + ".crop"));
             if (ly.w <= 0.01f) ly.w = 1f;
             if (ly.h <= 0.01f) ly.h = 1f;
 
@@ -273,8 +275,8 @@ public class SceneMixer {
             RectF dst = new RectF(ly.x * outW, ly.y * outH,
                     (ly.x + ly.w) * outW, (ly.y + ly.h) * outH);
             if (dst.right <= dst.left || dst.bottom <= dst.top) continue;
-            int px = Math.max(1, Math.round(dst.width()));
-            int py = Math.max(1, Math.round(dst.height()));
+            int px = ly.crop ? outW : Math.max(1, Math.round(dst.width()));
+            int py = ly.crop ? outH : Math.max(1, Math.round(dst.height()));
 
             byte[] f = ly.frame;
             if (f != null && f != ly.bmpFrom) {
@@ -288,7 +290,15 @@ public class SceneMixer {
             if (ly.bmp == null || ly.bmp.isRecycled()) continue;
             int a = (int) Math.max(0, Math.min(255, ly.op * 255 / 100));
             paint.setAlpha(a);
-            c.drawBitmap(ly.bmp, null, dst, paint);
+            if (ly.crop) {
+                /* 裁剪：图层内容按整幅 cover，窗口只决定露出哪块，不缩放 */
+                c.save();
+                c.clipRect(dst);
+                drawCover(c, ly.bmp, new RectF(0, 0, outW, outH), a);
+                c.restore();
+            } else {
+                c.drawBitmap(ly.bmp, null, dst, paint);
+            }
             paint.setAlpha(255);
         }
 
