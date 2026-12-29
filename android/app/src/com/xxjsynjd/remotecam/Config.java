@@ -168,6 +168,13 @@ public class Config {
         sp.edit().putString("playerdir", d == null ? "" : d.trim()).apply();
     }
 
+    /**
+     * 播放列表每行显示什么：
+     * 0 = 只有文件名；1 = 文件名 + 元数据（第二行小字）；2 = 只有元数据。
+     */
+    public int plShow() { return sp.getInt("plshow", 0); }
+    public void setPlShow(int v) { sp.edit().putInt("plshow", Math.max(0, Math.min(2, v))).apply(); }
+
     /** 自动切换播放列表集合：开关 + 间隔分钟（0 = 当前集合整轮播完再切） */
     public boolean autoRotate() { return sp.getBoolean("autorotate", false); }
     public void setAutoRotate(boolean on) { sp.edit().putBoolean("autorotate", on).apply(); }

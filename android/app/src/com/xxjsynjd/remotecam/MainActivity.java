@@ -59,6 +59,8 @@ public class MainActivity extends Activity {
     private final java.util.TreeSet<Integer> plChecked = new java.util.TreeSet<Integer>();
     /** 外接键盘按着 Ctrl：这时点行是「多选」，不是「播放」 */
     private boolean ctrlDown;
+    /** 元数据后台补齐时刷列表的节流时间戳 */
+    private long plMetaRefreshAt;
     private TextView listTitle;
     private LinearLayout setsPage;                   /* 选项卡第二页：场景 */
     private LinearLayout sourcesPage;                /* 选项卡第三页：播放源 */
@@ -619,8 +621,13 @@ public class MainActivity extends Activity {
                 new View.OnClickListener() {
                     @Override public void onClick(View v) { deleteChecked(); }
                 }, tdp);
+        /* 显示编辑器：每行只显示文件名，还是带上 FFprobe 的元数据 */
+        android.widget.ImageView plShow = libIconBtn(R.drawable.ic_obs_text, L.t("plShowTip"),
+                new View.OnClickListener() {
+                    @Override public void onClick(View v) { showPlEditor(); }
+                }, tdp);
         android.widget.ImageView[] libs = { rescanBtn, dirBtn, plImport, plExport,
-                plAddSong, plAddDir, plCmd, plDel };
+                plAddSong, plAddDir, plCmd, plShow, plDel };
         for (int k = 0; k < libs.length; k++) {
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, iconH, 1f);
             lp.leftMargin = (int) (tdp * 3);
@@ -3814,6 +3821,52 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+    /** 显示编辑器：选每行显示什么，立即生效并记住 */
+    private void showPlEditor() {
+        final Config cfg = new Config(this);
+        final int now = cfg.plShow();
+        String[] items = new String[]{
+                L.t("plShowName"),
+                L.t("plShowNameMeta"),
+                L.t("plShowMeta")
+        };
+        new ObsDialog(this)
+                .setTitle(L.t("plShowTip"))
+                .setItems(items, new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int which) {
+                        cfg.setPlShow(which);
+                        playAdapter.notifyDataSetChanged();
+                        playList.invalidateViews();
+                        /* 切到带元数据的模式，马上把还没探的补起来 */
+                        if (which != 0) {
+                            java.util.List<String> st = playlistPathsNow();
+                            java.util.List<java.io.File> fs = new java.util.ArrayList<java.io.File>();
+                            for (String s : st) fs.add(new java.io.File(s));
+                            MetaStore.prefetch(MainActivity.this, fs, new Runnable() {
+                                @Override public void run() {
+                                    runOnUiThread(new Runnable() {
+                                        @Override public void run() {
+                                            if (playList != null) playList.invalidateViews();
+                                        }
+                                    });
+                                }
+                            });
+                        }
+                        Toast.makeText(MainActivity.this, L.t("plShowDone"),
+                                Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .setNegativeButton(L.t("cancel"), null)
+                .show();
+    }
+
+    /** 当前场景库里的路径（显示编辑器要拿它去探元数据） */
+    private java.util.List<String> playlistPathsNow() {
+        PlaylistStore ps = PlaylistStore.get(this);
+        String col = ps.currentName();
+        return ps.tracksOf(col, ps.curSceneName(col), curInst);
+    }
+
     /** Ctrl+点 / 勾选框：勾上或取消勾选（真实队列下标） */
     private void toggleChecked(int real) {
         if (plChecked.contains(Integer.valueOf(real))) plChecked.remove(Integer.valueOf(real));
@@ -5946,15 +5999,38 @@ public class MainActivity extends Activity {
         }
         /* 显示以库为准：库里有什么就列什么；库为空才回落到播放器队列 */
         java.util.List<String> rows = new java.util.ArrayList<String>();
+        java.util.List<String> paths = new java.util.ArrayList<String>();
         if (!stored.isEmpty()) {
-            for (int i = 0; i < stored.size(); i++)
+            for (int i = 0; i < stored.size(); i++) {
                 rows.add((i + 1) + ".  " + new java.io.File(stored.get(i)).getName());
+                paths.add(stored.get(i));
+            }
         } else {
-            for (int i = 0; i < p.count(); i++)
+            for (int i = 0; i < p.count(); i++) {
                 rows.add((i + 1) + ".  " + p.trackName(i));
+                paths.add(p.trackPath(i));
+            }
         }
         int n = rows.size();
-        playAdapter.setRows(rows, p.index());
+        playAdapter.setRows(rows, paths, p.index());
+        /* 元数据是后台慢慢探的：探好一批就刷一下列表（400 首大概一分钟补齐，缓存之后秒开） */
+        if (!stored.isEmpty()) {
+            final java.util.List<java.io.File> fs = new java.util.ArrayList<java.io.File>();
+            for (String sp2 : stored) fs.add(new java.io.File(sp2));
+            MetaStore.prefetch(this, fs, new Runnable() {
+                @Override public void run() {
+                    runOnUiThread(new Runnable() {
+                        @Override public void run() {
+                            if (playList == null) return;
+                            long now = android.os.SystemClock.uptimeMillis();
+                            if (now - plMetaRefreshAt < 400L) return;
+                            plMetaRefreshAt = now;
+                            playList.invalidateViews();
+                        }
+                    });
+                }
+            });
+        }
         if (listTitle != null) {
             /* 选项卡已经写着「播放列表」，这里报数量 + 集合 / 场景 / 正在编辑哪个媒体源 */
             PlaylistStore ps = PlaylistStore.get(this);
@@ -5989,6 +6065,8 @@ public class MainActivity extends Activity {
     private class PlaylistAdapter extends android.widget.BaseAdapter {
         /** 完整队列（未过滤）：过滤只影响显示，播放下标永远按这份算 */
         private final java.util.ArrayList<String> all = new java.util.ArrayList<String>();
+        /** 与 all 同序的真实文件路径：取元数据用（显示文本里只有名字） */
+        private final java.util.ArrayList<String> allPaths = new java.util.ArrayList<String>();
         private final java.util.ArrayList<String> rows = new java.util.ArrayList<String>();
         /** rows 里第 k 行对应原队列的哪一首——过滤后下标会错位，点行要靠它换算回去 */
         private final java.util.ArrayList<Integer> mapIdx = new java.util.ArrayList<Integer>();
@@ -6000,8 +6078,14 @@ public class MainActivity extends Activity {
                 .getDisplayMetrics().density * 9);
 
         void setRows(java.util.List<String> r, int current) {
+            setRows(r, null, current);
+        }
+
+        void setRows(java.util.List<String> r, java.util.List<String> paths, int current) {
             all.clear();
             all.addAll(r);
+            allPaths.clear();
+            if (paths != null) allPaths.addAll(paths);
             cur = current;
             applyFilter();
         }
@@ -6044,10 +6128,13 @@ public class MainActivity extends Activity {
             LinearLayout row;
             android.widget.CheckBox ck;
             TextView tv;
+            TextView sub;
             if (conv instanceof LinearLayout && ((LinearLayout) conv).getChildCount() == 2) {
                 row = (LinearLayout) conv;
                 ck = (android.widget.CheckBox) row.getChildAt(0);
-                tv = (TextView) row.getChildAt(1);
+                LinearLayout box = (LinearLayout) row.getChildAt(1);
+                tv = (TextView) box.getChildAt(0);
+                sub = (TextView) box.getChildAt(1);
             } else {
                 row = new LinearLayout(MainActivity.this);
                 row.setOrientation(LinearLayout.HORIZONTAL);
@@ -6062,24 +6149,68 @@ public class MainActivity extends Activity {
                         (int) (MainActivity.this.getResources().getDisplayMetrics().density * 40));
                 row.addView(ck, clp);
 
+                LinearLayout box = new LinearLayout(MainActivity.this);
+                box.setOrientation(LinearLayout.VERTICAL);
+                box.setGravity(android.view.Gravity.CENTER_VERTICAL);
                 tv = new TextView(MainActivity.this);
                 tv.setTextSize(14);
-                tv.setPadding(0, padV, 0, padV);
                 tv.setSingleLine(true);
                 tv.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
-                row.addView(tv, new LinearLayout.LayoutParams(0,
+                box.addView(tv, new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT));
+                sub = new TextView(MainActivity.this);
+                sub.setTextSize(11);
+                sub.setSingleLine(true);
+                sub.setTextColor(PanelKit.TEXT_MUTED);
+                box.addView(sub, new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT));
+                row.addView(box, new LinearLayout.LayoutParams(0,
                         LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
             }
 
             final int real = realIndex(i);
-            tv.setText(rows.get(i));
-            /* 高亮比的是真实下标：过滤后当前这首若还在列表里，照样高亮 */
+            String name = rows.get(i);
+            String path = (real >= 0 && real < allPaths.size()) ? allPaths.get(real) : null;
+            int mode = new Config(MainActivity.this).plShow();
+            Meta meta = path == null ? null : MetaStore.cached(new java.io.File(path));
+            String sum = meta == null ? L.t("metaProbing")
+                    : (meta.ok ? meta.summary(true) : L.t("metaNone"));
+
+            /* 显示编辑器：三种模式 —— 只有文件名 / 文件名+元数据 / 只有元数据 */
+            if (mode == 0) {
+                tv.setVisibility(View.VISIBLE);
+                sub.setVisibility(View.GONE);
+                tv.setText(name);
+                tv.setTextSize(14);
+                tv.setTextColor(PanelKit.TEXT);
+                tv.setPadding(0, padV, 0, padV);
+            } else if (mode == 1) {
+                tv.setVisibility(View.VISIBLE);
+                sub.setVisibility(View.VISIBLE);
+                tv.setText(name);
+                tv.setTextSize(14);
+                tv.setTextColor(PanelKit.TEXT);
+                tv.setPadding(0, (int) (padV * 0.6f), 0, 0);
+                sub.setText(sum);
+                sub.setPadding(0, 0, 0, (int) (padV * 0.6f));
+            } else {
+                /* 只有元数据：名字不占主行，元数据当主文本，文件名降级成灰色小字 */
+                tv.setVisibility(View.VISIBLE);
+                sub.setVisibility(View.VISIBLE);
+                tv.setText(sum);
+                tv.setTextSize(14);
+                tv.setTextColor(PanelKit.TEXT);
+                tv.setPadding(0, (int) (padV * 0.6f), 0, 0);
+                sub.setText(name);
+                sub.setPadding(0, 0, 0, (int) (padV * 0.6f));
+            }
+
             boolean on = (real == cur);
             float d = row.getResources().getDisplayMetrics().density;
-            tv.setTextColor(PanelKit.TEXT);
             row.setBackground(PanelKit.itemBg(on, d, PanelKit.GREY6));
 
-            /* 勾选框：绑真实下标，别让 ListView 复用把状态串到别的行 */
             ck.setOnCheckedChangeListener(null);
             ck.setChecked(plChecked.contains(real));
             ck.setTag(Integer.valueOf(real));
@@ -6093,7 +6224,6 @@ public class MainActivity extends Activity {
                 }
             });
 
-            /* 长按这一行：开始拖动排序（拖影跟着手指，松手才落位） */
             row.setOnLongClickListener(new View.OnLongClickListener() {
                 @Override public boolean onLongClick(View v) {
                     android.content.ClipData cd =

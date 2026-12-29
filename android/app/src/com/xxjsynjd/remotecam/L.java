@@ -580,6 +580,13 @@ public final class L {
         M.put("libDirSet", new String[]{"曲库文件夹：%s","Library folder: %s","Папка библиотеки: %s","Dossier de la bibliothèque : %s","ライブラリフォルダー：%s","Bibliotheksordner: %s","Carpeta de la biblioteca: %s","Pasta da biblioteca: %s"});
         M.put("dvdDirSet", new String[]{"视频文件夹：%s\n网页上点「应用」生效","Video folder: %s\nTap Apply in the web console to take effect","Папка видео: %s\nНажмите «Применить» в веб-консоли","Dossier vidéo : %s\nCliquez sur « Appliquer » dans la console web","ビデオフォルダー：%s\nWeb コンソールで「適用」を押すと反映されます","Videoordner: %s\nIm Web-Konsolen „Anwenden“ drücken","Carpeta de vídeo: %s\nPulse «Aplicar» en la consola web","Pasta de vídeos: %s\nToque em «Aplicar» no console web"});
         M.put("minutesHint", new String[]{"分钟（0=整轮）","Minutes (0 = whole round)","Минуты (0 = весь круг)","Minutes (0 = tour complet)","分（0＝1 巡）","Minuten (0 = ganzer Durchlauf)","Minutos (0 = ronda completa)","Minutos (0 = rodada completa)"});
+        M.put("plShowTip", new String[]{"显示编辑器：每行显示什么","Display: what each row shows",null,null,null,null,null,null});
+        M.put("plShowName", new String[]{"只有文件名","File name only",null,null,null,null,null,null});
+        M.put("plShowNameMeta", new String[]{"文件名 + FFprobe 元数据","File name + FFprobe metadata",null,null,null,null,null,null});
+        M.put("plShowMeta", new String[]{"只有 FFprobe 元数据","FFprobe metadata only",null,null,null,null,null,null});
+        M.put("plShowDone", new String[]{"已切换显示方式","Display mode changed",null,null,null,null,null,null});
+        M.put("metaProbing", new String[]{"正在读取…","probing…",null,null,null,null,null,null});
+        M.put("metaNone", new String[]{"读不到元数据","no metadata",null,null,null,null,null,null});
         M.put("plDelTip", new String[]{"删除勾选的曲目","Delete checked tracks",null,null,null,null,null,null});
         M.put("plDelNone", new String[]{"先在左边勾选要删的曲目（外接键盘可以按住 Ctrl 点行）","Check the tracks to delete first (with a keyboard hold Ctrl and tap rows)",null,null,null,null,null,null});
         M.put("plDelConfirm", new String[]{"要删掉勾选的 %d 首吗？删了之后这个场景的列表里就没有它们了。","Delete the %d checked tracks? They will be removed from this scene's list.",null,null,null,null,null,null});
