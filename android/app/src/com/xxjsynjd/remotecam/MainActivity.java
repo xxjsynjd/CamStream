@@ -68,6 +68,9 @@ public class MainActivity extends Activity {
     private boolean plScrolling;
     /** 正在拖行换顺序（拖动中刷表会把行重建，拖影直接断掉） */
     private boolean plDragging;
+    /** 拖动排序的落点白线；plDropInsert 是它当前指示的插位（界面行下标，0..行数） */
+    private View plDropLine;
+    private int plDropInsert = -1;
     /** 当前显示模式缓存（getView 每行都读一遍 SharedPreferences 太浪费） */
     private int plShowMode;
     /** 上次提交预取的签名：列表没变就别重复扫 400 个 File */
@@ -478,31 +481,44 @@ public class MainActivity extends Activity {
                 switch (e.getAction()) {
                     case android.view.DragEvent.ACTION_DRAG_STARTED:
                         return true;
+                    case android.view.DragEvent.ACTION_DRAG_LOCATION:
+                        /* 手指走到哪就把白线摆到哪个边界上，落点和看到的一致 */
+                        aimDropLine(e.getY());
+                        return true;
                     case android.view.DragEvent.ACTION_DRAG_ENTERED:
                         playList.setBackgroundColor(android.graphics.Color.parseColor("#1E2733"));
                         return true;
                     case android.view.DragEvent.ACTION_DRAG_EXITED:
                         playList.setBackgroundColor(PanelKit.GREY6);
+                        hideDropLine();
                         return true;
                     case android.view.DragEvent.ACTION_DROP: {
                         playList.setBackgroundColor(PanelKit.GREY6);
                         Object ls = e.getLocalState();
-                        if (!(ls instanceof Integer)) return false;
+                        if (!(ls instanceof Integer)) {
+                            hideDropLine();
+                            return false;
+                        }
                         int fromReal = ((Integer) ls).intValue();
-                        int shown = playList.pointToPosition((int) e.getX(), (int) e.getY());
-                        int toReal = playAdapter.realIndex(shown);
+                        /* 用最后那次 DRAG_LOCATION 记下的插位，跟白线是同一个判据 */
+                        int insert = aimDropLine(e.getY());
+                        hideDropLine();
+                        int toReal = insertReal(insert);
                         if (toReal < 0) {
                             Toast.makeText(MainActivity.this, L.t("plDragMiss"),
                                     Toast.LENGTH_SHORT).show();
                             return false;
                         }
-                        if (toReal == fromReal) return false;
-                        moveTrackAt(fromReal, toReal);
+                        /* 插到第 toReal 首之前；被拖的那首自己先摘走了，所以往后挪一格 */
+                        int adj = toReal > fromReal ? toReal - 1 : toReal;
+                        if (adj == fromReal) return false;
+                        moveTrackAt(fromReal, adj);
                         return true;
                     }
                     case android.view.DragEvent.ACTION_DRAG_ENDED:
                         plDragging = false;
                         playList.setBackgroundColor(PanelKit.GREY6);
+                        hideDropLine();
                         /* 拖影取消后把行恢复不透明（adapter 会给每行重画背景，这里补一刀） */
                         playList.invalidateViews();
                         return true;
@@ -529,7 +545,19 @@ public class MainActivity extends Activity {
             }
             @Override public void onScroll(android.widget.AbsListView v, int a, int b, int c) { }
         });
-        listPage.addView(playList, new LinearLayout.LayoutParams(
+        /* 拖动的落点白线叠在列表上：外框套一层 FrameLayout，白线是一条 2dp 的横条，
+           指到哪就落到哪（线在行上沿 = 插到这一行前面，在行下沿 = 插到后面） */
+        android.widget.FrameLayout plBox = new android.widget.FrameLayout(this);
+        plBox.addView(playList, new android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT));
+        plDropLine = new View(this);
+        plDropLine.setBackgroundColor(0xFFFFFFFF);
+        plDropLine.setVisibility(View.GONE);
+        plBox.addView(plDropLine, new android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                Math.max(2, (int) (tdp * 2f))));
+        listPage.addView(plBox, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
         /* —— 底部这一排：只留图标，文字全部去掉（图标含义放在长按提示里） —— */
         android.widget.ImageView rescanBtn = libIconBtn(R.drawable.ic_obs_refresh, L.t("rescanLib"),
@@ -638,14 +666,22 @@ public class MainActivity extends Activity {
                     @Override public void onClick(View v) { showCmdBar(); }
                 }, tdp);
 
-        /* 七个图标挤在同一排里，等宽均分（OBS 底栏就是一整排图标按钮） */
+        /* 底栏改成横向滚动：按钮多了不挤，竖屏滑一下就够到后面几个 */
         int iconH = (int) (tdp * 42);
         LinearLayout libRow = new LinearLayout(this);
         libRow.setOrientation(LinearLayout.HORIZONTAL);
+        libRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        android.widget.HorizontalScrollView libScroll =
+                new android.widget.HorizontalScrollView(this);
+        libScroll.setHorizontalScrollBarEnabled(false);
+        libScroll.setVerticalScrollBarEnabled(false);
+        libScroll.setFillViewport(false);
         LinearLayout.LayoutParams lrlp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         lrlp.topMargin = (int) (tdp * 6);
-        libRow.setLayoutParams(lrlp);
+        libScroll.setLayoutParams(lrlp);
+        libScroll.addView(libRow, new android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.WRAP_CONTENT, iconH));
         /* 删除勾上的：勾了哪几首就删哪几首（外接键盘 Ctrl+点也能勾） */
         android.widget.ImageView plDel = libIconBtn(R.drawable.ic_obs_trash, L.t("plDelTip"),
                 new View.OnClickListener() {
@@ -656,15 +692,32 @@ public class MainActivity extends Activity {
                 new View.OnClickListener() {
                     @Override public void onClick(View v) { showPlEditor(); }
                 }, tdp);
-        android.widget.ImageView[] libs = { rescanBtn, dirBtn, plImport, plExport,
+        /* 勾选三连：全选 / 反选 / 清除（这三件事图标表达不出来，短文字最直白） */
+        TextView plSelAllBtn = libTextBtn(L.t("plSelAll"), L.t("plSelAllTip"),
+                new View.OnClickListener() {
+                    @Override public void onClick(View v) { selectAllTracks(); }
+                }, tdp);
+        TextView plSelInvBtn = libTextBtn(L.t("plSelInv"), L.t("plSelInvTip"),
+                new View.OnClickListener() {
+                    @Override public void onClick(View v) { invertChecked(); }
+                }, tdp);
+        TextView plSelNoneBtn = libTextBtn(L.t("plSelNone"), L.t("plSelNoneTip"),
+                new View.OnClickListener() {
+                    @Override public void onClick(View v) { clearChecked(); }
+                }, tdp);
+        View[] libs = { plSelAllBtn, plSelInvBtn, plSelNoneBtn,
+                rescanBtn, dirBtn, plImport, plExport,
                 plAddSong, plAddDir, plCmd, plShow, plDel };
         for (int k = 0; k < libs.length; k++) {
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, iconH, 1f);
+            /* 图标是方形定宽，文字按钮按内容宽度；不再 weight 均分，否则滑不到后面 */
+            boolean wide = libs[k] instanceof TextView;
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    wide ? LinearLayout.LayoutParams.WRAP_CONTENT : iconH, iconH);
             lp.leftMargin = (int) (tdp * 3);
             lp.rightMargin = (int) (tdp * 3);
             libRow.addView(libs[k], lp);
         }
-        listPage.addView(libRow);
+        listPage.addView(libScroll);
 
         tabBody.addView(listPage);
 
@@ -3781,6 +3834,30 @@ public class MainActivity extends Activity {
         return iv;
     }
 
+    /** 底栏上的文字按钮：和图标按钮同高、同一套底色，按内容取宽 */
+    private TextView libTextBtn(String text, final String tip,
+                                View.OnClickListener l, float dp) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextSize(12);
+        t.setTextColor(PanelKit.TEXT);
+        t.setGravity(android.view.Gravity.CENTER);
+        t.setSingleLine(true);
+        t.setBackground(PanelKit.buttonBg(dp));
+        t.setPadding((int) (dp * 10), 0, (int) (dp * 10), 0);
+        t.setClickable(true);
+        t.setFocusable(true);
+        t.setContentDescription(tip);
+        t.setOnClickListener(l);
+        t.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override public boolean onLongClick(View v) {
+                Toast.makeText(MainActivity.this, tip, Toast.LENGTH_SHORT).show();
+                return true;
+            }
+        });
+        return t;
+    }
+
     /** 循环键图标跟档位走：顺序 / 列表 / 单曲 / 随机 四种形状，都带圆角 */
     private void applyLoopIcon() {
         if (loopBtn == null) return;
@@ -3859,16 +3936,89 @@ public class MainActivity extends Activity {
         android.content.ClipData cd =
                 android.content.ClipData.newPlainText("track", String.valueOf(real));
         @SuppressWarnings("deprecation")
-        boolean ok = row.startDrag(cd, new View.DragShadowBuilder(row),
+        boolean ok = row.startDrag(cd, new DragShadow(row),
                 Integer.valueOf(real), 0);
         if (ok) {
             plDragging = true;
-            row.setAlpha(0.4f);
-            /* 按住约半秒（系统的长按阈值）进换顺序状态：给一下触感，心里有数 */
+            plDropInsert = -1;
+            /* 不给行设 alpha：被拖的那行保持原色，拖影也是原样重画，不出系统那层灰蒙版 */
             row.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
             Toast.makeText(MainActivity.this, L.t("plDragMoving"), Toast.LENGTH_SHORT).show();
         }
         return ok;
+    }
+
+    /**
+     * 手指在列表内的 y 落在哪个边界：返回「插到第几行之前」（0..行数）。
+     * 顺便把白线摆到那条边界上，看到的线和实际落点用的是同一个计算。
+     */
+    private int aimDropLine(float y) {
+        int kids = playList.getChildCount();
+        int[] tops = new int[kids];
+        int[] bots = new int[kids];
+        for (int k = 0; k < kids; k++) {
+            View ch = playList.getChildAt(k);
+            tops[k] = ch == null ? 0 : ch.getTop();
+            bots[k] = ch == null ? 0 : ch.getBottom();
+        }
+        float[] aim = DropAim.aim(y, tops, bots);
+        int insert = (int) aim[0];
+        float edge = aim[1];
+        plDropInsert = insert;
+        if (plDropLine != null && plDropLine.getLayoutParams() != null) {
+            int h = plDropLine.getLayoutParams().height;
+            android.widget.FrameLayout.LayoutParams lp =
+                    (android.widget.FrameLayout.LayoutParams) plDropLine.getLayoutParams();
+            lp.topMargin = Math.round(edge - h / 2f);
+            plDropLine.setLayoutParams(lp);
+            plDropLine.setVisibility(View.VISIBLE);
+            plDropLine.bringToFront();
+        }
+        return insert;
+    }
+
+    private void hideDropLine() {
+        plDropInsert = -1;
+        if (plDropLine != null) plDropLine.setVisibility(View.GONE);
+    }
+
+    /** 界面上的插位（0..行数）换成真实队列里的落点下标；末尾就是队列长度 */
+    private int insertReal(int insert) {
+        int n = playAdapter.getCount();
+        if (insert < 0) return -1;
+        if (insert >= n) {
+            java.util.List<java.io.File> q = cur().queue();
+            return q == null ? n : q.size();
+        }
+        return playAdapter.realIndex(insert);
+    }
+
+    /**
+     * 拖影：把那一行原样重画一遍，完全不透明。
+     * 系统默认的 DragShadowBuilder 会给一层灰色蒙版、还带缩放，看着像安卓自带的拖放控件，
+     * 这里自己画，跟列表里那一行长得一模一样，只是跟着手指走。
+     */
+    private static final class DragShadow extends View.DragShadowBuilder {
+        private final View src;
+
+        DragShadow(View v) {
+            super(v);
+            src = v;
+        }
+
+        @Override public void onProvideShadowMetrics(android.graphics.Point size,
+                                                     android.graphics.Point touch) {
+            int w = Math.max(1, src.getWidth());
+            int h = Math.max(1, src.getHeight());
+            size.set(w, h);
+            /* 抓在行的左侧三分之一处，跟手的位置更接近按下去的那一点 */
+            int tx = (int) (src.getResources().getDisplayMetrics().density * 36);
+            touch.set(Math.min(w / 3, tx), h / 2);
+        }
+
+        @Override public void onDrawShadow(android.graphics.Canvas c) {
+            src.draw(c);
+        }
     }
 
     /**
@@ -3949,12 +4099,55 @@ public class MainActivity extends Activity {
     private void toggleChecked(int real) {
         if (plChecked.contains(Integer.valueOf(real))) plChecked.remove(Integer.valueOf(real));
         else plChecked.add(Integer.valueOf(real));
+        refreshCheckedTitle();
+    }
+
+    /** 勾选变了以后统一刷标题计数和行上的勾（三连按钮和单点共用这一处） */
+    private void refreshCheckedTitle() {
         if (listTitle != null) {
             listTitle.setText(plChecked.isEmpty()
                     ? L.t("playlist")
                     : String.format(L.t("plCheckedN"), plChecked.size()));
         }
-        playList.invalidateViews();
+        if (playList != null) playList.invalidateViews();
+    }
+
+    /** 队列里现在有几首（拿不到就 0） */
+    private int queueSizeNow() {
+        java.util.List<java.io.File> q = cur().queue();
+        return q == null ? 0 : q.size();
+    }
+
+    /** 全选：当前场景的每一首都勾上 */
+    private void selectAllTracks() {
+        int n = queueSizeNow();
+        plChecked.clear();
+        for (int i = 0; i < n; i++) plChecked.add(Integer.valueOf(i));
+        refreshCheckedTitle();
+        Toast.makeText(this, String.format(L.t("plCheckedN"), plChecked.size()),
+                Toast.LENGTH_SHORT).show();
+    }
+
+    /** 反选：勾上的取消，没勾的勾上 */
+    private void invertChecked() {
+        int n = queueSizeNow();
+        java.util.TreeSet<Integer> old = new java.util.TreeSet<Integer>(plChecked);
+        plChecked.clear();
+        for (int i = 0; i < n; i++) {
+            if (!old.contains(Integer.valueOf(i))) plChecked.add(Integer.valueOf(i));
+        }
+        refreshCheckedTitle();
+    }
+
+    /** 清除：一个不留 */
+    private void clearChecked() {
+        if (plChecked.isEmpty()) {
+            refreshCheckedTitle();
+            return;
+        }
+        plChecked.clear();
+        refreshCheckedTitle();
+        Toast.makeText(this, L.t("plCheckedCleared"), Toast.LENGTH_SHORT).show();
     }
 
     /** 把 from 这一首挪到 to 的位置：播放器队列、库、界面一起改 */
@@ -4447,7 +4640,7 @@ public class MainActivity extends Activity {
                 android.content.ClipData cd =
                         android.content.ClipData.newPlainText("src", sid);
                 @SuppressWarnings("deprecation")
-                boolean ok = v.startDrag(cd, new View.DragShadowBuilder(v), sid, 0);
+                boolean ok = v.startDrag(cd, new DragShadow(v), sid, 0);
                 if (ok) Toast.makeText(MainActivity.this, L.t("plDragMoving"),
                         Toast.LENGTH_SHORT).show();
                 return ok;
@@ -6346,12 +6539,8 @@ public class MainActivity extends Activity {
                     Object t = v.getTag();
                     if (!(t instanceof Integer)) return;
                     int r = ((Integer) t).intValue();
-                    if (plChecked.contains(Integer.valueOf(r))) plChecked.remove(Integer.valueOf(r));
-                    else plChecked.add(Integer.valueOf(r));
-                    /* 点完就地换图，不用等整表刷新 */
-                    ((android.widget.ImageView) v).setImageDrawable(
-                            new Mark(plChecked.contains(Integer.valueOf(r)),
-                                    v.getResources().getDisplayMetrics().density));
+                    /* 走统一的 toggleChecked：标题上的「已勾选 N 首」跟着一起变，行也会重画 */
+                    toggleChecked(r);
                 }
             });
             /* 勾选框本身可点，会把 ListView 的长按吞掉：按住它也算长按拖行 */

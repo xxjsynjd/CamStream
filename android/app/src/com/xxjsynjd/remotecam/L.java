@@ -595,6 +595,12 @@ public final class L {
         M.put("plCheckedN", new String[]{"已勾选 %d 首（点行还是播放，点左边的勾改选择）","%d checked (tap a row to play, tap the box to change)",null,null,null,null,null,null});
         M.put("plCheckedCleared", new String[]{"顺序变了，已清空勾选","Order changed — selection cleared",null,null,null,null,null,null});
         M.put("plDragMoving", new String[]{"拖动中，松手落到那一行","Dragging — drop it on a row",null,null,null,null,null,null});
+        M.put("plSelAll", new String[]{"全选","Select all",null,null,null,null,null,null});
+        M.put("plSelAllTip", new String[]{"勾上当前场景的全部曲目","Check every track in this scene",null,null,null,null,null,null});
+        M.put("plSelInv", new String[]{"反选","Invert",null,null,null,null,null,null});
+        M.put("plSelInvTip", new String[]{"勾选反转：没勾的勾上，勾上的取消","Invert the selection",null,null,null,null,null,null});
+        M.put("plSelNone", new String[]{"清除","Clear",null,null,null,null,null,null});
+        M.put("plSelNoneTip", new String[]{"清空所有勾选","Clear the selection",null,null,null,null,null,null});
         M.put("plDragMiss", new String[]{"没落在列表上，位置没改","Dropped outside the list — nothing moved",null,null,null,null,null,null});
         M.put("plDragHint", new String[]{"长按一行可以拖动排序","Long-press a row to drag it around",null,null,null,null,null,null});
         M.put("srcDragHint", new String[]{"长按一行可以拖动排序（↑↓ 也还在）","Long-press a row to drag it (the arrows still work)",null,null,null,null,null,null});
