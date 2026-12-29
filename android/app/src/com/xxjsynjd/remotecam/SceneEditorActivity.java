@@ -136,6 +136,7 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
         freeMove = !freeMove;
         canvas.setFreeMove(freeMove);
         new Config(this).setFreeMove(freeMove);
+        if (!freeMove) loadFrame();
         freeBtn.setText(freeMove ? "不限定视频模式：开" : "不限定视频模式：关");
         freeBtn.setTextColor(Color.parseColor(freeMove ? "#8FD8FF" : "#9AA3B2"));
         DiagLog.log("场景编辑器 不限定视频模式：" + (freeMove ? "开" : "关"));
@@ -192,6 +193,11 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
 
         canvas = new SceneCanvas(this);
         canvas.setOnEdit(this);
+        canvas.setFrameListener(new SceneCanvas.OnFrame() {
+            @Override public void onFrame(float x0, float y0, float x1, float y1) {
+                saveFrame(x0, y0, x1, y1);
+            }
+        });
         root.addView(canvas, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -319,6 +325,9 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
         return t;
     }
 
+    /** 画幅存在场景属性里的伪源名 */
+    private static final String FRAME = "@frame";
+
     private int dp(int v) {
         return Math.round(v * getResources().getDisplayMetrics().density);
     }
@@ -355,6 +364,7 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
         if (sel < 0) sel = 0;
         rebuildChips();
         pushToCanvas();
+        loadFrame();
         freeMove = new Config(this).freeMove();
         canvas.setFreeMove(freeMove);
         if (freeBtn != null) {
@@ -497,6 +507,42 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
             DiagLog.log("场景编辑器取静帧失败 " + inst + "：" + t);
         }
         return null;
+    }
+
+    /* ---------------- 画幅（关闭「不限定视频模式」时的输出框） ---------------- */
+
+    private void loadFrame() {
+        float x0 = pf(ps.srcProp(col, sceneName, FRAME, "x0", "na"));
+        float y0 = pf(ps.srcProp(col, sceneName, FRAME, "y0", "na"));
+        float x1 = pf(ps.srcProp(col, sceneName, FRAME, "x1", "na"));
+        float y1 = pf(ps.srcProp(col, sceneName, FRAME, "y1", "na"));
+        boolean ok = x1 > x0 && y1 > y0
+                && ps.srcProp(col, sceneName, FRAME, "x0", "na").length() > 0
+                && !"na".equals(ps.srcProp(col, sceneName, FRAME, "x0", "na"));
+        if (!ok) {
+            /* 老场景没记过画幅：先按内容包围盒起一个，之后只往大长，不自动缩 */
+            float l = 0f, t = 0f, r = 1f, b = 1f;
+            if (!layers.isEmpty()) {
+                l = Float.MAX_VALUE; t = Float.MAX_VALUE; r = -Float.MAX_VALUE; b = -Float.MAX_VALUE;
+                for (SceneCanvas.Layer ly : layers) {
+                    l = Math.min(l, ly.x); t = Math.min(t, ly.y);
+                    r = Math.max(r, ly.x + ly.w); b = Math.max(b, ly.y + ly.h);
+                }
+                if (r - l < 0.02f) r = l + 0.02f;
+                if (b - t < 0.02f) b = t + 0.02f;
+            }
+            saveFrame(l, t, r, b);
+            x0 = l; y0 = t; x1 = r; y1 = b;
+        }
+        canvas.setFrame(x0, y0, x1, y1);
+    }
+
+    private void saveFrame(float x0, float y0, float x1, float y1) {
+        ps.setSrcProp(col, sceneName, FRAME, "x0", fmt(x0));
+        ps.setSrcProp(col, sceneName, FRAME, "y0", fmt(y0));
+        ps.setSrcProp(col, sceneName, FRAME, "x1", fmt(x1));
+        ps.setSrcProp(col, sceneName, FRAME, "y1", fmt(y1));
+        applyOutput();
     }
 
     private static float pf(String s) {

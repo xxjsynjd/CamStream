@@ -47,6 +47,9 @@ public class SceneCanvas extends View {
     private final Paint placeholder = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF tmp = new RectF();
     private final RectF vFrame = new RectF();
+    private final RectF frm = new RectF(0f, 0f, 1f, 1f);
+    private boolean hasFrame = false;
+    private OnFrame frameCb = null;
     private final android.graphics.Rect tmpI = new android.graphics.Rect();
     private final Paint camPlate = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint camText = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -145,7 +148,9 @@ public class SceneCanvas extends View {
      * 打开：画幅钉死在 (0,0)-(1,1)，源可以出框，框外不输出。
      */
     public void frameRect(RectF out) {
-        if (freeMove || layers.isEmpty()) { out.set(0f, 0f, 1f, 1f); return; }
+        if (freeMove) { out.set(0f, 0f, 1f, 1f); return; }
+        if (hasFrame) { out.set(frm); return; }
+        /* 没有记录过画幅：就先按内容包围盒起一个 */
         float l = Float.MAX_VALUE, t = Float.MAX_VALUE, r = -Float.MAX_VALUE, b = -Float.MAX_VALUE;
         for (Layer ly : layers) {
             l = Math.min(l, ly.x); t = Math.min(t, ly.y);
@@ -157,9 +162,39 @@ public class SceneCanvas extends View {
         out.set(l, t, r, b);
     }
 
+    /** 载入持久画幅（关闭「不限定视频模式」时用） */
+    public void setFrame(float x0, float y0, float x1, float y1) {
+        frm.set(Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1));
+        if (frm.width() < 0.02f) frm.right = frm.left + 0.02f;
+        if (frm.height() < 0.02f) frm.bottom = frm.top + 0.02f;
+        hasFrame = true;
+        invalidate();
+    }
+
+    /** 画幅扩了要落盘 */
+    public interface OnFrame { void onFrame(float x0, float y0, float x1, float y1); }
+
+    public void setFrameListener(OnFrame l) { frameCb = l; }
+
+    /**
+     * 关闭「不限定视频模式」时：框本来不动，但这个源被摆到了框外，就把框撑开把它包进来。
+     * 框内移动 / 框外的其它源，一律不动框。
+     */
+    private void growTo(Layer ly) {
+        if (freeMove) return;
+        frameRect(vFrame);
+        float l = Math.min(vFrame.left, ly.x), t = Math.min(vFrame.top, ly.y);
+        float r = Math.max(vFrame.right, ly.x + ly.w), b = Math.max(vFrame.bottom, ly.y + ly.h);
+        if (l == vFrame.left && t == vFrame.top && r == vFrame.right && b == vFrame.bottom) return;
+        frm.set(l, t, r, b);
+        hasFrame = true;
+        if (frameCb != null) frameCb.onFrame(frm.left, frm.top, frm.right, frm.bottom);
+        invalidate();
+    }
+
     /** 画幅 + 所有源的包围盒 */
     private RectF bounds(RectF out) {
-        out.set(0f, 0f, 1f, 1f);
+        frameRect(out);
         for (Layer ly : layers) {
             if (ly.x < out.left) out.left = ly.x;
             if (ly.y < out.top) out.top = ly.y;
@@ -230,7 +265,8 @@ public class SceneCanvas extends View {
     /** 一键适应：把画幅 + 所有源都框进视图 */
     public void fit() {
         if (getWidth() <= 0 || getHeight() <= 0) return;
-        float l = 0f, t = 0f, r = 1f, b = 1f;
+        frameRect(vFrame);
+        float l = vFrame.left, t = vFrame.top, r = vFrame.right, b = vFrame.bottom;
         for (Layer ly : layers) {
             l = Math.min(l, ly.x);
             t = Math.min(t, ly.y);
@@ -490,6 +526,7 @@ public class SceneCanvas extends View {
                     ny = clamp(ny, -LIMIT, LIMIT);
                     ly.x = nx;
                     ly.y = ny;
+                    growTo(ly);
                 } else if (mod == MOD_CROP) {
                     /* 裁剪：框变小→源窗口等比变小，像素密度不变，所以"裁"不会把画面缩掉 */
                     float nw = clamp(startW + dx, 0.02f, 4f);
@@ -518,6 +555,7 @@ public class SceneCanvas extends View {
                     ly.w = w;
                     ly.h = clamp(w * ratio0, Math.max(0.02f, dp * 10 / pxY()), 4f);
                 }
+                growTo(ly);
                 if (cb != null) cb.onRect(sel, ly);
                 keepVisible(px, py);
                 invalidate();

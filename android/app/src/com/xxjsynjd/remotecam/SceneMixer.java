@@ -177,7 +177,26 @@ public class SceneMixer {
     private float fx0 = 0f, fy0 = 0f, fx1 = 1f, fy1 = 1f;
 
     private void applyFrame(PlaylistStore.Scene sc) {
-        if (new Config(ctx).freeMove() || layers.isEmpty()) {
+        if (new Config(ctx).freeMove()) {
+            fx0 = 0f; fy0 = 0f; fx1 = 1f; fy1 = 1f;
+            return;
+        }
+        /* 关闭态：画幅是场景里存的那一个 —— 编辑器里框不动，只有源越界时才被撑大 */
+        try {
+            PlaylistStore ps = PlaylistStore.get(ctx);
+            String a = ps.srcProp(col, sc.name, "@frame", "x0", null);
+            if (a != null) {
+                float x0 = Float.parseFloat(a);
+                float y0 = Float.parseFloat(ps.srcProp(col, sc.name, "@frame", "y0", "0"));
+                float x1 = Float.parseFloat(ps.srcProp(col, sc.name, "@frame", "x1", "1"));
+                float y1 = Float.parseFloat(ps.srcProp(col, sc.name, "@frame", "y1", "1"));
+                if (x1 - x0 > 0.01f && y1 - y0 > 0.01f) {
+                    fx0 = x0; fy0 = y0; fx1 = x1; fy1 = y1;
+                    return;
+                }
+            }
+        } catch (Throwable t) { }
+        if (layers.isEmpty()) {
             fx0 = 0f; fy0 = 0f; fx1 = 1f; fy1 = 1f;
             return;
         }
