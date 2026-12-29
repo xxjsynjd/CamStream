@@ -1221,10 +1221,16 @@ public class MainActivity extends Activity {
                 }, 1200);
     }
 
+    /* 自动推流每个进程只做一次。整块界面是在 onCreate 里搭的，从设置页返回、或界面被系统
+       销毁重建时 onCreate 会再跑一遍——没有这层锁，就表现成"每回一次主界面就自己开始推流" */
+    private static boolean autoStartedOnce;
+
     /** 打开 APP 就自动开始推流（相机权限没给就不硬来，等用户自己点） */
     private void autoStartIfNeeded() {
+        if (autoStartedOnce) return;
         if (!cfg.autoStart() || CameraServerService.running) return;
         if (!CameraServerService.hasCameraPermission(this)) return;
+        autoStartedOnce = true;
         DiagLog.log("按设置自动开始推流");
         startCamService();
         /* OBS 的 Minimize to system tray when started：起来之后直接把界面退到后台 */
