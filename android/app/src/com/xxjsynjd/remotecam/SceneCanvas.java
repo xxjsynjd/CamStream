@@ -390,6 +390,12 @@ public class SceneCanvas extends View {
                 return true;
             }
             case MotionEvent.ACTION_MOVE: {
+                if (mode == 4) {
+                    /* 捏合缩放结束后松掉一根手指：剩下那根不能接着当缩放用，
+                       否则会拿上一段手势的起点算增量，图层一下被缩成一小块 */
+                    if (e.getPointerCount() < 2) mode = 0;
+                    return true;
+                }
                 if (mode == 3) {
                     camLeft = panLeft0 - (px - panPx) / pxX();
                     camTop = panTop0 - (py - panPy) / pxY();
@@ -446,7 +452,8 @@ public class SceneCanvas extends View {
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL:
             case MotionEvent.ACTION_POINTER_UP:
-                if (e.getActionMasked() != MotionEvent.ACTION_POINTER_UP) mode = 0;
+                /* 手指数量一变就结束当前手势，下一次 DOWN 重新取基准 */
+                mode = 0;
                 invalidate();
                 return true;
         }
