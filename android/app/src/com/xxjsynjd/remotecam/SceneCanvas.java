@@ -55,6 +55,8 @@ public class SceneCanvas extends View {
     private final java.util.List<String> members = new java.util.ArrayList<>();
     private boolean followFrame = false;
     private boolean hasRel = false;
+    /** 这一轮走哪一支：内容本来全在框里 = 左上钉住只动右下；有内容本来就在外面 = 整框平移 */
+    private boolean insideMode = true;
     private OnFrame frameCb = null;
     private final android.graphics.Rect tmpI = new android.graphics.Rect();
     private final Paint camPlate = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -163,9 +165,7 @@ public class SceneCanvas extends View {
             out.set(frm);
             RectF m = new RectF();
             if (!hasRel || !curMemberBox(m)) return;
-            boolean inside = m.left >= frm.left - 0.0001f && m.top >= frm.top - 0.0001f
-                    && m.right <= frm.right + 0.0001f && m.bottom <= frm.bottom + 0.0001f;
-            if (inside) {
+            if (insideMode) {
                 out.set(frm.left, frm.top,
                         Math.max(frm.left + 0.02f, m.right),
                         Math.max(frm.top + 0.02f, m.bottom));
@@ -214,6 +214,14 @@ public class SceneCanvas extends View {
         return true;
     }
 
+    /** 现在这批内容是不是整批都在框里 */
+    private boolean allInside() {
+        RectF m = new RectF();
+        if (!curMemberBox(m)) return true;
+        return m.left >= frm.left - 0.0001f && m.top >= frm.top - 0.0001f
+                && m.right <= frm.right + 0.0001f && m.bottom <= frm.bottom + 0.0001f;
+    }
+
     /** 重新认定成员：谁压在基准框里算谁 */
     private void pickMembers() {
         members.clear();
@@ -221,6 +229,7 @@ public class SceneCanvas extends View {
         RectF m = new RectF();
         if (curMemberBox(m)) frel.set(m); else frel.set(frm);
         hasRel = true;
+        insideMode = allInside();
     }
 
     /** 松手：把现在看到的框定下来，成员重认，并落盘 */
@@ -234,6 +243,7 @@ public class SceneCanvas extends View {
         else {
             RectF m = new RectF();
             if (curMemberBox(m)) frel.set(m); else frel.set(frm);
+            insideMode = allInside();
         }
         if (frameCb != null) frameCb.onFrame(frm.left, frm.top, frm.right, frm.bottom);
         invalidate();
@@ -589,6 +599,7 @@ public class SceneCanvas extends View {
                     if (cb != null) cb.onSelect(sel);
                 }
                 Layer ly = layers.get(sel);
+                if (!freeMove) insideMode = allInside();   /* 这一轮的分支此刻定下来，途中不再变 */
                 rectOf(ly, tmp);
                 float s = handleOf(tmp);
                 float mi = handleOf(tmp);
