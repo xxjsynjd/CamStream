@@ -222,6 +222,9 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
         r3.addView(btn("铺满", new View.OnClickListener() {
             @Override public void onClick(View v) { fillFrame(); }
         }), lp());
+        r3.addView(btn("还原裁剪", new View.OnClickListener() {
+            @Override public void onClick(View v) { resetCrop(); }
+        }), lp());
 
         TextView camNote = new TextView(this);
         camNote.setText("摄像头：固定底层，铺满整幅");
@@ -290,7 +293,13 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
             ly.w = pf(ps.srcProp(col, sceneName, inst, "w", "1"));
             ly.h = pf(ps.srcProp(col, sceneName, inst, "h", "1"));
             ly.op = (int) pf(ps.srcProp(col, sceneName, inst, "op", "100"));
-            ly.crop = "1".equals(ps.srcProp(col, sceneName, inst, "crop", "0"));
+            ly.cx = pf(ps.srcProp(col, sceneName, inst, "cx", "0"));
+            ly.cy = pf(ps.srcProp(col, sceneName, inst, "cy", "0"));
+            ly.cw = pf(ps.srcProp(col, sceneName, inst, "cw", "1"));
+            ly.ch = pf(ps.srcProp(col, sceneName, inst, "ch", "1"));
+            if (ly.cw <= 0.01f) ly.cw = 1f;
+            if (ly.ch <= 0.01f) ly.ch = 1f;
+            ly.crop = (ly.cw < 0.999f || ly.ch < 0.999f);
             if (ly.w <= 0.01f) ly.w = 1f;
             if (ly.h <= 0.01f) ly.h = 1f;
             layers.add(ly);
@@ -329,7 +338,7 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
             final int idx = i;
             SceneCanvas.Layer ly = layers.get(i);
             TextView c = new TextView(this);
-            c.setText((i + 1) + (ly.crop ? "✂ " : "  ") + ly.label + "  "
+            c.setText((i + 1) + ((ly.cw < 0.999f || ly.ch < 0.999f) ? "✂ " : "  ") + ly.label + "  "
                     + Math.round(ly.w * 100) + "%×" + Math.round(ly.h * 100) + "%");
             c.setTextSize(12);
             c.setPadding(dp(10), dp(6), dp(10), dp(6));
@@ -451,7 +460,10 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
     }
 
     @Override public void onCrop(int i, SceneCanvas.Layer ly) {
-        ps.setSrcProp(col, sceneName, ly.inst, "crop", ly.crop ? "1" : "0");
+        ps.setSrcProp(col, sceneName, ly.inst, "cx", fmt(ly.cx));
+        ps.setSrcProp(col, sceneName, ly.inst, "cy", fmt(ly.cy));
+        ps.setSrcProp(col, sceneName, ly.inst, "cw", fmt(ly.cw));
+        ps.setSrcProp(col, sceneName, ly.inst, "ch", fmt(ly.ch));
         rebuildChips();
     }
 
@@ -494,6 +506,16 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
         canvas.setLayers(layers, sel);
         rebuildChips();
         refreshSel();
+    }
+
+    /** 把裁剪窗口还原成整幅源图，框和位置都不动 */
+    private void resetCrop() {
+        if (layers.isEmpty()) return;
+        SceneCanvas.Layer ly = layers.get(sel);
+        ly.cx = 0; ly.cy = 0; ly.cw = 1; ly.ch = 1; ly.crop = false;
+        onCrop(sel, ly);
+        canvas.setLayers(layers, sel);
+        Toast.makeText(this, "裁剪已还原", Toast.LENGTH_SHORT).show();
     }
 
     private void move(int delta) {

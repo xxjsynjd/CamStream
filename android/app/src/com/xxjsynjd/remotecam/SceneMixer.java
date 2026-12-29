@@ -7,6 +7,7 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Matrix;
 import android.graphics.Paint;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.os.SystemClock;
 
@@ -46,6 +47,7 @@ public class SceneMixer {
 
     private static final class Layer {
         boolean crop;
+        float cx, cy, cw = 1f, ch = 1f;
         String inst = "";
         Player pl;
         PlayerVideo pv;
@@ -128,7 +130,13 @@ public class SceneMixer {
             ly.h = f(sc.props.get(inst + K_H), 1f);
             ly.op = (int) Math.max(0, Math.min(100, f(sc.props.get(inst + K_OP), 100f)));
             ly.vis = !"0".equals(sc.props.get(inst + ".vis"));
-            ly.crop = "1".equals(sc.props.get(inst + ".crop"));
+            ly.cx = f(sc.props.get(inst + ".cx"), 0f);
+            ly.cy = f(sc.props.get(inst + ".cy"), 0f);
+            ly.cw = f(sc.props.get(inst + ".cw"), 1f);
+            ly.ch = f(sc.props.get(inst + ".ch"), 1f);
+            if (ly.cw <= 0.01f) ly.cw = 1f;
+            if (ly.ch <= 0.01f) ly.ch = 1f;
+            ly.crop = (ly.cw < 0.999f || ly.ch < 0.999f);
             if (ly.w <= 0.01f) ly.w = 1f;
             if (ly.h <= 0.01f) ly.h = 1f;
 
@@ -275,8 +283,8 @@ public class SceneMixer {
             RectF dst = new RectF(ly.x * outW, ly.y * outH,
                     (ly.x + ly.w) * outW, (ly.y + ly.h) * outH);
             if (dst.right <= dst.left || dst.bottom <= dst.top) continue;
-            int px = ly.crop ? outW : Math.max(1, Math.round(dst.width()));
-            int py = ly.crop ? outH : Math.max(1, Math.round(dst.height()));
+            int px = Math.max(1, Math.round(dst.width()));
+            int py = Math.max(1, Math.round(dst.height()));
 
             byte[] f = ly.frame;
             if (f != null && f != ly.bmpFrom) {
@@ -290,15 +298,13 @@ public class SceneMixer {
             if (ly.bmp == null || ly.bmp.isRecycled()) continue;
             int a = (int) Math.max(0, Math.min(255, ly.op * 255 / 100));
             paint.setAlpha(a);
-            if (ly.crop) {
-                /* 裁剪：图层内容按整幅 cover，窗口只决定露出哪块，不缩放 */
-                c.save();
-                c.clipRect(dst);
-                drawCover(c, ly.bmp, new RectF(0, 0, outW, outH), a);
-                c.restore();
-            } else {
-                c.drawBitmap(ly.bmp, null, dst, paint);
-            }
+            /* 源窗口（裁剪）→ 框：裁多少看窗口，缩多少看框，互不覆盖，跟编辑器同一套 */
+            int bw = ly.bmp.getWidth(), bh = ly.bmp.getHeight();
+            Rect src2 = new Rect(Math.round(ly.cx * bw), Math.round(ly.cy * bh),
+                    Math.round((ly.cx + ly.cw) * bw), Math.round((ly.cy + ly.ch) * bh));
+            if (src2.width() < 1) src2.right = src2.left + 1;
+            if (src2.height() < 1) src2.bottom = src2.top + 1;
+            c.drawBitmap(ly.bmp, src2, dst, paint);
             paint.setAlpha(255);
         }
 

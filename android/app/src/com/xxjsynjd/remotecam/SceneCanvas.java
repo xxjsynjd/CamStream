@@ -25,7 +25,9 @@ public class SceneCanvas extends View {
         public String label = "";
         public float x, y, w, h;
         public int op = 100;
-        public boolean crop;          /* 裁剪模式：内容不缩放，框变小=裁掉，框变大=露出更多 */
+        public boolean crop;          /* 裁剪过没有（cw/ch < 1 就是裁过） */
+        /* 源图上的可见窗口（0~1）：框变小同时窗口等比变小，像素密度不变，所以裁和缩互不干扰 */
+        public float cx = 0f, cy = 0f, cw = 1f, ch = 1f;
         public Bitmap still;          /* 静帧预览，没有就是灰块 */
     }
 
@@ -154,18 +156,13 @@ public class SceneCanvas extends View {
             rectOf(ly, tmp);
             fill.setAlpha(Math.max(0, Math.min(255, ly.op * 255 / 100)));
             if (ly.still != null && !ly.still.isRecycled()) {
-                if (ly.crop) {
-                    /* 裁剪：把静帧按整幅 cover 画上去，再裁到框里，跟输出同一套算法 */
-                    c.save();
-                    c.clipRect(tmp);
-                    RectF full2 = new RectF(0, 0, W, H);
-                    RectF src2 = coverRect(ly.still.getWidth(), ly.still.getHeight(), W, H);
-                    src2.round(tmpI);
-                    c.drawBitmap(ly.still, tmpI, full2, fill);
-                    c.restore();
-                } else {
-                    c.drawBitmap(ly.still, null, tmp, fill);
-                }
+                /* 源窗口（裁剪）直接映射到框：裁多少只看窗口，缩多少只看框，两者互不覆盖 */
+                int bw = ly.still.getWidth(), bh = ly.still.getHeight();
+                tmpI.set(Math.round(ly.cx * bw), Math.round(ly.cy * bh),
+                        Math.round((ly.cx + ly.cw) * bw), Math.round((ly.cy + ly.ch) * bh));
+                if (tmpI.width() < 1) tmpI.right = tmpI.left + 1;
+                if (tmpI.height() < 1) tmpI.bottom = tmpI.top + 1;
+                c.drawBitmap(ly.still, tmpI, tmp, fill);
             } else {
                 c.drawRect(tmp, placeholder);
             }
@@ -257,19 +254,24 @@ public class SceneCanvas extends View {
                     ly.x = clamp(fx - grabX, 0f, 1f - ly.w);
                     ly.y = clamp(fy - grabY, 0f, 1f - ly.h);
                 } else if (mod == MOD_CROP) {
-                    /* 裁剪：只改窗口，内容不缩放（画的时候按整幅 cover 再 clip） */
-                    if (!ly.crop) { ly.crop = true; if (cb != null) cb.onCrop(sel, ly); }
-                    ly.w = clamp(fx - ly.x, 0.05f, 1f - ly.x);
-                    ly.h = clamp(fy - ly.y, 0.05f, 1f - ly.y);
+                    /* 裁剪：框变小→源窗口等比变小，像素密度不变，所以"裁"不会把画面缩掉 */
+                    float nw = clamp(fx - ly.x, 0.05f, 1f - ly.x);
+                    float nh = clamp(fy - ly.y, 0.05f, 1f - ly.y);
+                    float fw = nw / Math.max(0.01f, ly.w);
+                    float fh = nh / Math.max(0.01f, ly.h);
+                    ly.cw = clamp(ly.cw * fw, 0.02f, 1f - ly.cx);
+                    ly.ch = clamp(ly.ch * fh, 0.02f, 1f - ly.cy);
+                    ly.w = nw;
+                    ly.h = nh;
+                    ly.crop = (ly.cw < 0.999f || ly.ch < 0.999f);
+                    if (cb != null) cb.onCrop(sel, ly);
                 } else if (mod == MOD_FREE) {
-                    /* 音量上键：自由缩放，宽高各算各的 */
-                    if (ly.crop) { ly.crop = false; if (cb != null) cb.onCrop(sel, ly); }
+                    /* 音量上键：自由缩放，只动框，源窗口不动 */
                     ly.w = clamp(fx - ly.x, 0.05f, 1f - ly.x);
                     ly.h = clamp(fy - ly.y, 0.05f, 1f - ly.y);
                     w0 = ly.w; h0 = ly.h; ratio0 = ly.h / Math.max(0.01f, ly.w);
                 } else {
-                    /* 默认：等比缩放 */
-                    if (ly.crop) { ly.crop = false; if (cb != null) cb.onCrop(sel, ly); }
+                    /* 默认：等比缩放，只动框，源窗口不动 */
                     ly.w = clamp(fx - ly.x, 0.05f, 1f - ly.x);
                     float h = ly.w * ratio0;
                     if (ly.y + h > 1f) { h = 1f - ly.y; ly.w = h / Math.max(0.01f, ratio0); }
