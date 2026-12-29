@@ -51,8 +51,8 @@ public class SceneCanvas extends View {
     private boolean hasFrame = false;
     /** 定框那一刻，框里那批内容的位置（用来把框跟着内容一起平移，尺寸不变） */
     private final RectF frel = new RectF();
-    /** 框里那批内容的身份：一旦是成员就一直跟，直到松手时重新认定 */
-    private final java.util.List<Layer> members = new java.util.ArrayList<>();
+    /** 框里那批内容的身份（按源标识记，界面重建 Layer 对象也不会丢） */
+    private final java.util.List<String> members = new java.util.ArrayList<>();
     private boolean followFrame = false;
     private boolean hasRel = false;
     private OnFrame frameCb = null;
@@ -135,6 +135,7 @@ public class SceneCanvas extends View {
         layers.clear();
         layers.addAll(ls);
         sel = selected;
+        if (hasFrame && !hasAnyMember()) pickMembers();
         if (autoFit) post(new Runnable() {
             @Override public void run() { fit(); }
         });
@@ -195,11 +196,16 @@ public class SceneCanvas extends View {
         return true;
     }
 
+    private boolean hasAnyMember() {
+        for (Layer ly : layers) if (ly.inst != null && members.contains(ly.inst)) return true;
+        return false;
+    }
+
     /** 框里那批内容的包围盒（按成员身份，不看它现在飘到哪） */
     private boolean curMemberBox(RectF out) {
         float l = Float.MAX_VALUE, t = Float.MAX_VALUE, r = -Float.MAX_VALUE, b = -Float.MAX_VALUE;
-        for (Layer ly : members) {
-            if (!layers.contains(ly)) continue;
+        for (Layer ly : layers) {
+            if (ly.inst == null || !members.contains(ly.inst)) continue;
             l = Math.min(l, ly.x); t = Math.min(t, ly.y);
             r = Math.max(r, ly.x + ly.w); b = Math.max(b, ly.y + ly.h);
         }
@@ -211,7 +217,7 @@ public class SceneCanvas extends View {
     /** 重新认定成员：谁压在基准框里算谁 */
     private void pickMembers() {
         members.clear();
-        for (Layer ly : layers) if (hitsFrame(ly)) members.add(ly);
+        for (Layer ly : layers) if (ly.inst != null && hitsFrame(ly)) members.add(ly.inst);
         RectF m = new RectF();
         if (curMemberBox(m)) frel.set(m); else frel.set(frm);
         hasRel = true;
@@ -223,7 +229,12 @@ public class SceneCanvas extends View {
         RectF v = new RectF();
         frameRect(v);
         frm.set(v);
-        pickMembers();
+        /* 成员保持：拖远了也还认它，下一段继续跟；只有成员整个失效才重认 */
+        if (!hasAnyMember()) pickMembers();
+        else {
+            RectF m = new RectF();
+            if (curMemberBox(m)) frel.set(m); else frel.set(frm);
+        }
         if (frameCb != null) frameCb.onFrame(frm.left, frm.top, frm.right, frm.bottom);
         invalidate();
     }
