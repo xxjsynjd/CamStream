@@ -328,7 +328,7 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
     /** 画幅存在场景属性里的伪源名 */
     private static final String FRAME = "@frame";
     /** 画幅数据的版本号：老值一律不认，避免把旧的包围盒读成画幅 */
-    private static final String FRAME_VER = "2";
+    private static final String FRAME_VER = "4";
 
     private int dp(int v) {
         return Math.round(v * getResources().getDisplayMetrics().density);
@@ -504,16 +504,35 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
         float y0 = pf(ps.srcProp(col, sceneName, FRAME, "y0", "0"));
         float x1 = pf(ps.srcProp(col, sceneName, FRAME, "x1", "1"));
         float y1 = pf(ps.srcProp(col, sceneName, FRAME, "y1", "1"));
-        /* 只认当前版本的画幅：老版本写进去的是"内容包围盒"，读进来会把框搞乱 */
         boolean ok = FRAME_VER.equals(ps.srcProp(col, sceneName, FRAME, "v", ""))
                 && x1 > x0 && y1 > y0;
+        /* 基准框跟一个源都不挨着，说明是旧数据或内容整个挪走了 —— 用现在的内容重建，免得框飘在没人的地方 */
+        if (ok && !hasLayerInside(x0, y0, x1, y1)) ok = false;
         if (!ok) {
-            /* 老场景没记过画幅：就按相机画面那一块（0..1）起手。
-               不要用内容包围盒，否则一进来就把框外的源全包进来了 */
-            saveFrame(0f, 0f, 1f, 1f);
-            x0 = 0f; y0 = 0f; x1 = 1f; y1 = 1f;
+            float l = 0f, t = 0f, r = 1f, b = 1f;
+            if (!layers.isEmpty()) {
+                l = Float.MAX_VALUE; t = Float.MAX_VALUE; r = -Float.MAX_VALUE; b = -Float.MAX_VALUE;
+                for (SceneCanvas.Layer ly : layers) {
+                    l = Math.min(l, ly.x); t = Math.min(t, ly.y);
+                    r = Math.max(r, ly.x + ly.w); b = Math.max(b, ly.y + ly.h);
+                }
+                if (r - l < 0.02f) r = l + 0.02f;
+                if (b - t < 0.02f) b = t + 0.02f;
+            }
+            saveFrame(l, t, r, b);
+            x0 = l; y0 = t; x1 = r; y1 = b;
         }
         canvas.setFrame(x0, y0, x1, y1);
+    }
+
+    /** 这个框里有没有源（按像素相交算） */
+    private boolean hasLayerInside(float x0, float y0, float x1, float y1) {
+        for (SceneCanvas.Layer ly : layers) {
+            if (ly.x + ly.w <= x0 || ly.x >= x1) continue;
+            if (ly.y + ly.h <= y0 || ly.y >= y1) continue;
+            return true;
+        }
+        return false;
     }
 
     private void saveFrame(float x0, float y0, float x1, float y1) {

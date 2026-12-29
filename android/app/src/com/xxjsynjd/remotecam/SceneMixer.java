@@ -183,7 +183,7 @@ public class SceneMixer {
             /* 开：边界冻住，用编辑器打开开关那一刻存下的快照 */
             try {
                 PlaylistStore ps = PlaylistStore.get(ctx);
-                if ("2".equals(ps.srcProp(col, sc.name, "@frame", "v", ""))) {
+                {
                     float x0 = Float.parseFloat(ps.srcProp(col, sc.name, "@frame", "x0", "0"));
                     float y0 = Float.parseFloat(ps.srcProp(col, sc.name, "@frame", "y0", "0"));
                     float x1 = Float.parseFloat(ps.srcProp(col, sc.name, "@frame", "x1", "1"));
@@ -194,7 +194,15 @@ public class SceneMixer {
                     }
                 }
             } catch (Throwable t) { }
-            fx0 = 0f; fy0 = 0f; fx1 = 1f; fy1 = 1f;
+            /* 没有基准框：就按全部可见源 */
+            float l2 = Float.MAX_VALUE, t2 = Float.MAX_VALUE, r2 = -Float.MAX_VALUE, b2 = -Float.MAX_VALUE;
+            for (Layer ly : layers) {
+                if (!ly.vis) continue;
+                l2 = Math.min(l2, ly.x); t2 = Math.min(t2, ly.y);
+                r2 = Math.max(r2, ly.x + ly.w); b2 = Math.max(b2, ly.y + ly.h);
+            }
+            if (l2 > r2) { fx0 = 0f; fy0 = 0f; fx1 = 1f; fy1 = 1f; return; }
+            fx0 = l2; fy0 = t2; fx1 = r2; fy1 = b2;
             return;
         }
         /* 关：以基准框(@frame)为准，只算压在框里的可见源；框外的源照旧在框外 */
