@@ -38,6 +38,8 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
     private TextView opLabel;
     private TextView eyeBtn;
     private TextView modeTip;
+    private TextView freeBtn;
+    private boolean freeMove;
 
     private final List<SceneCanvas.Layer> layers = new ArrayList<SceneCanvas.Layer>();
     private int sel = 0;
@@ -129,6 +131,15 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
         toastOnce(tip);
     }
 
+    /** 不限定视频模式：开了就能把源拖出画幅，等同按住音量上+下 */
+    private void toggleFree() {
+        freeMove = !freeMove;
+        canvas.setFreeMove(freeMove);
+        freeBtn.setText(freeMove ? "不限定视频模式：开" : "不限定视频模式：关");
+        freeBtn.setTextColor(Color.parseColor(freeMove ? "#8FD8FF" : "#9AA3B2"));
+        DiagLog.log("场景编辑器 不限定视频模式：" + (freeMove ? "开" : "关"));
+    }
+
     private long lastTip;
 
     private void toastOnce(String t) {
@@ -190,6 +201,27 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
         chipBar.setPadding(dp(8), dp(6), dp(8), dp(6));
         hs.addView(chipBar);
         root.addView(hs);
+
+        LinearLayout r0 = row();
+        r0.addView(btn("适应", new View.OnClickListener() {
+            @Override public void onClick(View v) { canvas.fit(); }
+        }), lp());
+        r0.addView(btn("缩小", new View.OnClickListener() {
+            @Override public void onClick(View v) { canvas.zoomBy(0.8f); }
+        }), lp());
+        r0.addView(btn("放大", new View.OnClickListener() {
+            @Override public void onClick(View v) { canvas.zoomBy(1.25f); }
+        }), lp());
+        freeBtn = btn("不限定视频模式：关", new View.OnClickListener() {
+            @Override public void onClick(View v) { toggleFree(); }
+        });
+        root.addView(r0);
+
+        LinearLayout r0b = row();
+        freeBtn.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        r0b.addView(freeBtn);
+        root.addView(r0b);
 
         modeTip = new TextView(this);
         modeTip.setText("拖柄：等比缩放　（音量+ 自由 / 音量− 裁剪 / 音量+− 拖出画外）");
@@ -320,6 +352,9 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
         if (sel < 0) sel = 0;
         rebuildChips();
         pushToCanvas();
+        canvas.post(new Runnable() {
+            @Override public void run() { canvas.fit(); }
+        });
         applyOutput();
         loadStills();
     }

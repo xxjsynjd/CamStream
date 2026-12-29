@@ -13,13 +13,12 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 场景编辑画布。
+ * 场景编辑画布（滚动式）。
  *
- * 跟 OBS 一样：**画幅只是镜头框，空间是无限延伸的**——源可以摆到画幅外、甚至完全在画外，
- * 编辑器会自动把镜头拉远，让你始终看得见所有源和画幅。
+ * 画布空间按 OBS 语义是无限延伸的：画幅只是镜头框 (0,0)-(1,1)，源可以摆到框外。
+ * 视图自己有一套 zoom + 平移，单指拖空白处平移、双指捏合缩放，「适应」一键把内容装满屏。
  *
- * 坐标一律是「画幅」为单位：x=0 是画幅左边缘，x=1 是右边缘，负数/大于 1 就是画幅外。
- * 手指按住框内拖动是移动，按住右下角小方块拖动是缩放/裁剪（看修饰键）。
+ * 坐标一律以「画幅」为单位：x=0 画幅左边缘，x=1 右边缘，负数/大于 1 就是框外。
  */
 public class SceneCanvas extends View {
 
@@ -67,18 +66,23 @@ public class SceneCanvas extends View {
     /** 拖手柄时的修饰：0 等比缩放，1 自由缩放（音量上），2 裁剪（音量下），3 可移出画幅（音量上+下） */
     public static final int MOD_ASPECT = 0, MOD_FREE = 1, MOD_CROP = 2, MOD_OUTSIDE = 3;
     private int mod = MOD_ASPECT;
-    private float ratio0 = 1f;        /* 起拖时的宽高比，等比缩放靠它 */
+    private float ratio0 = 1f;
 
-    /* 镜头：把「场景坐标」映射到视图像素。框画幅 = (0,0)-(1,1)，画幅外也能看到 */
-    private float camScale = 1f, camLeft = 0f, camTop = 0f;
-    private final RectF frameRect = new RectF();
-    private static final float PAD = 0.05f;          /* 镜头留白（占场景跨度比例） */
-    private static final float LIMIT = 6f;           /* 画外拖动的硬边界，防止拖丢 */
+    /* 「不限定视频模式」：打开后拖图层可以离开画幅（等同音量上+下），默认关 */
+    private boolean freeMove;
+
+    /* 视图：zoom + 平移（场景单位，视图左上角对应的场景坐标） */
+    private float zoom = 1f;
+    private float camLeft = 0f, camTop = 0f;
+    private static final float ZMIN = 0.25f, ZMAX = 5f;
+    private static final float LIMIT = 6f;           /* 画外拖动硬边界，防拖丢 */
 
     private int sel = -1;
-    private int mode;                 /* 0 空闲 1 移动 2 缩放 */
-    private float downSx, downSy;     /* 按下点的场景坐标 */
+    private int mode;                 /* 0 空闲 1 移动 2 缩放 3 平移视图 4 捏合 */
+    private float downSx, downSy;
     private float startX, startY, startW, startH;
+    private float panPx, panPy, panLeft0, panTop0;
+    private float pinchD0, pinchZ0, pinchFx, pinchFy;
     private OnEdit cb;
 
     public SceneCanvas(Context c) {
@@ -94,7 +98,7 @@ public class SceneCanvas extends View {
         placeholder.setColor(Color.parseColor("#2A2E38"));
 
         camPlate.setColor(Color.parseColor("#1B1F27"));
-        camText.setColor(Color.parseColor("#3C4350"));
+        camText.setColor(Color.parseColor("#3C4658"));
         camText.setTextSize(dp * 16);
         camText.setTextAlign(Paint.Align.CENTER);
         dim.setColor(Color.parseColor("#B3000000"));
@@ -110,7 +114,7 @@ public class SceneCanvas extends View {
         frameLine.setColor(Color.parseColor("#5A6272"));
         frameLabel.setColor(Color.parseColor("#5A6272"));
         frameLabel.setTextSize(dp * 10);
-        bgPaint.setColor(Color.parseColor("#0B0D12"));
+        bgPaint.setColor(Color.parseColor("#0A0C10"));
     }
 
     public void setOnEdit(OnEdit l) { cb = l; }
@@ -123,6 +127,12 @@ public class SceneCanvas extends View {
     }
 
     public void setModifier(int m) { mod = m; }
+
+    /** 「不限定视频模式」：开了就能把源拖出画幅 */
+    public void setFreeMove(boolean on) {
+        freeMove = on;
+        invalidate();
+    }
 
     public void setCamera(Bitmap b) {
         cam = b;
@@ -144,6 +154,47 @@ public class SceneCanvas extends View {
 
     public int selected() { return sel; }
 
+    /* ---------------- 视图变换 ---------------- */
+
+    private float pxX() { return Math.max(1f, getWidth() * zoom); }
+    private float pxY() { return Math.max(1f, getHeight() * zoom); }
+
+    private float toX(float sx) { return (sx - camLeft) * pxX(); }
+    private float toY(float sy) { return (sy - camTop) * pxY(); }
+    private float toSceneX(float px) { return camLeft + px / pxX(); }
+    private float toSceneY(float py) { return camTop + py / pxY(); }
+
+    /** 一键适应：把画幅 + 所有源都框进视图 */
+    public void fit() {
+        if (getWidth() <= 0 || getHeight() <= 0) return;
+        float l = 0f, t = 0f, r = 1f, b = 1f;
+        for (Layer ly : layers) {
+            l = Math.min(l, ly.x);
+            t = Math.min(t, ly.y);
+            r = Math.max(r, ly.x + ly.w);
+            b = Math.max(b, ly.y + ly.h);
+        }
+        float sw = Math.max(0.2f, r - l), sh = Math.max(0.2f, b - t);
+        l -= sw * 0.06f; r += sw * 0.06f;
+        t -= sh * 0.06f; b += sh * 0.06f;
+        sw = r - l; sh = b - t;
+        /* 1 单位 x 占 pxX，1 单位 y 占 pxY，两边要同时装下 */
+        float z = Math.min(getWidth() / (sw * getWidth()), getHeight() / (sh * getHeight()));
+        zoom = Math.max(ZMIN, Math.min(ZMAX, z));
+        camLeft = l - ((getWidth() / (getWidth() * zoom)) - sw) / 2f;
+        camTop = t - ((getHeight() / (getHeight() * zoom)) - sh) / 2f;
+        invalidate();
+    }
+
+    /** 按钮缩放：以视图中心为锚 */
+    public void zoomBy(float f) {
+        float cx = toSceneX(getWidth() / 2f), cy = toSceneY(getHeight() / 2f);
+        zoom = Math.max(ZMIN, Math.min(ZMAX, zoom * f));
+        camLeft = cx - (getWidth() / 2f) / pxX();
+        camTop = cy - (getHeight() / 2f) / pxY();
+        invalidate();
+    }
+
     @Override protected void onMeasure(int wSpec, int hSpec) {
         int w = MeasureSpec.getSize(wSpec);
         int h = MeasureSpec.getSize(hSpec);
@@ -153,69 +204,36 @@ public class SceneCanvas extends View {
         setMeasuredDimension(w, want);
     }
 
-    /**
-     * 算镜头：把所有源 + 画幅 (0,0)-(1,1) 都框进来，等比放进视图，四周留一点白。
-     * 源被拖到画幅外时镜头自动拉远，所以画布看起来是"无限延伸"的。
-     */
-    private void computeCamera() {
-        if (getWidth() <= 0 || getHeight() <= 0) return;
-        float left = 0f, top = 0f, right = 1f, bottom = 1f;
-        for (Layer ly : layers) {
-            left = Math.min(left, ly.x);
-            top = Math.min(top, ly.y);
-            right = Math.max(right, ly.x + ly.w);
-            bottom = Math.max(bottom, ly.y + ly.h);
-        }
-        float sw = Math.max(0.2f, right - left);
-        float sh = Math.max(0.2f, bottom - top);
-        float padX = sw * PAD, padY = sh * PAD;
-        left -= padX; right += padX; top -= padY; bottom += padY;
-        sw = right - left; sh = bottom - top;
-
-        float s = Math.min(getWidth() / sw, getHeight() / sh);
-        camScale = s;
-        /* 居中 */
-        camLeft = left - ((getWidth() / s) - sw) / 2f;
-        camTop = top - ((getHeight() / s) - sh) / 2f;
-
-        frameRect.set(toX(0), toY(0), toX(1), toY(1));
-    }
-
-    private float toX(float sx) { return (sx - camLeft) * camScale; }
-    private float toY(float sy) { return (sy - camTop) * camScale; }
-    private float toSceneX(float px) { return camLeft + px / camScale; }
-    private float toSceneY(float py) { return camTop + py / camScale; }
-
     @Override protected void onDraw(Canvas c) {
         super.onDraw(c);
-        computeCamera();
         int W = getWidth(), H = getHeight();
-        RectF full = new RectF(frameRect);
+        /* 画幅在屏幕上的矩形 */
+        RectF full = new RectF(toX(0), toY(0), toX(1), toY(1));
 
-        /* 0) 画幅外：比画幅暗一档，表示"这里不会被推出去" */
+        /* 0) 画幅外：暗底，表示"这里不会被推出去"；铺一层网格方便判断位置 */
         c.drawRect(0, 0, W, H, bgPaint);
+        grid(c, W, H);
 
         /* 1) 画幅里：摄像头 cover 铺满整幅，没有帧就画一块 CAM 冷板 */
         c.save();
         c.clipRect(full);
+        c.drawRect(full, camPlate);
         if (cam != null && !cam.isRecycled()) {
             RectF src = coverRect(cam.getWidth(), cam.getHeight(),
                     Math.round(full.width()), Math.round(full.height()));
             src.round(tmpI);
             c.drawBitmap(cam, tmpI, full, fill);
         } else {
-            c.drawRect(full, camPlate);
             c.drawText("CAMERA", full.centerX(), full.centerY(), camText);
         }
         c.restore();
 
-        /* 2) 图层：列表越靠前越在上层，跟源面板同一个顺序；画幅外的也照画，方便摆 */
+        /* 2) 图层：列表越靠前越在上层，跟源面板同一个顺序；画幅外的也照画 */
         for (int i = layers.size() - 1; i >= 0; i--) {
             Layer ly = layers.get(i);
             rectOf(ly, tmp);
             fill.setAlpha(Math.max(0, Math.min(255, ly.op * 255 / 100)));
             if (ly.still != null && !ly.still.isRecycled()) {
-                /* 源窗口（裁剪）直接映射到框：裁多少只看窗口，缩多少只看框，两者互不覆盖 */
                 int bw = ly.still.getWidth(), bh = ly.still.getHeight();
                 tmpI.set(Math.round(ly.cx * bw), Math.round(ly.cy * bh),
                         Math.round((ly.cx + ly.cw) * bw), Math.round((ly.cy + ly.ch) * bh));
@@ -260,16 +278,43 @@ public class SceneCanvas extends View {
         }
     }
 
+    /** 画幅外的网格：一层很淡的参考线，滚到哪都有参照 */
+    private void grid(Canvas c, int W, int H) {
+        float x0 = toX(0), x1 = toX(1);
+        float wx = x1 - x0;
+        if (wx < dp * 6) return;               /* 缩太小就不画了，免得糊成一片 */
+        for (int i = -40; i <= 40; i++) {
+            if (i == 0 || i == 1) continue;
+            float x = x0 + i * wx;
+            if (x < -1 || x > W + 1) continue;
+            c.drawLine(x, 0, x, H, gridPaint);
+        }
+        float y0 = toY(0), wy = toY(1) - y0;
+        for (int i = -40; i <= 40; i++) {
+            if (i == 0 || i == 1) continue;
+            float y = y0 + i * wy;
+            if (y < -1 || y > H + 1) continue;
+            c.drawLine(0, y, W, y, gridPaint);
+        }
+    }
+
+    private final Paint gridPaint = new Paint();
+
+    {
+        gridPaint.setColor(Color.parseColor("#191D26"));
+        gridPaint.setStrokeWidth(1f);
+    }
+
     /** cover：按「填满不拉伸」取源矩形，跟输出那边同一套口径 */
     private static RectF coverRect(int sw, int sh, int dw, int dh) {
         RectF r = new RectF(0, 0, sw, sh);
         if (sw <= 0 || sh <= 0) return r;
         float sAsp = sw / (float) sh, dAsp = dw / (float) dh;
-        if (sAsp > dAsp) {                    /* 源更宽：左右各裁一点 */
+        if (sAsp > dAsp) {
             float w = sh * dAsp;
             float dx = (sw - w) / 2f;
             r.set(dx, 0, dx + w, sh);
-        } else {                              /* 源更高：上下各裁一点 */
+        } else {
             float h = sw / dAsp;
             float dy = (sh - h) / 2f;
             r.set(0, dy, sw, dy + h);
@@ -282,10 +327,39 @@ public class SceneCanvas extends View {
     }
 
     @Override public boolean onTouchEvent(MotionEvent e) {
-        if (layers.isEmpty()) return false;
         float px = e.getX(), py = e.getY();
-        float sx = toSceneX(px), sy = toSceneY(py);
 
+        /* 双指：捏合缩放视图，锚在中点 */
+        if (e.getPointerCount() >= 2) {
+            float x0 = e.getX(0), y0 = e.getY(0), x1 = e.getX(1), y1 = e.getY(1);
+            float d = (float) Math.hypot(x1 - x0, y1 - y0);
+            float mx = (x0 + x1) / 2f, my = (y0 + y1) / 2f;
+            if (mode != 4 && (e.getActionMasked() == MotionEvent.ACTION_POINTER_DOWN
+                    || e.getActionMasked() == MotionEvent.ACTION_MOVE)) {
+                mode = 4;
+                pinchD0 = Math.max(1f, d);
+                pinchZ0 = zoom;
+                pinchFx = toSceneX(mx);
+                pinchFy = toSceneY(my);
+            }
+            if (mode == 4) {
+                float nz = Math.max(ZMIN, Math.min(ZMAX, pinchZ0 * (d / pinchD0)));
+                zoom = nz;
+                /* 让捏合中点下的场景点不动 */
+                camLeft = pinchFx - mx / pxX();
+                camTop = pinchFy - my / pxY();
+                invalidate();
+                return true;
+            }
+        }
+
+        if (layers.isEmpty() && e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            mode = 3;
+            panPx = px; panPy = py; panLeft0 = camLeft; panTop0 = camTop;
+            return true;
+        }
+
+        float sx = toSceneX(px), sy = toSceneY(py);
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN: {
                 int hit = -1;
@@ -293,7 +367,12 @@ public class SceneCanvas extends View {
                     rectOf(layers.get(i), tmp);
                     if (tmp.contains(px, py)) { hit = i; break; }
                 }
-                if (hit < 0) { sel = -1; invalidate(); return false; }
+                if (hit < 0) {
+                    /* 没点到图层 = 拖画布（滚动式） */
+                    mode = 3;
+                    panPx = px; panPy = py; panLeft0 = camLeft; panTop0 = camTop;
+                    return true;
+                }
                 if (hit != sel) {
                     sel = hit;
                     if (cb != null) cb.onSelect(sel);
@@ -302,21 +381,26 @@ public class SceneCanvas extends View {
                 rectOf(ly, tmp);
                 float s = dp * 24;
                 mode = (px > tmp.right - s && py > tmp.bottom - s) ? 2 : 1;
-                downSx = sx;
-                downSy = sy;
+                downSx = sx; downSy = sy;
                 startX = ly.x; startY = ly.y; startW = ly.w; startH = ly.h;
                 ratio0 = ly.h / Math.max(0.01f, ly.w);
                 invalidate();
                 return true;
             }
             case MotionEvent.ACTION_MOVE: {
+                if (mode == 3) {
+                    camLeft = panLeft0 - (px - panPx) / pxX();
+                    camTop = panTop0 - (py - panPy) / pxY();
+                    invalidate();
+                    return true;
+                }
                 if (mode == 0 || sel < 0) return false;
                 Layer ly = layers.get(sel);
                 float dx = sx - downSx, dy = sy - downSy;
                 if (mode == 1) {
                     float nx = startX + dx, ny = startY + dy;
-                    if (mod == MOD_OUTSIDE) {
-                        /* 音量上+下：可以拖到画幅外，画布无限延伸 */
+                    if (freeMove || mod == MOD_OUTSIDE) {
+                        /* 不限定视频模式 / 音量上+下：可以摆到画幅外，空间无限延伸 */
                         nx = clamp(nx, -LIMIT, LIMIT);
                         ny = clamp(ny, -LIMIT, LIMIT);
                     } else {
@@ -343,11 +427,9 @@ public class SceneCanvas extends View {
                     ly.crop = (ly.cw < 0.999f || ly.ch < 0.999f);
                     if (cb != null) cb.onCrop(sel, ly);
                 } else if (mod == MOD_FREE) {
-                    /* 音量上键：自由缩放，只动框，源窗口不动 */
                     ly.w = clamp(startW + dx, 0.05f, 4f);
                     ly.h = clamp(startH + dy, 0.05f, 4f);
                 } else {
-                    /* 默认：等比缩放，只动框，源窗口不动 */
                     float w = clamp(startW + dx, 0.05f, 4f);
                     ly.w = w;
                     ly.h = clamp(w * ratio0, 0.05f, 4f);
@@ -358,7 +440,8 @@ public class SceneCanvas extends View {
             }
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL:
-                mode = 0;
+            case MotionEvent.ACTION_POINTER_UP:
+                if (e.getActionMasked() != MotionEvent.ACTION_POINTER_UP) mode = 0;
                 invalidate();
                 return true;
         }
