@@ -1989,6 +1989,17 @@ public class MainActivity extends Activity {
                 }, "打开就自动推流");
         box.addView(autoStart);
 
+        box.addView(confirmSwitch(L.t("optBootStart"), gcfg.bootStart(), new ConfirmSet() {
+            @Override public void set(boolean on) {
+                new Config(MainActivity.this).setBootStart(on);
+                if (on) {
+                    Toast.makeText(MainActivity.this,
+                            "还要在系统里允许本应用自启动，否则开机收不到广播",
+                            Toast.LENGTH_LONG).show();
+                }
+            }
+        }, "开机登录后自动启动服务"));
+
         box.addView(confirmSwitch(L.t("optStatsOnStart"), gcfg.statsOnStart(), new ConfirmSet() {
             @Override public void set(boolean on) {
                 new Config(MainActivity.this).setStatsOnStart(on);

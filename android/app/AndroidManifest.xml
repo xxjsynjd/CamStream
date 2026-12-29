@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.xxjsynjd.remotecam"
-    android:versionCode="290"
-    android:versionName="1.7.187">
+    android:versionCode="291"
+    android:versionName="1.7.188">
 
     <uses-sdk android:minSdkVersion="21" android:targetSdkVersion="30" />
 
@@ -14,6 +14,8 @@
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <!-- 无线调试的 mDNS 发现（_adb-tls-pairing / _adb-tls-connect）要收组播 -->
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <!-- 开机自启：设置里打开「开机登录后自动启动服务」后，靠这条广播把服务拉起来 -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
@@ -114,6 +116,16 @@
             android:exported="true">
             <intent-filter>
                 <action android:name="com.xxjsynjd.remotecam.CTL" />
+            </intent-filter>
+        </receiver>
+
+        <!-- 开机自启：只在设置里打开开关后才动作，没开就是空跑 -->
+        <receiver
+            android:name=".BootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
             </intent-filter>
         </receiver>
 

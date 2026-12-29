@@ -395,6 +395,7 @@ public final class L {
         M.put("optAutoStart", new String[]{"打开应用就自动开始推流","Start streaming when the app opens",null,null,null,null,null,null});
         M.put("optBgOnBack", new String[]{"按返回键只退到后台（服务不停）","Back key only sends the app to background",null,null,null,null,null,null});
         M.put("optKeepAwake", new String[]{"界面打开时保持屏幕常亮","Keep the screen on while the UI is open",null,null,null,null,null,null});
+        M.put("optBootStart", new String[]{"开机登录后自动启动服务","Start the service automatically after boot",null,null,null,null,null,null});
         M.put("startup", new String[]{"启动","Startup",null,null,null,null,null,null});
         M.put("notices", new String[]{"确认提示","Confirmations",null,null,null,null,null,null});
         M.put("optAutoCheck", new String[]{"启动时自动检查更新（没新版不打扰）","Check for updates on startup (silent unless there is one)",null,null,null,null,null,null});

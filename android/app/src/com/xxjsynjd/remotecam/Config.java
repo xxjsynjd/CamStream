@@ -139,6 +139,10 @@ public class Config {
     public boolean autoStart() { return sp.getBoolean("autostart", false); }
     public void setAutoStart(boolean on) { sp.edit().putBoolean("autostart", on).apply(); }
 
+    /** 系统登录（开机）后自动启动服务：不打开界面，直接把推流服务拉起来 */
+    public boolean bootStart() { return sp.getBoolean("boot_start", false); }
+    public void setBootStart(boolean on) { sp.edit().putBoolean("boot_start", on).apply(); }
+
     /** 按返回键只退到后台，服务照跑（OBS 的 minimize to tray） */
     public boolean bgOnBack() { return sp.getBoolean("bg_on_back", false); }
     public void setBgOnBack(boolean on) { sp.edit().putBoolean("bg_on_back", on).apply(); }
