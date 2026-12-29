@@ -136,8 +136,6 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
         freeMove = !freeMove;
         canvas.setFreeMove(freeMove);
         new Config(this).setFreeMove(freeMove);
-        /* 开：边界立刻跟着内容重算；关：setFreeMove 里已经拍下快照冻住 */
-        canvas.recomputeFrame();
         canvas.invalidate();
         freeBtn.setText(freeMove ? "不限定视频模式：开" : "不限定视频模式：关");
         freeBtn.setTextColor(Color.parseColor(freeMove ? "#8FD8FF" : "#9AA3B2"));
@@ -330,7 +328,7 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
     /** 画幅存在场景属性里的伪源名 */
     private static final String FRAME = "@frame";
     /** 画幅数据的版本号：老值一律不认，避免把旧的包围盒读成画幅 */
-    private static final String FRAME_VER = "3";
+    private static final String FRAME_VER = "2";
 
     private int dp(int v) {
         return Math.round(v * getResources().getDisplayMetrics().density);
@@ -510,19 +508,10 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
         boolean ok = FRAME_VER.equals(ps.srcProp(col, sceneName, FRAME, "v", ""))
                 && x1 > x0 && y1 > y0;
         if (!ok) {
-            /* 没有基准框：就先拿当前全部内容的范围当基准 */
-            float l = 0f, t = 0f, r = 1f, b = 1f;
-            if (!layers.isEmpty()) {
-                l = Float.MAX_VALUE; t = Float.MAX_VALUE; r = -Float.MAX_VALUE; b = -Float.MAX_VALUE;
-                for (SceneCanvas.Layer ly : layers) {
-                    l = Math.min(l, ly.x); t = Math.min(t, ly.y);
-                    r = Math.max(r, ly.x + ly.w); b = Math.max(b, ly.y + ly.h);
-                }
-                if (r - l < 0.02f) r = l + 0.02f;
-                if (b - t < 0.02f) b = t + 0.02f;
-            }
-            saveFrame(l, t, r, b);
-            x0 = l; y0 = t; x1 = r; y1 = b;
+            /* 老场景没记过画幅：就按相机画面那一块（0..1）起手。
+               不要用内容包围盒，否则一进来就把框外的源全包进来了 */
+            saveFrame(0f, 0f, 1f, 1f);
+            x0 = 0f; y0 = 0f; x1 = 1f; y1 = 1f;
         }
         canvas.setFrame(x0, y0, x1, y1);
     }

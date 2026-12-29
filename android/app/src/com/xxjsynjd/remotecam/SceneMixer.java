@@ -172,45 +172,58 @@ public class SceneMixer {
      *  - in   输入尺寸：跟采集/预设一致
      *  - edge 按图层右边缘/下边缘：把画布收到内容实际占用的那点范围，右边和下边的黑边不要
      */
-    /* 画幅（输出边界）在场景坐标里的范围：编辑器里算好存在 @frame，这里照读 */
+    /* 画幅在场景坐标里的范围：不限定视频模式=钉死 (0,0)-(1,1)；
+       开关两态：关=实时包围盒，开=冻结快照 */
     private float fx0 = 0f, fy0 = 0f, fx1 = 1f, fy1 = 1f;
 
+    /* 输出边界 = 内容本身（所有可见源的范围），框外像素一律裁掉；
+       开「不限定视频模式」时边界冻住，源出框的像素同样裁掉 */
     private void applyFrame(PlaylistStore.Scene sc) {
-        try {
-            PlaylistStore ps = PlaylistStore.get(ctx);
-            if ("2".equals(ps.srcProp(col, sc.name, "@frame", "v", ""))) {
-                float x0 = Float.parseFloat(ps.srcProp(col, sc.name, "@frame", "x0", "0"));
-                float y0 = Float.parseFloat(ps.srcProp(col, sc.name, "@frame", "y0", "0"));
-                float x1 = Float.parseFloat(ps.srcProp(col, sc.name, "@frame", "x1", "1"));
-                float y1 = Float.parseFloat(ps.srcProp(col, sc.name, "@frame", "y1", "1"));
-                if (x1 - x0 > 0.01f && y1 - y0 > 0.01f) {
-                    fx0 = x0; fy0 = y0; fx1 = x1; fy1 = y1;
-                    return;
+        if (new Config(ctx).freeMove()) {
+            /* 开：边界冻住，用编辑器打开开关那一刻存下的快照 */
+            try {
+                PlaylistStore ps = PlaylistStore.get(ctx);
+                if ("2".equals(ps.srcProp(col, sc.name, "@frame", "v", ""))) {
+                    float x0 = Float.parseFloat(ps.srcProp(col, sc.name, "@frame", "x0", "0"));
+                    float y0 = Float.parseFloat(ps.srcProp(col, sc.name, "@frame", "y0", "0"));
+                    float x1 = Float.parseFloat(ps.srcProp(col, sc.name, "@frame", "x1", "1"));
+                    float y1 = Float.parseFloat(ps.srcProp(col, sc.name, "@frame", "y1", "1"));
+                    if (x1 - x0 > 0.01f && y1 - y0 > 0.01f) {
+                        fx0 = x0; fy0 = y0; fx1 = x1; fy1 = y1;
+                        return;
+                    }
                 }
-            }
+            } catch (Throwable t) { }
+            fx0 = 0f; fy0 = 0f; fx1 = 1f; fy1 = 1f;
+            return;
+        }
+        /* 关：以基准框(@frame)为准，只算压在框里的可见源；框外的源照旧在框外 */
+        float bx0 = 0f, by0 = 0f, bx1 = 1f, by1 = 1f;
+        try {
+            PlaylistStore ps2 = PlaylistStore.get(ctx);
+            bx0 = Float.parseFloat(ps2.srcProp(col, sc.name, "@frame", "x0", "0"));
+            by0 = Float.parseFloat(ps2.srcProp(col, sc.name, "@frame", "y0", "0"));
+            bx1 = Float.parseFloat(ps2.srcProp(col, sc.name, "@frame", "x1", "1"));
+            by1 = Float.parseFloat(ps2.srcProp(col, sc.name, "@frame", "y1", "1"));
         } catch (Throwable t) { }
-        /* 没存过：按全部源的范围起一个 */
         float l = Float.MAX_VALUE, t = Float.MAX_VALUE, r = -Float.MAX_VALUE, b = -Float.MAX_VALUE;
         for (Layer ly : layers) {
             if (!ly.vis) continue;
+            if (ly.x + ly.w <= bx0 || ly.x >= bx1) continue;
+            if (ly.y + ly.h <= by0 || ly.y >= by1) continue;
             l = Math.min(l, ly.x); t = Math.min(t, ly.y);
             r = Math.max(r, ly.x + ly.w); b = Math.max(b, ly.y + ly.h);
         }
         if (l > r) { fx0 = 0f; fy0 = 0f; fx1 = 1f; fy1 = 1f; return; }
+        if (r - l < 0.02f) r = l + 0.02f;
+        if (b - t < 0.02f) b = t + 0.02f;
         fx0 = l; fy0 = t; fx1 = r; fy1 = b;
     }
 
     private void applySizeMode(PlaylistStore.Scene sc) {
         applyFrame(sc);
-        int w = Math.round(baseW * (fx1 - fx0));
-        int h = Math.round(baseH * (fy1 - fy0));
-        if (w % 2 != 0) w++;
-        if (h % 2 != 0) h++;
-        outW = Math.max(160, Math.min(baseW * 4, w));
-        outH = Math.max(120, Math.min(baseH * 4, h));
-        canvasBmp = null;
-        DiagLog.log("输出边界 " + outW + "x" + outH + " 起点 " + fx0 + "," + fy0
-                + " 大小 " + (fx1 - fx0) + "x" + (fy1 - fy0));
+        outW = baseW % 2 == 0 ? baseW : baseW - 1;
+        outH = baseH % 2 == 0 ? baseH : baseH - 1;
     }
 
     private void ensurePlaying(PlaylistStore ps, PlaylistStore.Scene sc, String inst, Player pl) {

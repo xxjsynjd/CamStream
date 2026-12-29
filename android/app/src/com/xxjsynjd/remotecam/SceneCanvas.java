@@ -47,7 +47,6 @@ public class SceneCanvas extends View {
     private final Paint placeholder = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF tmp = new RectF();
     private final RectF vFrame = new RectF();
-    private final RectF fbase = new RectF(0f, 0f, 1f, 1f);   /* 基准框：开=冻结快照，关=关掉那一刻的框 */
     private final RectF frm = new RectF(0f, 0f, 1f, 1f);
     private boolean hasFrame = false;
     private OnFrame frameCb = null;
@@ -143,22 +142,22 @@ public class SceneCanvas extends View {
 
     /**
      * 画幅（输出框）在场景里的范围 = 输出边界。
-     * 开（不限定视频模式）：边界不限定 —— 就是所有源的范围，源动框跟着动、源缩放框跟着缩放。
-     * 关：边界冻死在关掉那一刻，源出界就按像素裁掉。
+     * 关：就是所有源的范围（输出边界由内容决定，不是相机那块 0..1），源动框跟着动。
+     * 开：框冻死在打开那一刻，源可以出框，框外像素不输出。
      */
     public void frameRect(RectF out) {
-        /* 开：框就是基准框（开的那一刻冻结下来的），内容随便动，框不动
-           关：框 = "基准框里那些内容"的范围 —— 跟着里面的内容走，框外的东西不参与、也进不来 */
-        if (freeMove || !hasFrame) { out.set(fbase); return; }
+        /* 开：用冻结的那一份；关：只算"压在基准框里"的那些内容 */
+        if (freeMove && hasFrame) { out.set(frm); return; }
         float l = Float.MAX_VALUE, t = Float.MAX_VALUE, r = -Float.MAX_VALUE, b = -Float.MAX_VALUE;
         for (Layer ly : layers) {
-            /* 有像素压在基准框里就算里面的内容 */
-            if (ly.x + ly.w <= fbase.left || ly.x >= fbase.right) continue;
-            if (ly.y + ly.h <= fbase.top || ly.y >= fbase.bottom) continue;
+            if (hasFrame) {
+                if (ly.x + ly.w <= frm.left || ly.x >= frm.right) continue;
+                if (ly.y + ly.h <= frm.top || ly.y >= frm.bottom) continue;
+            }
             l = Math.min(l, ly.x); t = Math.min(t, ly.y);
             r = Math.max(r, ly.x + ly.w); b = Math.max(b, ly.y + ly.h);
         }
-        if (l > r) { out.set(fbase); return; }
+        if (l > r) { out.set(0f, 0f, 1f, 1f); return; }
         if (r - l < 0.02f) r = l + 0.02f;
         if (b - t < 0.02f) b = t + 0.02f;
         out.set(l, t, r, b);
@@ -166,9 +165,9 @@ public class SceneCanvas extends View {
 
     /** 载入持久画幅（关闭「不限定视频模式」时用） */
     public void setFrame(float x0, float y0, float x1, float y1) {
-        fbase.set(Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1));
-        if (fbase.width() < 0.02f) fbase.right = fbase.left + 0.02f;
-        if (fbase.height() < 0.02f) fbase.bottom = fbase.top + 0.02f;
+        frm.set(Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1));
+        if (frm.width() < 0.02f) frm.right = frm.left + 0.02f;
+        if (frm.height() < 0.02f) frm.bottom = frm.top + 0.02f;
         hasFrame = true;
         invalidate();
     }
@@ -180,12 +179,12 @@ public class SceneCanvas extends View {
 
     /**
      * 重算定界框（只在「不限定视频模式」关闭时跑）：
-     * 框 = 画面里已有的那部分像素的范围（框外的像素不算）。源在框内怎么动，框跟着动；
-     * 源缩放，框跟着缩；冒到框外的像素不参与计算，也就撑不动框 —— 该在外面的还是要在外面。
+     * 框 = 全部源的范围。输出边界就是内容本身，源动框跟着动、源缩放框跟着缩放，
+     * 框外的像素按像素裁掉。开启时框冻结，这里直接返回。
      */
     void recomputeFrame() {
-        if (freeMove || !hasFrame) return;   /* 开着：框冻死 */
-        invalidate();                        /* 关着：框跟着框里的内容现算，不用存 */
+        if (freeMove || !hasFrame) return;    /* 开着：框冻死 */
+        invalidate();                         /* 关着：框按基准框现算，基准本身不动 */
     }
 
     /** 画幅 + 所有源的包围盒 */
@@ -224,12 +223,13 @@ public class SceneCanvas extends View {
 
     /** 「不限定视频模式」：开了就能把源拖出画幅 */
     public void setFreeMove(boolean on) {
-        /* 切换的那一刻，把当前这个框拍成新的基准：
-           开 → 之后冻死不动；关 → 之后只认"压在这个基准框里"的内容，框跟着它们走 */
-        frameRect(vFrame);
-        fbase.set(vFrame);
-        hasFrame = true;
-        if (frameCb != null) frameCb.onFrame(fbase.left, fbase.top, fbase.right, fbase.bottom);
+        if (on) {
+            /* 开之前先把当前那个框拍下来，开了就用这一份，谁也别想动它 */
+            frameRect(vFrame);
+            frm.set(vFrame);
+            hasFrame = true;
+            if (frameCb != null) frameCb.onFrame(frm.left, frm.top, frm.right, frm.bottom);
+        }
         freeMove = on;
         invalidate();
     }
