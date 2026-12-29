@@ -46,6 +46,7 @@ public class SceneCanvas extends View {
     private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint placeholder = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF tmp = new RectF();
+    private final RectF vFrame = new RectF();
     private final android.graphics.Rect tmpI = new android.graphics.Rect();
     private final Paint camPlate = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint camText = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -69,7 +70,7 @@ public class SceneCanvas extends View {
     private float ratio0 = 1f;
 
     /* 「不限定视频模式」：打开后拖图层可以离开画幅（等同音量上+下），默认关 */
-    private boolean freeMove;
+    private boolean freeMove = true;
 
     /* 自动取景：跟 1.8.8 那套镜头一样，内容跑到视野外就自动把镜头拉远，
        这样源摆到画幅外也永远看得见。手动捏合/平移/缩放之后交还给用户 */
@@ -137,6 +138,24 @@ public class SceneCanvas extends View {
 
     /** 自动取景开关：点「适应」恢复自动，手动缩放/平移后自动关掉 */
     public void setAutoFit(boolean on) { autoFit = on; }
+
+    /**
+     * 画幅（输出框）在场景里的范围。
+     * 不限定视频模式关着：画幅跟着源走 —— 取所有源的包围盒（没有源就是 0..1）。
+     * 打开：画幅钉死在 (0,0)-(1,1)，源可以出框，框外不输出。
+     */
+    public void frameRect(RectF out) {
+        if (freeMove || layers.isEmpty()) { out.set(0f, 0f, 1f, 1f); return; }
+        float l = Float.MAX_VALUE, t = Float.MAX_VALUE, r = -Float.MAX_VALUE, b = -Float.MAX_VALUE;
+        for (Layer ly : layers) {
+            l = Math.min(l, ly.x); t = Math.min(t, ly.y);
+            r = Math.max(r, ly.x + ly.w); b = Math.max(b, ly.y + ly.h);
+        }
+        if (l > r) { out.set(0f, 0f, 1f, 1f); return; }
+        if (r - l < 0.02f) r = l + 0.02f;
+        if (b - t < 0.02f) b = t + 0.02f;
+        out.set(l, t, r, b);
+    }
 
     /** 画幅 + 所有源的包围盒 */
     private RectF bounds(RectF out) {
@@ -258,8 +277,10 @@ public class SceneCanvas extends View {
     @Override protected void onDraw(Canvas c) {
         super.onDraw(c);
         int W = getWidth(), H = getHeight();
-        /* 画幅在屏幕上的矩形 */
-        RectF full = new RectF(toX(0), toY(0), toX(1), toY(1));
+        /* 画幅在屏幕上的矩形（关闭时跟着源走） */
+        frameRect(vFrame);
+        RectF full = new RectF(toX(vFrame.left), toY(vFrame.top),
+                toX(vFrame.right), toY(vFrame.bottom));
 
         /* 0) 画幅外：暗底，表示"这里不会被推出去"；铺一层网格方便判断位置 */
         c.drawRect(0, 0, W, H, bgPaint);
@@ -281,7 +302,7 @@ public class SceneCanvas extends View {
 
         /* 2) edge 档：真正会推出去的那块框出来，框外压暗。压暗要画在图层下面，
               否则源一拖出画幅就被暗幕盖住，看不见也抓不住 —— 输出里不显示 ≠ 编辑器里看不见 */
-        if (edgeMode && (outR < 0.999f || outB < 0.999f)) {
+        if (freeMove && edgeMode && (outR < 0.999f || outB < 0.999f)) {
             RectF keep = new RectF(full.left, full.top,
                     full.left + full.width() * outR, full.top + full.height() * outB);
             if (keep.right < full.right)
@@ -332,7 +353,8 @@ public class SceneCanvas extends View {
 
     /** 画幅外的网格：一层很淡的参考线，滚到哪都有参照 */
     private void grid(Canvas c, int W, int H) {
-        float x0 = toX(0), x1 = toX(1);
+        frameRect(vFrame);
+        float x0 = toX(vFrame.left), x1 = toX(vFrame.right);
         float wx = x1 - x0;
         if (wx < dp * 6) return;               /* 缩太小就不画了，免得糊成一片 */
         for (int i = -40; i <= 40; i++) {
@@ -341,7 +363,7 @@ public class SceneCanvas extends View {
             if (x < -1 || x > W + 1) continue;
             c.drawLine(x, 0, x, H, gridPaint);
         }
-        float y0 = toY(0), wy = toY(1) - y0;
+        float y0 = toY(vFrame.top), wy = toY(vFrame.bottom) - y0;
         for (int i = -40; i <= 40; i++) {
             if (i == 0 || i == 1) continue;
             float y = y0 + i * wy;
@@ -461,18 +483,11 @@ public class SceneCanvas extends View {
                 float dx = sx - downSx, dy = sy - downSy;
                 if (mode == 1) {
                     float nx = startX + dx, ny = startY + dy;
-                    if (freeMove || mod == MOD_OUTSIDE) {
-                        /* 不限定视频模式 / 音量上+下：只放开"正在拖的这一层"，
-                           可以摆到画幅外，输出那边只截画幅内的部分。
-                           边界只看自己（±LIMIT 帧），绝不参照别的源，
-                           否则别的层的摆放会反过来把这一层夹住 */
-                        nx = clamp(nx, -LIMIT, LIMIT);
-                        ny = clamp(ny, -LIMIT, LIMIT);
-                    } else {
-                        /* 关着就跟 1.8.8 一样，老老实实夹在画幅里 */
-                        nx = clamp(nx, 0f, Math.max(0f, 1f - ly.w));
-                        ny = clamp(ny, 0f, Math.max(0f, 1f - ly.h));
-                    }
+                    /* 两种模式都不夹在画幅里：
+                       关着时画幅跟着源走（源动，框跟着动）；打开时框钉死，源出框那部分不输出。
+                       边界只看自己（±LIMIT 帧），不参照别的源，免得被别人的摆放夹住 */
+                    nx = clamp(nx, -LIMIT, LIMIT);
+                    ny = clamp(ny, -LIMIT, LIMIT);
                     ly.x = nx;
                     ly.y = ny;
                 } else if (mod == MOD_CROP) {

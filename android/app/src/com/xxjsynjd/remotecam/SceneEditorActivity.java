@@ -39,7 +39,7 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
     private TextView eyeBtn;
     private TextView modeTip;
     private TextView freeBtn;
-    private boolean freeMove;
+    private boolean freeMove = true;   /* 默认放开：源本来就能摆到画幅外，靠自动取景看得见 */
 
     private final List<SceneCanvas.Layer> layers = new ArrayList<SceneCanvas.Layer>();
     private int sel = 0;
@@ -135,6 +135,7 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
     private void toggleFree() {
         freeMove = !freeMove;
         canvas.setFreeMove(freeMove);
+        new Config(this).setFreeMove(freeMove);
         freeBtn.setText(freeMove ? "不限定视频模式：开" : "不限定视频模式：关");
         freeBtn.setTextColor(Color.parseColor(freeMove ? "#8FD8FF" : "#9AA3B2"));
         DiagLog.log("场景编辑器 不限定视频模式：" + (freeMove ? "开" : "关"));
@@ -212,7 +213,7 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
         r0.addView(btn("放大", new View.OnClickListener() {
             @Override public void onClick(View v) { canvas.zoomBy(1.25f); }
         }), lp());
-        freeBtn = btn("不限定视频模式：关", new View.OnClickListener() {
+        freeBtn = btn("不限定视频模式：开", new View.OnClickListener() {
             @Override public void onClick(View v) { toggleFree(); }
         });
         root.addView(r0);
@@ -222,6 +223,8 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         r0b.addView(freeBtn);
         root.addView(r0b);
+        canvas.setFreeMove(freeMove);
+        freeBtn.setTextColor(Color.parseColor("#8FD8FF"));
 
         modeTip = new TextView(this);
         modeTip.setText("拖柄：等比缩放　（音量+ 自由 / 音量− 裁剪 / 音量+− 拖出画外）");
@@ -352,6 +355,12 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
         if (sel < 0) sel = 0;
         rebuildChips();
         pushToCanvas();
+        freeMove = new Config(this).freeMove();
+        canvas.setFreeMove(freeMove);
+        if (freeBtn != null) {
+            freeBtn.setText(freeMove ? "不限定视频模式：开" : "不限定视频模式：关");
+            freeBtn.setTextColor(Color.parseColor(freeMove ? "#8FD8FF" : "#9AA3B2"));
+        }
         canvas.post(new Runnable() {
             @Override public void run() { canvas.fit(); }
         });

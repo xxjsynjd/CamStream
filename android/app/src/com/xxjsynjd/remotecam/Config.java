@@ -96,6 +96,10 @@ public class Config {
     /** 场景画面的尺寸口径：in=按输入尺寸；edge=按图层右边缘/下边缘自动裁到内容范围 */
     public String sizeMode() { return sp.getString("sizemode", "in"); }
     public void setSizeMode(String v) { sp.edit().putString("sizemode", v == null ? "in" : v.trim()).apply(); }
+
+    /** 不限定视频模式：开=画幅钉死在输入尺寸、源可出框不输出；关=画幅跟着源走 */
+    public boolean freeMove() { return sp.getBoolean("freemove", false); }
+    public void setFreeMove(boolean v) { sp.edit().putBoolean("freemove", v).apply(); }
     /* 缩放滤波器（OBS Video 页 Downscale Filter）：disable/bilinear/bicubic/lanczos/area */
     public String vFilter() { return sp.getString("vfilter", "bilinear"); }
     public void setVFilter(String v) { sp.edit().putString("vfilter", v).apply(); }

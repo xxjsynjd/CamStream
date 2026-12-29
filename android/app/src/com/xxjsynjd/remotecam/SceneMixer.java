@@ -172,7 +172,40 @@ public class SceneMixer {
      *  - in   输入尺寸：跟采集/预设一致
      *  - edge 按图层右边缘/下边缘：把画布收到内容实际占用的那点范围，右边和下边的黑边不要
      */
+    /* 画幅在场景坐标里的范围：不限定视频模式=钉死 (0,0)-(1,1)；
+       关闭时画幅跟着源走，取所有可见源的包围盒 */
+    private float fx0 = 0f, fy0 = 0f, fx1 = 1f, fy1 = 1f;
+
+    private void applyFrame(PlaylistStore.Scene sc) {
+        if (new Config(ctx).freeMove() || layers.isEmpty()) {
+            fx0 = 0f; fy0 = 0f; fx1 = 1f; fy1 = 1f;
+            return;
+        }
+        float l = Float.MAX_VALUE, t = Float.MAX_VALUE, r = -Float.MAX_VALUE, b = -Float.MAX_VALUE;
+        for (Layer ly : layers) {
+            if (!ly.vis) continue;
+            l = Math.min(l, ly.x); t = Math.min(t, ly.y);
+            r = Math.max(r, ly.x + ly.w); b = Math.max(b, ly.y + ly.h);
+        }
+        if (l > r) { fx0 = 0f; fy0 = 0f; fx1 = 1f; fy1 = 1f; return; }
+        fx0 = l; fy0 = t; fx1 = r; fy1 = b;
+        if (fx1 - fx0 < 0.02f) fx1 = fx0 + 0.02f;
+        if (fy1 - fy0 < 0.02f) fy1 = fy0 + 0.02f;
+    }
+
     private void applySizeMode(PlaylistStore.Scene sc) {
+        applyFrame(sc);
+        if (!new Config(ctx).freeMove()) {
+            int w = Math.round(baseW * (fx1 - fx0));
+            int h = Math.round(baseH * (fy1 - fy0));
+            if (w % 2 != 0) w++;
+            if (h % 2 != 0) h++;
+            outW = Math.max(160, Math.min(baseW * 4, w));
+            outH = Math.max(120, Math.min(baseH * 4, h));
+            DiagLog.log("画幅跟源走：输出 " + outW + "x" + outH
+                    + " 起点 " + fx0 + "," + fy0 + " 大小 " + (fx1 - fx0) + "x" + (fy1 - fy0));
+            return;
+        }
         String mode = new Config(ctx).sizeMode();
         if (!"edge".equals(mode) || layers.isEmpty()) {
             outW = baseW;
@@ -280,8 +313,8 @@ public class SceneMixer {
         for (int i = layers.size() - 1; i >= 0; i--) {
             Layer ly = layers.get(i);
             if (!ly.vis) continue;
-            RectF dst = new RectF(ly.x * outW, ly.y * outH,
-                    (ly.x + ly.w) * outW, (ly.y + ly.h) * outH);
+            RectF dst = new RectF((ly.x - fx0) * outW, (ly.y - fy0) * outH,
+                    (ly.x + ly.w - fx0) * outW, (ly.y + ly.h - fy0) * outH);
             if (dst.right <= dst.left || dst.bottom <= dst.top) continue;
             int px = Math.max(1, Math.round(dst.width()));
             int py = Math.max(1, Math.round(dst.height()));
