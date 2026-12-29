@@ -3981,14 +3981,15 @@ public class MainActivity extends Activity {
         int insert = (int) aim[0];
         float edge = aim[1];
         if (plDropLine != null) {
+            float dp = getResources().getDisplayMetrics().density;
             int h = plDropLine.getLayoutParams() == null
-                    ? Math.max(2, (int) (tdp * 2f))
+                    ? Math.max(2, (int) (dp * 2f))
                     : plDropLine.getLayoutParams().height;
             /* 滞回：白线已经在一条边界上时，新算出来的边界离它不到 6dp 就不动，
                免得行边界差一两像素就把插位带偏一行 */
             if (plDropInsert >= 0 && plDropLine.getVisibility() == View.VISIBLE) {
                 float cur = plDropLine.getTranslationY() + h / 2f;
-                if (Math.abs(edge - cur) < tdp * 6f) return plDropInsert;
+                if (Math.abs(edge - cur) < dp * 6f) return plDropInsert;
             }
             /* 只用 translationY 平移：不碰 LayoutParams、不调 bringToFront。
                那两样每帧都会 requestLayout，把 ListView 反复重排，
