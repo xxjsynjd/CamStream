@@ -4130,17 +4130,15 @@ public class MainActivity extends Activity {
 
     /** 落点 y 落在第几行上（只数带 tag 的源行）；超出底部算最后一行 */
     private int dropIndexIn(LinearLayout box, float y, float dp) {
-        int last = -1;
-        int count = 0;
+        java.util.List<Float> mids = new java.util.ArrayList<Float>();
         for (int i = 0; i < box.getChildCount(); i++) {
             View c = box.getChildAt(i);
             if (!(c.getTag() instanceof String)) continue;
-            float mid = (c.getTop() + c.getBottom()) / 2f;
-            if (y < mid) return count;
-            last = count;
-            count++;
+            mids.add(Float.valueOf((c.getTop() + c.getBottom()) / 2f));
         }
-        return last;
+        float[] arr = new float[mids.size()];
+        for (int i = 0; i < arr.length; i++) arr[i] = mids.get(i).floatValue();
+        return QueueOps.dropIndex(y, arr);
     }
 
     /** 把源 id 挪到第 to 位，写回库并重排（不动正在输出的东西） */

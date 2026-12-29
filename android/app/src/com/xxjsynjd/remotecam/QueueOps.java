@@ -27,6 +27,20 @@ public final class QueueOps {
     }
 
     /**
+     * 拖动落点：mids 是每行的中线 y（从上到下），y 是手指/指针的 y。
+     * 返回应该插到第几位；落在最后一行下方就是最后一行（-1 = 没有行）。
+     */
+    public static int dropIndex(float y, float[] mids) {
+        int last = -1;
+        if (mids == null) return -1;
+        for (int i = 0; i < mids.length; i++) {
+            if (y < mids[i]) return i;
+            last = i;
+        }
+        return last;
+    }
+
+    /**
      * 删一批下标，原地改 list。
      * 返回 {删掉几首, 当前曲是否被删(0/1), 新的当前下标}；
      * 当前曲被删掉时新下标落在原位置的下一首（到头了就是最后一首，删空是 -1）。

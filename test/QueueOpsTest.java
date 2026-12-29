@@ -134,6 +134,28 @@ public class QueueOpsTest {
         check("越界删 数量", Integer.valueOf(r[0]), Integer.valueOf(0));
         checkList("越界删 队列不变", l, q("A", "B"));
 
+        /* ---------- 拖动落点 ---------- */
+        float[] mids = {20f, 60f, 100f};
+        check("落点 在首行上方(0)", Integer.valueOf(QueueOps.dropIndex(0f, mids)), Integer.valueOf(0));
+        check("落点 首行中线之上(19)", Integer.valueOf(QueueOps.dropIndex(19f, mids)), Integer.valueOf(0));
+        check("落点 首行中线正好(20)", Integer.valueOf(QueueOps.dropIndex(20f, mids)), Integer.valueOf(1));
+        check("落点 第二行中部(70)", Integer.valueOf(QueueOps.dropIndex(70f, mids)), Integer.valueOf(2));
+        check("落点 末行下方(200)", Integer.valueOf(QueueOps.dropIndex(200f, mids)), Integer.valueOf(2));
+        check("落点 没有行", Integer.valueOf(QueueOps.dropIndex(50f, new float[0])), Integer.valueOf(-1));
+        check("落点 负 y", Integer.valueOf(QueueOps.dropIndex(-10f, mids)), Integer.valueOf(0));
+
+        /* 落点 + 移动 串起来：把第 0 行拖到最后一行下面 = 挪到末尾 */
+        List<String> src = q("mic", "player", "player2");
+        int dst = QueueOps.dropIndex(200f, new float[]{20f, 60f, 100f});
+        QueueOps.move(src, 0, dst, 0);
+        checkList("拖源到末尾", src, q("player", "player2", "mic"));
+
+        /* 把最后一行拖到首行上方 = 挪到最前 */
+        src = q("mic", "player", "player2");
+        dst = QueueOps.dropIndex(0f, new float[]{20f, 60f, 100f});
+        QueueOps.move(src, 2, dst, -1);
+        checkList("拖源到最前", src, q("player2", "mic", "player"));
+
         System.out.println();
         System.out.println("通过 " + pass + " 项，失败 " + fail + " 项");
         if (fail > 0) System.exit(1);
