@@ -18,6 +18,9 @@ java -cp "$OUT" QueueOpsTest
 javac -encoding UTF-8 -d "$OUT" "$SRC/DropAim.java" "$HERE/DropAimTest.java"
 echo "== DropAim =="
 java -cp "$OUT" DropAimTest
+javac -encoding UTF-8 -d "$OUT" -cp "$OUT" "$HERE/DragScrollTest.java"
+echo "== DragScroll =="
+java -cp "$OUT" DragScrollTest
 
 javac -encoding UTF-8 -d "$OUT" "$SRC/Meta.java" "$HERE/MetaTest.java"
 echo "== Meta =="

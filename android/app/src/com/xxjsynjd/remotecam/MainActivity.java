@@ -4006,15 +4006,19 @@ public class MainActivity extends Activity {
         if (plDropLine != null) plDropLine.setVisibility(View.GONE);
     }
 
-    /** 界面上的插位（0..行数）换成真实队列里的落点下标；末尾就是队列长度 */
+    /** 界面上的插位（0..可见行数）换成真实队列里的落点下标；末尾就是队列长度 */
     private int insertReal(int insert) {
         int n = playAdapter.getCount();
         if (insert < 0) return -1;
-        if (insert >= n) {
+        /* insert 是「屏幕上第几行」，要先加上第一个可见行的位置才等于 adapter 的数据位置。
+           少了这一步，列表滚动过 first 行之后，落点就永远比白线偏 first 首：
+           滚 1 行差 1 首，滚 2 行差 2 首。 */
+        int pos = DropAim.adapterPos(insert, playList.getFirstVisiblePosition(), n);
+        if (pos >= n) {
             java.util.List<java.io.File> q = cur().queue();
             return q == null ? n : q.size();
         }
-        return playAdapter.realIndex(insert);
+        return playAdapter.realIndex(pos);
     }
 
     /**

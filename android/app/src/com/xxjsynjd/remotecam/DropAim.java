@@ -32,4 +32,23 @@ public final class DropAim {
         }
         return new float[]{ n, bottom };
     }
+
+    /**
+     * 可见行里的插位换成 adapter 的数据位置。
+     *
+     * getChildAt(k) 的 k 是「屏幕上第几行」（0 = 当前第一个可见行），
+     * 而 realIndex() 要的是「数据里第几行」。列表滚过 firstVisible 行之后，
+     * 两者差的正是这个数——漏掉它，落点会永远比白线偏 firstVisible 首：
+     * 滚 1 行差 1 首（上一首），滚 2 行差 2 首（上上首）。
+     *
+     * @param insertVisible 可见行口径的插位，0..可见行数
+     * @param firstVisible  playList.getFirstVisiblePosition()
+     * @param count         playAdapter.getCount()
+     * @return 数据位置；到底或越界时返回 count（表示插到末尾之后）
+     */
+    public static int adapterPos(int insertVisible, int firstVisible, int count) {
+        if (insertVisible < 0) return -1;
+        int pos = insertVisible + Math.max(0, firstVisible);
+        return pos >= count ? count : pos;
+    }
 }
