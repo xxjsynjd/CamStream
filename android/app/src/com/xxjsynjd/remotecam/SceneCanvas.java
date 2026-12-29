@@ -141,14 +141,13 @@ public class SceneCanvas extends View {
     public void setAutoFit(boolean on) { autoFit = on; }
 
     /**
-     * 画幅（输出框）在场景里的范围。
-     * 不限定视频模式关着：画幅跟着源走 —— 取所有源的包围盒（没有源就是 0..1）。
-     * 打开：画幅钉死在 (0,0)-(1,1)，源可以出框，框外不输出。
+     * 画幅（输出框）在场景里的范围 = 输出边界。
+     * 关：就是所有源的范围（输出边界由内容决定，不是相机那块 0..1），源动框跟着动。
+     * 开：框冻死在打开那一刻，源可以出框，框外像素不输出。
      */
     public void frameRect(RectF out) {
-        /* 框是一份持久的画幅：开=冻死不动，关=只有被拖的那一层出界才会把它撑大。
-           永远不会按"全场内容包围盒"去重算，框外的东西继续留在框外 */
-        if (hasFrame) { out.set(frm); return; }
+        /* 开：用冻结的那一份；关：直接按全部源算 */
+        if (freeMove && hasFrame) { out.set(frm); return; }
         /* 没有记录过画幅：就先按内容包围盒起一个 */
         float l = Float.MAX_VALUE, t = Float.MAX_VALUE, r = -Float.MAX_VALUE, b = -Float.MAX_VALUE;
         for (Layer ly : layers) {
@@ -177,8 +176,8 @@ public class SceneCanvas extends View {
 
     /**
      * 重算定界框（只在「不限定视频模式」关闭时跑）：
-     * 框 = 所有"有像素落在画面里"的源的范围 —— 源动，框跟着动；源缩放，框跟着缩放；
-     * 整块都在画面外的源不参与计算，该在外面的还是要在外面。开启时框冻结，这里直接返回。
+     * 框 = 全部源的范围。输出边界就是内容本身，源动框跟着动、源缩放框跟着缩放，
+     * 框外的像素按像素裁掉。开启时框冻结，这里直接返回。
      */
     void recomputeFrame() {
         if (freeMove) return;
@@ -186,9 +185,6 @@ public class SceneCanvas extends View {
         frameRect(cur);
         float l = Float.MAX_VALUE, t = Float.MAX_VALUE, r = -Float.MAX_VALUE, b = -Float.MAX_VALUE;
         for (Layer ly : layers) {
-            /* 按像素判断在不在画面里：只要有像素压在画面上就算（压在外面的那部分照旧被裁） */
-            if (ly.x + ly.w <= cur.left || ly.x >= cur.right) continue;
-            if (ly.y + ly.h <= cur.top || ly.y >= cur.bottom) continue;
             l = Math.min(l, ly.x); t = Math.min(t, ly.y);
             r = Math.max(r, ly.x + ly.w); b = Math.max(b, ly.y + ly.h);
         }
