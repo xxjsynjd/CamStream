@@ -220,6 +220,24 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
 
     private void rebuildChips() {
         chipBar.removeAllViews();
+        /* 摄像头固定在最底层，先放一个锁定的 chip 让人一眼看见它在 */
+        TextView camChip = new TextView(this);
+        camChip.setText("🎥 " + L.t("camSrc"));
+        camChip.setTextSize(12);
+        camChip.setTextColor(Color.parseColor("#8A9099"));
+        camChip.setPadding(dp(10), dp(6), dp(10), dp(6));
+        camChip.setBackgroundColor(Color.parseColor("#191A1F"));
+        camChip.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                Toast.makeText(SceneEditorActivity.this, L.t("camSrcTip"),
+                        Toast.LENGTH_SHORT).show();
+            }
+        });
+        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cp.setMargins(0, 0, dp(6), 0);
+        chipBar.addView(camChip, cp);
+
         for (int i = 0; i < layers.size(); i++) {
             final int idx = i;
             SceneCanvas.Layer ly = layers.get(i);

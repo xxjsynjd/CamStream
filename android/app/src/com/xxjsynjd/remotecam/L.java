@@ -397,6 +397,9 @@ public final class L {
         M.put("optKeepAwake", new String[]{"界面打开时保持屏幕常亮","Keep the screen on while the UI is open",null,null,null,null,null,null});
         M.put("optBootStart", new String[]{"开机登录后自动启动服务","Start the service automatically after boot",null,null,null,null,null,null});
         M.put("sceneEditor", new String[]{"场景编辑器","Scene editor",null,null,null,null,null,null});
+        M.put("camSrc", new String[]{"摄像头","Camera",null,null,null,null,null,null});
+        M.put("camSrcSub", new String[]{"固定底层 · 不可删","Fixed bottom layer",null,null,null,null,null,null});
+        M.put("camSrcTip", new String[]{"摄像头是场景的必备底层，一直铺满整幅，不能在源列表里删掉或隐藏","The camera is the mandatory bottom layer of a scene: always full-frame, cannot be removed or hidden",null,null,null,null,null,null});
         M.put("sceneSize", new String[]{"场景画面尺寸","Scene canvas size",null,null,null,null,null,null});
         M.put("sizeIn", new String[]{"输入尺寸","Input size",null,null,null,null,null,null});
         M.put("sizeEdge", new String[]{"按右下边缘自动（裁掉空边）","Auto from right/bottom edge",null,null,null,null,null,null});

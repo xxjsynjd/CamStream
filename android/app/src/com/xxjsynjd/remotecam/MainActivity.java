@@ -4495,6 +4495,8 @@ public class MainActivity extends Activity {
         for (int i = 0; i < srcs.size(); i++) {
             sourcesPage.addView(sourceRow(srcs.get(i), dp));
         }
+        /* 摄像头是场景的必备底层：固定挂在列表最下面（越靠下越在底层），不许删也不许隐藏 */
+        sourcesPage.addView(camFixedRow(dp));
 
         /* 拖到哪一行上松手 = 插到那个位置，按落点高低算 */
         sourcesPage.setOnDragListener(new View.OnDragListener() {
@@ -4693,6 +4695,57 @@ public class MainActivity extends Activity {
         refreshPlayList();
         refreshSourcesPage();
         syncViews();
+    }
+
+    /** 源列表里那条固定的「摄像头」：永远在最底层，不参与排序/删除/隐藏 */
+    private View camFixedRow(float dp) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        row.setBackground(PanelKit.itemBg(false, dp, PanelKit.GREY6));
+        row.setPadding((int) (dp * 10), (int) (dp * 8), (int) (dp * 10), (int) (dp * 8));
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        rlp.bottomMargin = (int) (dp * 4);
+        row.setLayoutParams(rlp);
+
+        android.widget.ImageView kind = new android.widget.ImageView(this);
+        kind.setImageResource(R.drawable.ic_obs_cam);
+        kind.setScaleType(android.widget.ImageView.ScaleType.CENTER);
+        LinearLayout.LayoutParams klp = new LinearLayout.LayoutParams(
+                (int) (dp * 20), (int) (dp * 20));
+        klp.rightMargin = (int) (dp * 8);
+        row.addView(kind, klp);
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setLayoutParams(new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        TextView nm = new TextView(this);
+        nm.setText(L.t("camSrc"));
+        nm.setTextSize(13);
+        nm.setTextColor(Color.parseColor("#D5D8DE"));
+        box.addView(nm);
+        TextView sub = new TextView(this);
+        sub.setText(L.t("camSrcSub"));
+        sub.setTextSize(10);
+        sub.setTextColor(Color.parseColor("#7D8590"));
+        box.addView(sub);
+        row.addView(box);
+
+        android.widget.ImageView lock = new android.widget.ImageView(this);
+        lock.setImageResource(R.drawable.ic_obs_lock);
+        lock.setScaleType(android.widget.ImageView.ScaleType.CENTER);
+        row.addView(lock, new LinearLayout.LayoutParams(
+                (int) (dp * 16), (int) (dp * 16)));
+
+        row.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                Toast.makeText(MainActivity.this, L.t("camSrcTip"),
+                        Toast.LENGTH_SHORT).show();
+            }
+        });
+        return row;
     }
 
     private View sourceRow(final String id, float dp) {
