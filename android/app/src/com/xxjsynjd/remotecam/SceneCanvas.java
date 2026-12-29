@@ -257,6 +257,11 @@ public class SceneCanvas extends View {
                     /* 裁剪：框变小→源窗口等比变小，像素密度不变，所以"裁"不会把画面缩掉 */
                     float nw = clamp(fx - ly.x, 0.05f, 1f - ly.x);
                     float nh = clamp(fy - ly.y, 0.05f, 1f - ly.y);
+                    /* 边界：框最多放到"源窗口刚好用尽"为止。再放就变成缩放了，那是另一件事 */
+                    float maxW = ly.w * ((1f - ly.cx) / Math.max(0.001f, ly.cw));
+                    float maxH = ly.h * ((1f - ly.cy) / Math.max(0.001f, ly.ch));
+                    nw = Math.min(nw, maxW);
+                    nh = Math.min(nh, maxH);
                     float fw = nw / Math.max(0.01f, ly.w);
                     float fh = nh / Math.max(0.01f, ly.h);
                     ly.cw = clamp(ly.cw * fw, 0.02f, 1f - ly.cx);

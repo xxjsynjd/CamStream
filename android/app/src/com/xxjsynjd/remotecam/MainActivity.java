@@ -4538,11 +4538,12 @@ public class MainActivity extends Activity {
     private void moveSourceTo(String id, int to) {
         PlaylistStore ps = PlaylistStore.get(this);
         String col = ps.currentName();
-        java.util.List<String> srcs = ps.sourcesOf(col);
+        java.util.List<String> srcs = ps.sourcesOf(col, ps.curSceneName(col));
         int from = srcs.indexOf(id);
-        if (from < 0 || from == to || to < 0 || to >= srcs.size()) return;
+        if (to >= srcs.size()) to = srcs.size() - 1;     /* 落到最下面那一行=cam 行时别越界 */
+        if (from < 0 || from == to || to < 0) return;
         srcs.add(to, srcs.remove(from));
-        ps.setSources(col, srcs);
+        ps.setSources(col, ps.curSceneName(col), srcs);
         DiagLog.log("源拖动排序：" + id + " " + from + " → " + to);
         syncViews();
     }
@@ -5922,17 +5923,23 @@ public class MainActivity extends Activity {
     }
 
     /** ↑ ↓ ：源顺序 */
+    /** ↑ ↓ ：把**选中的那一条**在场景里挪一位（之前是死换前两条，选谁都没用） */
     private void moveSource(int delta) {
         PlaylistStore ps = PlaylistStore.get(this);
-        String cur = ps.currentName();
-        java.util.List<String> srcs = ps.sourcesOf(cur);
+        String col = ps.currentName();
+        String scene = ps.curSceneName(col);
+        java.util.List<String> srcs = ps.sourcesOf(col, scene);
         if (srcs.size() < 2) return;
-        int i = delta < 0 ? 1 : 0;
-        int j = delta < 0 ? 0 : 1;
-        String t = srcs.get(i);
-        srcs.set(i, srcs.get(j));
-        srcs.set(j, t);
-        ps.setSources(cur, srcs);
+        int idx = srcs.indexOf(curInst);
+        if (idx < 0) {
+            Toast.makeText(this, "先在源列表里点一条再挪", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        int to = Math.max(0, Math.min(srcs.size() - 1, idx + delta));
+        if (to == idx) return;
+        srcs.add(to, srcs.remove(idx));
+        ps.setSources(col, scene, srcs);
+        DiagLog.log("源上移下移：" + curInst + " " + idx + " → " + to);
         syncViews();
     }
 
