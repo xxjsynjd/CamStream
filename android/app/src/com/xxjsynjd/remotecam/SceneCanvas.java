@@ -75,7 +75,7 @@ public class SceneCanvas extends View {
     private float zoom = 1f;
     private float camLeft = 0f, camTop = 0f;
     private static final float ZMIN = 0.25f, ZMAX = 5f;
-    private static final float LIMIT = 6f;           /* 画外拖动硬边界，防拖丢 */
+    private static final float LIMIT = 6f;           /* 画外拖动兜底硬边界，防拖丢 */
 
     private int sel = -1;
     private int mode;                 /* 0 空闲 1 移动 2 缩放 3 平移视图 4 捏合 */
@@ -228,7 +228,21 @@ public class SceneCanvas extends View {
         }
         c.restore();
 
-        /* 2) 图层：列表越靠前越在上层，跟源面板同一个顺序；画幅外的也照画 */
+        /* 2) edge 档：真正会推出去的那块框出来，框外压暗。压暗要画在图层下面，
+              否则源一拖出画幅就被暗幕盖住，看不见也抓不住 —— 输出里不显示 ≠ 编辑器里看不见 */
+        if (edgeMode && (outR < 0.999f || outB < 0.999f)) {
+            RectF keep = new RectF(full.left, full.top,
+                    full.left + full.width() * outR, full.top + full.height() * outB);
+            if (keep.right < full.right)
+                c.drawRect(keep.right, full.top, full.right, full.bottom, dim);
+            if (keep.bottom < full.bottom)
+                c.drawRect(full.left, keep.bottom, full.right, full.bottom, dim);
+            c.drawRect(keep, outFrame);
+            c.drawText(Math.round(outR * 100) + "% × " + Math.round(outB * 100) + "%",
+                    keep.left + dp * 6, keep.top + dp * 16, outLabel);
+        }
+
+        /* 3) 图层：列表越靠前越在上层，跟源面板同一个顺序；画幅外的也照画 */
         for (int i = layers.size() - 1; i >= 0; i--) {
             Layer ly = layers.get(i);
             rectOf(ly, tmp);
@@ -250,19 +264,6 @@ public class SceneCanvas extends View {
                 c.drawRect(tmp.right - s, tmp.bottom - s, tmp.right, tmp.bottom, handle);
             }
             c.drawText(ly.label == null ? ly.inst : ly.label, tmp.left + dp * 4, tmp.top + dp * 14, text);
-        }
-
-        /* 3) edge 档：把最后真正会推出去的那块框出来，框外的部分压暗，所见即输出 */
-        if (edgeMode && (outR < 0.999f || outB < 0.999f)) {
-            RectF keep = new RectF(full.left, full.top,
-                    full.left + full.width() * outR, full.top + full.height() * outB);
-            if (keep.right < full.right)
-                c.drawRect(keep.right, full.top, full.right, full.bottom, dim);
-            if (keep.bottom < full.bottom)
-                c.drawRect(full.left, keep.bottom, full.right, full.bottom, dim);
-            c.drawRect(keep, outFrame);
-            c.drawText(Math.round(outR * 100) + "% × " + Math.round(outB * 100) + "%",
-                    keep.left + dp * 6, keep.top + dp * 16, outLabel);
         }
 
         /* 画幅边框：告诉人哪块会被推出去 */
@@ -408,9 +409,13 @@ public class SceneCanvas extends View {
                 if (mode == 1) {
                     float nx = startX + dx, ny = startY + dy;
                     if (freeMove || mod == MOD_OUTSIDE) {
-                        /* 不限定视频模式 / 音量上+下：可以摆到画幅外，空间无限延伸 */
-                        nx = clamp(nx, -LIMIT, LIMIT);
-                        ny = clamp(ny, -LIMIT, LIMIT);
+                        /* 不限定视频模式 / 音量上+下：可以摆到画幅外。
+                           可拖范围以「所有视频源的右/下边界」为准（画幅本身也算一份），
+                           不是只按相机那一层算 —— 源越多、摆得越开，能拖的地方就越大 */
+                        float cr = Math.max(1f, contentRight(ly)) + 1f;
+                        float cb = Math.max(1f, contentBottom(ly)) + 1f;
+                        nx = clamp(nx, -Math.min(LIMIT, cr), Math.min(LIMIT, cr) - ly.w);
+                        ny = clamp(ny, -Math.min(LIMIT, cb), Math.min(LIMIT, cb) - ly.h);
                     } else {
                         nx = clamp(nx, 0f, Math.max(0f, 1f - ly.w));
                         ny = clamp(ny, 0f, Math.max(0f, 1f - ly.h));
@@ -465,6 +470,19 @@ public class SceneCanvas extends View {
      * 于是"想移动"变成"一直在缩放"，框再小就彻底挪不动。
      * 按框的尺寸自适应，始终给框中间留一块能直接拖动的地方。
      */
+    /* 所有源里最靠右/最靠下的边界，画幅本身始终算在内 */
+    private float contentRight(Layer self) {
+        float r = 1f;
+        for (Layer ly : layers) if (ly != self) r = Math.max(r, ly.x + ly.w);
+        return r;
+    }
+
+    private float contentBottom(Layer self) {
+        float b = 1f;
+        for (Layer ly : layers) if (ly != self) b = Math.max(b, ly.y + ly.h);
+        return b;
+    }
+
     private float handleOf(RectF r) {
         float cap = Math.min(r.width(), r.height()) * 0.45f;
         float s = Math.min(dp * 24, cap);
