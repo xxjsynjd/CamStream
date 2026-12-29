@@ -1187,8 +1187,12 @@ public class MainActivity extends Activity {
     /** 启动时自动检查更新（静默：没新版就不吭声，只有真有新版才弹） */
     private static long lastAutoCheckAt;
 
+    private static boolean autoCheckedOnce;
+
     private void autoCheckOnStart() {
+        if (autoCheckedOnce) return;
         if (!cfg.autoCheck()) return;
+        autoCheckedOnce = true;
         long now = android.os.SystemClock.elapsedRealtime();
         if (lastAutoCheckAt != 0 && now - lastAutoCheckAt < 600000L) return;
         lastAutoCheckAt = now;
@@ -1200,9 +1204,15 @@ public class MainActivity extends Activity {
                 }, 4000);
     }
 
+    /* 启动弹状态框也是每个进程只弹一次：界面重建时 onCreate 会再跑一遍，
+       不锁的话每次从设置页退回主界面都会再弹一个框 */
+    private static boolean statsShownOnce;
+
     /** 启动时弹一次状态（OBS 的 Open stats dialog on startup） */
     private void statsOnStartIfNeeded() {
+        if (statsShownOnce) return;
         if (!cfg.statsOnStart()) return;
+        statsShownOnce = true;
         new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
                 new Runnable() {
                     @Override public void run() {
