@@ -148,7 +148,8 @@ public class SceneCanvas extends View {
      * 打开：画幅钉死在 (0,0)-(1,1)，源可以出框，框外不输出。
      */
     public void frameRect(RectF out) {
-        if (freeMove) { out.set(0f, 0f, 1f, 1f); return; }
+        /* 开和关用的是同一个画幅：开启只是把框冻住（不随对象撑大），
+           大小还是开之前的状态，不是重置成输入尺寸 */
         if (hasFrame) { out.set(frm); return; }
         /* 没有记录过画幅：就先按内容包围盒起一个 */
         float l = Float.MAX_VALUE, t = Float.MAX_VALUE, r = -Float.MAX_VALUE, b = -Float.MAX_VALUE;
@@ -181,7 +182,7 @@ public class SceneCanvas extends View {
      * 框内移动 / 框外的其它源，一律不动框。
      */
     private void growTo(Layer ly) {
-        if (freeMove) return;
+        if (freeMove) return;   /* 开着：框冻结，源随便出框，出框部分输出裁掉 */
         frameRect(vFrame);
         float l = Math.min(vFrame.left, ly.x), t = Math.min(vFrame.top, ly.y);
         float r = Math.max(vFrame.right, ly.x + ly.w), b = Math.max(vFrame.bottom, ly.y + ly.h);
@@ -338,7 +339,7 @@ public class SceneCanvas extends View {
 
         /* 2) edge 档：真正会推出去的那块框出来，框外压暗。压暗要画在图层下面，
               否则源一拖出画幅就被暗幕盖住，看不见也抓不住 —— 输出里不显示 ≠ 编辑器里看不见 */
-        if (freeMove && edgeMode && (outR < 0.999f || outB < 0.999f)) {
+        if (freeMove && (outR < 0.999f || outB < 0.999f)) {
             RectF keep = new RectF(full.left, full.top,
                     full.left + full.width() * outR, full.top + full.height() * outB);
             if (keep.right < full.right)

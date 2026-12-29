@@ -177,10 +177,7 @@ public class SceneMixer {
     private float fx0 = 0f, fy0 = 0f, fx1 = 1f, fy1 = 1f;
 
     private void applyFrame(PlaylistStore.Scene sc) {
-        if (new Config(ctx).freeMove()) {
-            fx0 = 0f; fy0 = 0f; fx1 = 1f; fy1 = 1f;
-            return;
-        }
+        /* 开和关都按存下来的画幅出图：开启=框冻结（不随源撑大），关闭=源越界时会被撑大 */
         /* 关闭态：画幅是场景里存的那一个 —— 编辑器里框不动，只有源越界时才被撑大 */
         try {
             PlaylistStore ps = PlaylistStore.get(ctx);
@@ -214,44 +211,17 @@ public class SceneMixer {
 
     private void applySizeMode(PlaylistStore.Scene sc) {
         applyFrame(sc);
-        if (!new Config(ctx).freeMove()) {
-            int w = Math.round(baseW * (fx1 - fx0));
-            int h = Math.round(baseH * (fy1 - fy0));
-            if (w % 2 != 0) w++;
-            if (h % 2 != 0) h++;
-            outW = Math.max(160, Math.min(baseW * 4, w));
-            outH = Math.max(120, Math.min(baseH * 4, h));
-            DiagLog.log("画幅跟源走：输出 " + outW + "x" + outH
-                    + " 起点 " + fx0 + "," + fy0 + " 大小 " + (fx1 - fx0) + "x" + (fy1 - fy0));
-            return;
-        }
-        String mode = new Config(ctx).sizeMode();
-        if (!"edge".equals(mode) || layers.isEmpty()) {
-            outW = baseW;
-            outH = baseH;
-            return;
-        }
-        float mr = 0f, mb = 0f;
-        for (Layer ly : layers) {
-            float r = Math.min(1f, ly.x + ly.w);
-            float b = Math.min(1f, ly.y + ly.h);
-            if (!ly.vis) continue;
-            if (r > mr) mr = r;
-            if (b > mb) mb = b;
-        }
-        if (mr <= 0.02f || mb <= 0.02f) { outW = baseW; outH = baseH; return; }
-        int w = Math.round(baseW * mr);
-        int h = Math.round(baseH * mb);
+        /* 输出就是画幅这一块：框多大就出多大，框外的东西自然被裁掉 */
+        int w = Math.round(baseW * (fx1 - fx0));
+        int h = Math.round(baseH * (fy1 - fy0));
         if (w % 2 != 0) w++;
         if (h % 2 != 0) h++;
-        outW = Math.max(160, Math.min(baseW, w));
-        outH = Math.max(120, Math.min(baseH, h));
-        DiagLog.log("场景画面尺寸：按右上/下边缘收成 " + outW + "x" + outH
-                + "（内容范围 " + String.format(java.util.Locale.US, "%.3f", mr) + " x "
-                + String.format(java.util.Locale.US, "%.3f", mb) + "）");
+        outW = Math.max(160, Math.min(baseW * 4, w));
+        outH = Math.max(120, Math.min(baseH * 4, h));
+        DiagLog.log("画幅输出 " + outW + "x" + outH
+                + " 起点 " + fx0 + "," + fy0 + " 大小 " + (fx1 - fx0) + "x" + (fy1 - fy0));
     }
 
-    /** 这一路要是没在播，就按场景里的曲目给它装上并开播；已经在播就别打断 */
     private void ensurePlaying(PlaylistStore ps, PlaylistStore.Scene sc, String inst, Player pl) {
         try {
             if (pl.isPlayingNow()) return;

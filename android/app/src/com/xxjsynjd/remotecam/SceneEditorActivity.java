@@ -136,7 +136,7 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
         freeMove = !freeMove;
         canvas.setFreeMove(freeMove);
         new Config(this).setFreeMove(freeMove);
-        if (!freeMove) loadFrame();
+        canvas.invalidate();
         freeBtn.setText(freeMove ? "不限定视频模式：开" : "不限定视频模式：关");
         freeBtn.setTextColor(Color.parseColor(freeMove ? "#8FD8FF" : "#9AA3B2"));
         DiagLog.log("场景编辑器 不限定视频模式：" + (freeMove ? "开" : "关"));
