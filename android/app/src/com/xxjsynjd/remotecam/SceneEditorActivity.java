@@ -36,7 +36,6 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
     private TextView head;
     private TextView hint;
     private TextView opLabel;
-    private TextView camBtn;
     private TextView eyeBtn;
 
     private final List<SceneCanvas.Layer> layers = new ArrayList<SceneCanvas.Layer>();
@@ -135,13 +134,17 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
         root.addView(r2);
 
         LinearLayout r3 = row();
-        camBtn = btn("摄像头背景：关", new View.OnClickListener() {
-            @Override public void onClick(View v) { toggleCam(); }
-        });
-        r3.addView(camBtn, lp());
         r3.addView(btn("铺满", new View.OnClickListener() {
             @Override public void onClick(View v) { fillFrame(); }
         }), lp());
+
+        TextView camNote = new TextView(this);
+        camNote.setText("摄像头：固定底层，铺满整幅");
+        camNote.setTextSize(12);
+        camNote.setTextColor(Color.parseColor("#9AA3B2"));
+        camNote.setGravity(Gravity.CENTER);
+        r3.addView(camNote, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1.4f));
         root.addView(r3);
 
         hint = new TextView(this);
@@ -206,8 +209,6 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
             if (ly.h <= 0.01f) ly.h = 1f;
             layers.add(ly);
         }
-        boolean cam = "1".equals(ps.srcProp(col, sceneName, "scene", "cam", "0"));
-        camBtn.setText(cam ? "摄像头背景：开" : "摄像头背景：关");
         head.setText("场景编辑器 · " + sceneName);
         hint.setVisibility(layers.isEmpty() ? View.VISIBLE : View.GONE);
         if (sel >= layers.size()) sel = layers.size() - 1;
@@ -400,12 +401,6 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
         ps.removeSource(col, sceneName, ly.inst);
         sel = Math.max(0, sel - 1);
         reload();
-    }
-
-    private void toggleCam() {
-        boolean cam = "1".equals(ps.srcProp(col, sceneName, "scene", "cam", "0"));
-        ps.setSrcProp(col, sceneName, "scene", "cam", cam ? "0" : "1");
-        camBtn.setText(cam ? "摄像头背景：关" : "摄像头背景：开");
     }
 
     private static String fmt(float v) {

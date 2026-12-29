@@ -93,6 +93,9 @@ public class Config {
     /** 输出（编码）分辨率档位：src=跟采集一样，其余按档缩 */
     public String outPreset() { return sp.getString("outpreset", "src"); }
     public void setOutPreset(String p) { sp.edit().putString("outpreset", p).apply(); }
+    /** 场景画面的尺寸口径：in=按输入尺寸；edge=按图层右边缘/下边缘自动裁到内容范围 */
+    public String sizeMode() { return sp.getString("sizemode", "in"); }
+    public void setSizeMode(String v) { sp.edit().putString("sizemode", v == null ? "in" : v.trim()).apply(); }
     /* 缩放滤波器（OBS Video 页 Downscale Filter）：disable/bilinear/bicubic/lanczos/area */
     public String vFilter() { return sp.getString("vfilter", "bilinear"); }
     public void setVFilter(String v) { sp.edit().putString("vfilter", v).apply(); }

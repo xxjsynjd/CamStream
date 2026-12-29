@@ -60,7 +60,9 @@ public class SceneMixer {
     private final Context ctx;
     private final String col;
     private final String sceneName;
-    private final int outW, outH, quality, maxFps;
+    private final int baseW, baseH, quality, maxFps;
+    /** 实际输出尺寸：sizeMode=edge 时会按图层右/下边缘缩到内容范围 */
+    private int outW, outH;
     private final Listener cb;
     private final List<Layer> layers = new ArrayList<Layer>();
 
@@ -83,23 +85,24 @@ public class SceneMixer {
         this.ctx = c.getApplicationContext();
         this.col = col;
         this.sceneName = sceneName;
-        this.outW = Math.max(160, outW);
-        this.outH = Math.max(120, outH);
+        this.baseW = Math.max(160, outW);
+        this.baseH = Math.max(120, outH);
+        this.outW = this.baseW;
+        this.outH = this.baseH;
         this.quality = Math.max(30, Math.min(95, quality));
         this.maxFps = Math.max(1, Math.min(30, maxFps));
         this.cb = l;
     }
 
-    /** 场景里有没有要求把摄像头当背景 */
-    public boolean wantsCamera() { return camWanted; }
+    /** 摄像头是场景的必选底层：只要在踩场景，就得有它 */
+    public boolean wantsCamera() { return true; }
 
     public boolean running() { return run; }
 
     public long lastFrameAt() { return lastOutAt; }
 
-    /** 摄像头帧（服务那边把相机回调转过来）；不是用作背景就丢掉，省一次解码 */
+    /** 摄像头帧（服务那边把相机回调转过来） */
     public void setCameraFrame(byte[] jpeg) {
-        if (!camWanted) return;
         camFrame = jpeg;
         camAt = System.currentTimeMillis();
     }
@@ -111,7 +114,7 @@ public class SceneMixer {
         PlaylistStore.Scene sc = set == null ? null : set.scene(sceneName);
         if (sc == null) { cb.onError("场景不存在：" + sceneName); return; }
 
-        camWanted = "1".equals(sc.props.get(K_CAM));
+        camWanted = true;      /* 摄像头恒为底层 */
         List<String> srcs = new ArrayList<String>(sc.sources);
 
         for (String inst : srcs) {
@@ -143,6 +146,8 @@ public class SceneMixer {
                     + " 不透明 " + ly.op);
         }
 
+        applySizeMode(sc);
+
         run = true;
         comp = new Thread(new Runnable() {
             @Override public void run() { loop(); }
@@ -150,6 +155,38 @@ public class SceneMixer {
         comp.start();
         DiagLog.log("场景合成启动：" + col + " / " + sceneName + " 图层 " + layers.size()
                 + " 输出 " + outW + "x" + outH + " 摄像头背景 " + camWanted);
+    }
+
+    /**
+     * 画布尺寸口径（设置 → 视频 → 场景画面尺寸）：
+     *  - in   输入尺寸：跟采集/预设一致
+     *  - edge 按图层右边缘/下边缘：把画布收到内容实际占用的那点范围，右边和下边的黑边不要
+     */
+    private void applySizeMode(PlaylistStore.Scene sc) {
+        String mode = new Config(ctx).sizeMode();
+        if (!"edge".equals(mode) || layers.isEmpty()) {
+            outW = baseW;
+            outH = baseH;
+            return;
+        }
+        float mr = 0f, mb = 0f;
+        for (Layer ly : layers) {
+            float r = Math.min(1f, ly.x + ly.w);
+            float b = Math.min(1f, ly.y + ly.h);
+            if (!ly.vis) continue;
+            if (r > mr) mr = r;
+            if (b > mb) mb = b;
+        }
+        if (mr <= 0.02f || mb <= 0.02f) { outW = baseW; outH = baseH; return; }
+        int w = Math.round(baseW * mr);
+        int h = Math.round(baseH * mb);
+        if (w % 2 != 0) w++;
+        if (h % 2 != 0) h++;
+        outW = Math.max(160, Math.min(baseW, w));
+        outH = Math.max(120, Math.min(baseH, h));
+        DiagLog.log("场景画面尺寸：按右上/下边缘收成 " + outW + "x" + outH
+                + "（内容范围 " + String.format(java.util.Locale.US, "%.3f", mr) + " x "
+                + String.format(java.util.Locale.US, "%.3f", mb) + "）");
     }
 
     /** 这一路要是没在播，就按场景里的曲目给它装上并开播；已经在播就别打断 */

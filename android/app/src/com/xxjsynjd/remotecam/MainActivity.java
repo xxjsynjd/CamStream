@@ -2341,6 +2341,17 @@ public class MainActivity extends Activity {
                     }
                 }));
 
+        /* 场景画面尺寸：source=scene 合成时，画布按输入尺寸还是要按图层右下边缘自动收 */
+        final String[] smVals = {"in", "edge"};
+        String[] smLabels = {L.t("sizeIn"), L.t("sizeEdge")};
+        box.addView(comboRow(L.t("sceneSize"), smLabels,
+                indexOf(smVals, vcfg.sizeMode()), new Combo.OnPick() {
+                    @Override public void onPick(int i) {
+                        new Config(MainActivity.this).setSizeMode(smVals[i]);
+                        DiagLog.log("场景画面尺寸：" + smVals[i]);
+                    }
+                }));
+
         /* 输出（编码）分辨率：OBS 的 Output (Scaled) Resolution，真在压缩前缩放 */
         String[] outItems = {L.t("outResSrc"), "1080p", "720p", "480p", "360p"};
         String[] outVals = {"src", "1080p", "720p", "480p", "360p"};

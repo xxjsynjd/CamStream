@@ -397,6 +397,9 @@ public final class L {
         M.put("optKeepAwake", new String[]{"界面打开时保持屏幕常亮","Keep the screen on while the UI is open",null,null,null,null,null,null});
         M.put("optBootStart", new String[]{"开机登录后自动启动服务","Start the service automatically after boot",null,null,null,null,null,null});
         M.put("sceneEditor", new String[]{"场景编辑器","Scene editor",null,null,null,null,null,null});
+        M.put("sceneSize", new String[]{"场景画面尺寸","Scene canvas size",null,null,null,null,null,null});
+        M.put("sizeIn", new String[]{"输入尺寸","Input size",null,null,null,null,null,null});
+        M.put("sizeEdge", new String[]{"按右下边缘自动（裁掉空边）","Auto from right/bottom edge",null,null,null,null,null,null});
         M.put("startup", new String[]{"启动","Startup",null,null,null,null,null,null});
         M.put("notices", new String[]{"确认提示","Confirmations",null,null,null,null,null,null});
         M.put("optAutoCheck", new String[]{"启动时自动检查更新（没新版不打扰）","Check for updates on startup (silent unless there is one)",null,null,null,null,null,null});
