@@ -374,7 +374,7 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
             freeBtn.setTextColor(Color.parseColor(freeMove ? "#8FD8FF" : "#9AA3B2"));
         }
         canvas.post(new Runnable() {
-            @Override public void run() { canvas.fit(); }
+            @Override public void run() { canvas.recomputeFrame(); canvas.fit(); }
         });
         loadStills();
     }

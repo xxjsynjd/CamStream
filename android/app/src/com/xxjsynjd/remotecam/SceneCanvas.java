@@ -176,15 +176,27 @@ public class SceneCanvas extends View {
     public void setFrameListener(OnFrame l) { frameCb = l; }
 
     /**
-     * 关闭「不限定视频模式」时：框本来不动，但这个源被摆到了框外，就把框撑开把它包进来。
-     * 框内移动 / 框外的其它源，一律不动框。
+     * 重算定界框（只在「不限定视频模式」关闭时跑）：
+     * 框 = 所有"有像素落在画面里"的源的范围 —— 源动，框跟着动；源缩放，框跟着缩放；
+     * 整块都在画面外的源不参与计算，该在外面的还是要在外面。开启时框冻结，这里直接返回。
      */
-    private void growTo(Layer ly) {
-        if (freeMove) return;   /* 开着：框冻结，源随便出框，出框部分输出裁掉 */
-        frameRect(vFrame);
-        float l = Math.min(vFrame.left, ly.x), t = Math.min(vFrame.top, ly.y);
-        float r = Math.max(vFrame.right, ly.x + ly.w), b = Math.max(vFrame.bottom, ly.y + ly.h);
-        if (l == vFrame.left && t == vFrame.top && r == vFrame.right && b == vFrame.bottom) return;
+    void recomputeFrame() {
+        if (freeMove) return;
+        RectF cur = new RectF();
+        frameRect(cur);
+        float l = Float.MAX_VALUE, t = Float.MAX_VALUE, r = -Float.MAX_VALUE, b = -Float.MAX_VALUE;
+        for (Layer ly : layers) {
+            /* 按像素判断在不在画面里：只要有像素压在画面上就算（压在外面的那部分照旧被裁） */
+            if (ly.x + ly.w <= cur.left || ly.x >= cur.right) continue;
+            if (ly.y + ly.h <= cur.top || ly.y >= cur.bottom) continue;
+            l = Math.min(l, ly.x); t = Math.min(t, ly.y);
+            r = Math.max(r, ly.x + ly.w); b = Math.max(b, ly.y + ly.h);
+        }
+        if (l > r) return;
+        if (r - l < 0.02f) r = l + 0.02f;
+        if (b - t < 0.02f) b = t + 0.02f;
+        if (Math.abs(l - cur.left) < 0.0005f && Math.abs(t - cur.top) < 0.0005f
+                && Math.abs(r - cur.right) < 0.0005f && Math.abs(b - cur.bottom) < 0.0005f) return;
         frm.set(l, t, r, b);
         hasFrame = true;
         if (frameCb != null) frameCb.onFrame(frm.left, frm.top, frm.right, frm.bottom);
@@ -519,7 +531,7 @@ public class SceneCanvas extends View {
                     ny = clamp(ny, -LIMIT, LIMIT);
                     ly.x = nx;
                     ly.y = ny;
-                    growTo(ly);
+                    recomputeFrame();
                 } else if (mod == MOD_CROP) {
                     /* 裁剪：框变小→源窗口等比变小，像素密度不变，所以"裁"不会把画面缩掉 */
                     float nw = clamp(startW + dx, 0.02f, 4f);
@@ -548,7 +560,7 @@ public class SceneCanvas extends View {
                     ly.w = w;
                     ly.h = clamp(w * ratio0, Math.max(0.02f, dp * 10 / pxY()), 4f);
                 }
-                growTo(ly);
+                recomputeFrame();
                 if (cb != null) cb.onRect(sel, ly);
                 keepVisible(px, py);
                 invalidate();
