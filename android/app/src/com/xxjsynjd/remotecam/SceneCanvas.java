@@ -13,10 +13,13 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 场景编辑画布：黑底，把每一路源的「当前画面」（没有画面就用灰块）按矩形画出来，
- * 手指按住框内拖动就是移动，按住右下角那个小方块拖动就是改大小。
+ * 场景编辑画布。
  *
- * 坐标一律用 0~1 的相对值，跟输出分辨率解耦 —— 编辑时按画布大小换算，运行时按 720p/1080p 换算。
+ * 跟 OBS 一样：**画幅只是镜头框，空间是无限延伸的**——源可以摆到画幅外、甚至完全在画外，
+ * 编辑器会自动把镜头拉远，让你始终看得见所有源和画幅。
+ *
+ * 坐标一律是「画幅」为单位：x=0 是画幅左边缘，x=1 是右边缘，负数/大于 1 就是画幅外。
+ * 手指按住框内拖动是移动，按住右下角小方块拖动是缩放/裁剪（看修饰键）。
  */
 public class SceneCanvas extends View {
 
@@ -50,23 +53,32 @@ public class SceneCanvas extends View {
     private final Paint dim = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint outFrame = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint outLabel = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint frameLine = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint frameLabel = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final float dp;
 
-    /* 摄像头底图：跟输出画面一样 cover 铺满 */
+    /* 摄像头底图：跟输出画面一样 cover 铺满画幅 */
     private Bitmap cam;
     /* edge 档时输出范围（0~1），范围外要压暗，跟实际输出对齐 */
     private boolean edgeMode;
     private float outR = 1f, outB = 1f;
 
-    /** 拖手柄时的修饰：0 等比缩放，1 自由缩放（音量上键），2 裁剪（音量下键） */
-    public static final int MOD_ASPECT = 0, MOD_FREE = 1, MOD_CROP = 2;
+    /** 拖手柄时的修饰：0 等比缩放，1 自由缩放（音量上），2 裁剪（音量下），3 可移出画幅（音量上+下） */
+    public static final int MOD_ASPECT = 0, MOD_FREE = 1, MOD_CROP = 2, MOD_OUTSIDE = 3;
     private int mod = MOD_ASPECT;
     private float ratio0 = 1f;        /* 起拖时的宽高比，等比缩放靠它 */
-    private float w0, h0;
+
+    /* 镜头：把「场景坐标」映射到视图像素。框画幅 = (0,0)-(1,1)，画幅外也能看到 */
+    private float camScale = 1f, camLeft = 0f, camTop = 0f;
+    private final RectF frameRect = new RectF();
+    private static final float PAD = 0.05f;          /* 镜头留白（占场景跨度比例） */
+    private static final float LIMIT = 6f;           /* 画外拖动的硬边界，防止拖丢 */
 
     private int sel = -1;
     private int mode;                 /* 0 空闲 1 移动 2 缩放 */
-    private float grabX, grabY;       /* 手指按下时相对图层左上角的比例偏移 */
+    private float downSx, downSy;     /* 按下点的场景坐标 */
+    private float startX, startY, startW, startH;
     private OnEdit cb;
 
     public SceneCanvas(Context c) {
@@ -92,7 +104,13 @@ public class SceneCanvas extends View {
         outFrame.setPathEffect(new android.graphics.DashPathEffect(new float[] { dp * 6, dp * 4 }, 0));
         outLabel.setColor(Color.parseColor("#FFC53D"));
         outLabel.setTextSize(dp * 11);
-        setBackgroundColor(Color.BLACK);
+
+        frameLine.setStyle(Paint.Style.STROKE);
+        frameLine.setStrokeWidth(dp * 1);
+        frameLine.setColor(Color.parseColor("#5A6272"));
+        frameLabel.setColor(Color.parseColor("#5A6272"));
+        frameLabel.setTextSize(dp * 10);
+        bgPaint.setColor(Color.parseColor("#0B0D12"));
     }
 
     public void setOnEdit(OnEdit l) { cb = l; }
@@ -135,22 +153,63 @@ public class SceneCanvas extends View {
         setMeasuredDimension(w, want);
     }
 
+    /**
+     * 算镜头：把所有源 + 画幅 (0,0)-(1,1) 都框进来，等比放进视图，四周留一点白。
+     * 源被拖到画幅外时镜头自动拉远，所以画布看起来是"无限延伸"的。
+     */
+    private void computeCamera() {
+        if (getWidth() <= 0 || getHeight() <= 0) return;
+        float left = 0f, top = 0f, right = 1f, bottom = 1f;
+        for (Layer ly : layers) {
+            left = Math.min(left, ly.x);
+            top = Math.min(top, ly.y);
+            right = Math.max(right, ly.x + ly.w);
+            bottom = Math.max(bottom, ly.y + ly.h);
+        }
+        float sw = Math.max(0.2f, right - left);
+        float sh = Math.max(0.2f, bottom - top);
+        float padX = sw * PAD, padY = sh * PAD;
+        left -= padX; right += padX; top -= padY; bottom += padY;
+        sw = right - left; sh = bottom - top;
+
+        float s = Math.min(getWidth() / sw, getHeight() / sh);
+        camScale = s;
+        /* 居中 */
+        camLeft = left - ((getWidth() / s) - sw) / 2f;
+        camTop = top - ((getHeight() / s) - sh) / 2f;
+
+        frameRect.set(toX(0), toY(0), toX(1), toY(1));
+    }
+
+    private float toX(float sx) { return (sx - camLeft) * camScale; }
+    private float toY(float sy) { return (sy - camTop) * camScale; }
+    private float toSceneX(float px) { return camLeft + px / camScale; }
+    private float toSceneY(float py) { return camTop + py / camScale; }
+
     @Override protected void onDraw(Canvas c) {
         super.onDraw(c);
+        computeCamera();
         int W = getWidth(), H = getHeight();
+        RectF full = new RectF(frameRect);
 
-        /* 1) 摄像头：跟 SceneMixer 一样 cover 铺满整幅，没有帧就画一块 CAM 冷板 */
-        RectF full = new RectF(0, 0, W, H);
+        /* 0) 画幅外：比画幅暗一档，表示"这里不会被推出去" */
+        c.drawRect(0, 0, W, H, bgPaint);
+
+        /* 1) 画幅里：摄像头 cover 铺满整幅，没有帧就画一块 CAM 冷板 */
+        c.save();
+        c.clipRect(full);
         if (cam != null && !cam.isRecycled()) {
-            RectF src = coverRect(cam.getWidth(), cam.getHeight(), W, H);
+            RectF src = coverRect(cam.getWidth(), cam.getHeight(),
+                    Math.round(full.width()), Math.round(full.height()));
             src.round(tmpI);
             c.drawBitmap(cam, tmpI, full, fill);
         } else {
             c.drawRect(full, camPlate);
-            c.drawText("CAMERA", W / 2f, H / 2f, camText);
+            c.drawText("CAMERA", full.centerX(), full.centerY(), camText);
         }
+        c.restore();
 
-        /* 2) 图层：列表越靠前越在上层，跟源面板同一个顺序 */
+        /* 2) 图层：列表越靠前越在上层，跟源面板同一个顺序；画幅外的也照画，方便摆 */
         for (int i = layers.size() - 1; i >= 0; i--) {
             Layer ly = layers.get(i);
             rectOf(ly, tmp);
@@ -169,20 +228,28 @@ public class SceneCanvas extends View {
             fill.setAlpha(255);
             if (i == sel) {
                 c.drawRect(tmp, frame);
-                float s = dp * 18;
+                float s = Math.max(dp * 10, Math.min(dp * 18, tmp.width() / 3));
                 c.drawRect(tmp.right - s, tmp.bottom - s, tmp.right, tmp.bottom, handle);
             }
             c.drawText(ly.label == null ? ly.inst : ly.label, tmp.left + dp * 4, tmp.top + dp * 14, text);
         }
+
         /* 3) edge 档：把最后真正会推出去的那块框出来，框外的部分压暗，所见即输出 */
         if (edgeMode && (outR < 0.999f || outB < 0.999f)) {
-            RectF keep = new RectF(0, 0, W * outR, H * outB);
-            c.drawRect(keep.right, 0, W, H, dim);
-            c.drawRect(0, keep.bottom, W, H, dim);
+            RectF keep = new RectF(full.left, full.top,
+                    full.left + full.width() * outR, full.top + full.height() * outB);
+            if (keep.right < full.right)
+                c.drawRect(keep.right, full.top, full.right, full.bottom, dim);
+            if (keep.bottom < full.bottom)
+                c.drawRect(full.left, keep.bottom, full.right, full.bottom, dim);
             c.drawRect(keep, outFrame);
             c.drawText(Math.round(outR * 100) + "% × " + Math.round(outB * 100) + "%",
                     keep.left + dp * 6, keep.top + dp * 16, outLabel);
         }
+
+        /* 画幅边框：告诉人哪块会被推出去 */
+        c.drawRect(full, frameLine);
+        c.drawText("输出画面", full.left + dp * 6, full.top - dp * 6, frameLabel);
 
         if (layers.isEmpty()) {
             Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -211,14 +278,13 @@ public class SceneCanvas extends View {
     }
 
     private void rectOf(Layer ly, RectF out) {
-        out.set(ly.x * getWidth(), ly.y * getHeight(),
-                (ly.x + ly.w) * getWidth(), (ly.y + ly.h) * getHeight());
+        out.set(toX(ly.x), toY(ly.y), toX(ly.x + ly.w), toY(ly.y + ly.h));
     }
 
     @Override public boolean onTouchEvent(MotionEvent e) {
         if (layers.isEmpty()) return false;
         float px = e.getX(), py = e.getY();
-        int W = getWidth(), H = getHeight();
+        float sx = toSceneX(px), sy = toSceneY(py);
 
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN: {
@@ -236,52 +302,55 @@ public class SceneCanvas extends View {
                 rectOf(ly, tmp);
                 float s = dp * 24;
                 mode = (px > tmp.right - s && py > tmp.bottom - s) ? 2 : 1;
-                if (mode == 2) {
-                    w0 = Math.max(0.01f, ly.w);
-                    h0 = Math.max(0.01f, ly.h);
-                    ratio0 = ly.h / w0;          /* 默认等比：按起拖那一刻的比例走 */
-                }
-                grabX = (px / (float) W - ly.x);
-                grabY = (py / (float) H - ly.y);
+                downSx = sx;
+                downSy = sy;
+                startX = ly.x; startY = ly.y; startW = ly.w; startH = ly.h;
+                ratio0 = ly.h / Math.max(0.01f, ly.w);
                 invalidate();
                 return true;
             }
             case MotionEvent.ACTION_MOVE: {
                 if (mode == 0 || sel < 0) return false;
                 Layer ly = layers.get(sel);
-                float fx = px / (float) W, fy = py / (float) H;
+                float dx = sx - downSx, dy = sy - downSy;
                 if (mode == 1) {
-                    ly.x = clamp(fx - grabX, 0f, 1f - ly.w);
-                    ly.y = clamp(fy - grabY, 0f, 1f - ly.h);
+                    float nx = startX + dx, ny = startY + dy;
+                    if (mod == MOD_OUTSIDE) {
+                        /* 音量上+下：可以拖到画幅外，画布无限延伸 */
+                        nx = clamp(nx, -LIMIT, LIMIT);
+                        ny = clamp(ny, -LIMIT, LIMIT);
+                    } else {
+                        nx = clamp(nx, 0f, Math.max(0f, 1f - ly.w));
+                        ny = clamp(ny, 0f, Math.max(0f, 1f - ly.h));
+                    }
+                    ly.x = nx;
+                    ly.y = ny;
                 } else if (mod == MOD_CROP) {
                     /* 裁剪：框变小→源窗口等比变小，像素密度不变，所以"裁"不会把画面缩掉 */
-                    float nw = clamp(fx - ly.x, 0.05f, 1f - ly.x);
-                    float nh = clamp(fy - ly.y, 0.05f, 1f - ly.y);
+                    float nw = clamp(startW + dx, 0.05f, 4f);
+                    float nh = clamp(startH + dy, 0.05f, 4f);
                     /* 边界：框最多放到"源窗口刚好用尽"为止。再放就变成缩放了，那是另一件事 */
                     float maxW = ly.w * ((1f - ly.cx) / Math.max(0.001f, ly.cw));
                     float maxH = ly.h * ((1f - ly.cy) / Math.max(0.001f, ly.ch));
                     nw = Math.min(nw, maxW);
                     nh = Math.min(nh, maxH);
-                    float fw = nw / Math.max(0.01f, ly.w);
-                    float fh = nh / Math.max(0.01f, ly.h);
-                    ly.cw = clamp(ly.cw * fw, 0.02f, 1f - ly.cx);
-                    ly.ch = clamp(ly.ch * fh, 0.02f, 1f - ly.cy);
+                    float fw2 = nw / Math.max(0.01f, ly.w);
+                    float fh2 = nh / Math.max(0.01f, ly.h);
+                    ly.cw = clamp(ly.cw * fw2, 0.02f, 1f - ly.cx);
+                    ly.ch = clamp(ly.ch * fh2, 0.02f, 1f - ly.cy);
                     ly.w = nw;
                     ly.h = nh;
                     ly.crop = (ly.cw < 0.999f || ly.ch < 0.999f);
                     if (cb != null) cb.onCrop(sel, ly);
                 } else if (mod == MOD_FREE) {
                     /* 音量上键：自由缩放，只动框，源窗口不动 */
-                    ly.w = clamp(fx - ly.x, 0.05f, 1f - ly.x);
-                    ly.h = clamp(fy - ly.y, 0.05f, 1f - ly.y);
-                    w0 = ly.w; h0 = ly.h; ratio0 = ly.h / Math.max(0.01f, ly.w);
+                    ly.w = clamp(startW + dx, 0.05f, 4f);
+                    ly.h = clamp(startH + dy, 0.05f, 4f);
                 } else {
                     /* 默认：等比缩放，只动框，源窗口不动 */
-                    ly.w = clamp(fx - ly.x, 0.05f, 1f - ly.x);
-                    float h = ly.w * ratio0;
-                    if (ly.y + h > 1f) { h = 1f - ly.y; ly.w = h / Math.max(0.01f, ratio0); }
-                    ly.h = clamp(h, 0.05f, 1f - ly.y);
-                    w0 = ly.w; h0 = ly.h;
+                    float w = clamp(startW + dx, 0.05f, 4f);
+                    ly.w = w;
+                    ly.h = clamp(w * ratio0, 0.05f, 4f);
                 }
                 if (cb != null) cb.onRect(sel, ly);
                 invalidate();
@@ -290,6 +359,7 @@ public class SceneCanvas extends View {
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL:
                 mode = 0;
+                invalidate();
                 return true;
         }
         return super.onTouchEvent(e);

@@ -93,37 +93,47 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
 
     /* ---------------- 音量键当修饰键 ---------------- */
 
+    private boolean volUp, volDown;
+
     @Override public boolean onKeyDown(int code, android.view.KeyEvent e) {
-        if (code == android.view.KeyEvent.KEYCODE_VOLUME_UP) {
-            canvas.setModifier(SceneCanvas.MOD_FREE);
-            if (modeTip != null) modeTip.setText("拖柄：自由缩放（不等比）");
-            toastOnce("上键按住：拖手柄 = 自由缩放（不等比）");
-            return true;
-        }
-        if (code == android.view.KeyEvent.KEYCODE_VOLUME_DOWN) {
-            canvas.setModifier(SceneCanvas.MOD_CROP);
-            if (modeTip != null) modeTip.setText("拖柄：裁剪画面（内容不缩放，框变小=裁掉）");
-            toastOnce("下键按住：拖手柄 = 裁剪画面（内容不缩放）");
-            return true;
-        }
+        if (code == android.view.KeyEvent.KEYCODE_VOLUME_UP) { volUp = true; applyMod(); return true; }
+        if (code == android.view.KeyEvent.KEYCODE_VOLUME_DOWN) { volDown = true; applyMod(); return true; }
         return super.onKeyDown(code, e);
     }
 
     @Override public boolean onKeyUp(int code, android.view.KeyEvent e) {
-        if (code == android.view.KeyEvent.KEYCODE_VOLUME_UP
-                || code == android.view.KeyEvent.KEYCODE_VOLUME_DOWN) {
-            canvas.setModifier(SceneCanvas.MOD_ASPECT);
-            if (modeTip != null) modeTip.setText("拖柄：等比缩放　（按住音量+ = 自由缩放，音量− = 裁剪）");
-            lastTip = 0;
-            return true;
-        }
+        if (code == android.view.KeyEvent.KEYCODE_VOLUME_UP) { volUp = false; applyMod(); return true; }
+        if (code == android.view.KeyEvent.KEYCODE_VOLUME_DOWN) { volDown = false; applyMod(); return true; }
         return super.onKeyUp(code, e);
     }
 
+    /** 三个音量组合：上=自由缩放，下=裁剪，上+下=可以拖到画面外（画布无限延伸） */
+    private void applyMod() {
+        int m;
+        String tip;
+        if (volUp && volDown) {
+            m = SceneCanvas.MOD_OUTSIDE;
+            tip = "拖：可拖到画面外（画布无限延伸）";
+        } else if (volUp) {
+            m = SceneCanvas.MOD_FREE;
+            tip = "拖柄：自由缩放（不等比）";
+        } else if (volDown) {
+            m = SceneCanvas.MOD_CROP;
+            tip = "拖柄：裁剪画面（内容不缩放，框变小=裁掉）";
+        } else {
+            m = SceneCanvas.MOD_ASPECT;
+            tip = "拖柄：等比缩放　（音量+ 自由 / 音量− 裁剪 / 音量+− 拖出画外）";
+        }
+        canvas.setModifier(m);
+        if (modeTip != null) modeTip.setText(tip);
+        toastOnce(tip);
+    }
+
     private long lastTip;
+
     private void toastOnce(String t) {
         long now = System.currentTimeMillis();
-        if (now - lastTip < 800) return;
+        if (now - lastTip < 600) return;
         lastTip = now;
         Toast.makeText(this, t, Toast.LENGTH_SHORT).show();
     }
@@ -182,7 +192,7 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
         root.addView(hs);
 
         modeTip = new TextView(this);
-        modeTip.setText("拖柄：等比缩放　（按住音量+ = 自由缩放，音量− = 裁剪）");
+        modeTip.setText("拖柄：等比缩放　（音量+ 自由 / 音量− 裁剪 / 音量+− 拖出画外）");
         modeTip.setTextSize(11);
         modeTip.setTextColor(Color.parseColor("#7D8590"));
         modeTip.setPadding(dp(10), 0, dp(10), dp(4));
