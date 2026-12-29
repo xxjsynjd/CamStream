@@ -155,9 +155,22 @@ public class SceneCanvas extends View {
         /* 开：框冻死，谁也不跟 */
         if (freeMove && hasFrame) { out.set(frm); return; }
         if (hasFrame) {
-            /* 关：框跟着框里的内容走（整框平移、尺寸不变），框外的东西既不参与也不撑框 */
+            /* 关：分两支
+               ① 内容全部待在框里 → 左上钉住，右下角按内容走（跟着位置缩放）
+               ② 内容有一部分探出框 → 整框跟它平移，尺寸不变，探出去的部分仍在框外
+               框外整块的东西永远不参与 */
             out.set(frm);
-            if (followMembers(out)) return;
+            RectF m = new RectF();
+            if (!hasRel || !curMemberBox(m)) return;
+            boolean inside = m.left >= frm.left - 0.0001f && m.top >= frm.top - 0.0001f
+                    && m.right <= frm.right + 0.0001f && m.bottom <= frm.bottom + 0.0001f;
+            if (inside) {
+                out.set(frm.left, frm.top,
+                        Math.max(frm.left + 0.02f, m.right),
+                        Math.max(frm.top + 0.02f, m.bottom));
+                return;
+            }
+            followMembers(out);
             return;
         }
         float l = Float.MAX_VALUE, t = Float.MAX_VALUE, r = -Float.MAX_VALUE, b = -Float.MAX_VALUE;
