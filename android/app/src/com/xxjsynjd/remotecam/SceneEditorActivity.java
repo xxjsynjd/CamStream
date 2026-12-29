@@ -204,7 +204,7 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
 
         LinearLayout r0 = row();
         r0.addView(btn("适应", new View.OnClickListener() {
-            @Override public void onClick(View v) { canvas.fit(); }
+            @Override public void onClick(View v) { canvas.setAutoFit(true); canvas.fit(); }
         }), lp());
         r0.addView(btn("缩小", new View.OnClickListener() {
             @Override public void onClick(View v) { canvas.zoomBy(0.8f); }

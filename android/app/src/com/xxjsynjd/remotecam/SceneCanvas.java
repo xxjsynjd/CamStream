@@ -71,6 +71,10 @@ public class SceneCanvas extends View {
     /* 「不限定视频模式」：打开后拖图层可以离开画幅（等同音量上+下），默认关 */
     private boolean freeMove;
 
+    /* 自动取景：跟 1.8.8 那套镜头一样，内容跑到视野外就自动把镜头拉远，
+       这样源摆到画幅外也永远看得见。手动捏合/平移/缩放之后交还给用户 */
+    private boolean autoFit = true;
+
     /* 视图：zoom + 平移（场景单位，视图左上角对应的场景坐标） */
     private float zoom = 1f;
     private float camLeft = 0f, camTop = 0f;
@@ -123,10 +127,50 @@ public class SceneCanvas extends View {
         layers.clear();
         layers.addAll(ls);
         sel = selected;
+        if (autoFit) post(new Runnable() {
+            @Override public void run() { fit(); }
+        });
         invalidate();
     }
 
     public void setModifier(int m) { mod = m; }
+
+    /** 自动取景开关：点「适应」恢复自动，手动缩放/平移后自动关掉 */
+    public void setAutoFit(boolean on) { autoFit = on; }
+
+    /** 画幅 + 所有源的包围盒 */
+    private RectF bounds(RectF out) {
+        out.set(0f, 0f, 1f, 1f);
+        for (Layer ly : layers) {
+            if (ly.x < out.left) out.left = ly.x;
+            if (ly.y < out.top) out.top = ly.y;
+            if (ly.x + ly.w > out.right) out.right = ly.x + ly.w;
+            if (ly.y + ly.h > out.bottom) out.bottom = ly.y + ly.h;
+        }
+        return out;
+    }
+
+    /**
+     * 内容出了视野就重新取景。拖动中调用时把基准一起挪，保证手指下的点不跳。
+     */
+    private void keepVisible(float px, float py) {
+        if (!autoFit || getWidth() <= 0 || getHeight() <= 0) return;
+        RectF b = bounds(new RectF());
+        float vw = getWidth() / pxX(), vh = getHeight() / pxY();
+        float m = dp * 12 / Math.max(1f, pxX());
+        boolean inside = b.left >= camLeft + m && b.top >= camTop + m
+                && b.right <= camLeft + vw - m && b.bottom <= camTop + vh - m;
+        if (inside) return;
+        float osx = toSceneX(px), osy = toSceneY(py);
+        fit();
+        if (mode == 1) {                     /* 拖动中：把起点同步平移，dx 不会突变 */
+            float nsx = toSceneX(px), nsy = toSceneY(py);
+            startX += nsx - osx;
+            startY += nsy - osy;
+            downSx = nsx;
+            downSy = nsy;
+        }
+    }
 
     /** 「不限定视频模式」：开了就能把源拖出画幅 */
     public void setFreeMove(boolean on) {
@@ -180,7 +224,8 @@ public class SceneCanvas extends View {
         sw = r - l; sh = b - t;
         /* 1 单位 x 占 pxX，1 单位 y 占 pxY，两边要同时装下 */
         float z = Math.min(getWidth() / (sw * getWidth()), getHeight() / (sh * getHeight()));
-        zoom = Math.max(ZMIN, Math.min(ZMAX, z));
+        /* 自动取景可以比手动缩放的下限更小，内容多也得全装进来 */
+        zoom = Math.max(0.02f, Math.min(ZMAX, z));
         camLeft = l - ((getWidth() / (getWidth() * zoom)) - sw) / 2f;
         camTop = t - ((getHeight() / (getHeight() * zoom)) - sh) / 2f;
         invalidate();
@@ -188,11 +233,17 @@ public class SceneCanvas extends View {
 
     /** 按钮缩放：以视图中心为锚 */
     public void zoomBy(float f) {
+        autoFit = false;
         float cx = toSceneX(getWidth() / 2f), cy = toSceneY(getHeight() / 2f);
         zoom = Math.max(ZMIN, Math.min(ZMAX, zoom * f));
         camLeft = cx - (getWidth() / 2f) / pxX();
         camTop = cy - (getHeight() / 2f) / pxY();
         invalidate();
+    }
+
+    @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
+        super.onSizeChanged(w, h, ow, oh);
+        if (autoFit) fit();
     }
 
     @Override protected void onMeasure(int wSpec, int hSpec) {
@@ -338,6 +389,7 @@ public class SceneCanvas extends View {
             if (mode != 4 && (e.getActionMasked() == MotionEvent.ACTION_POINTER_DOWN
                     || e.getActionMasked() == MotionEvent.ACTION_MOVE)) {
                 mode = 4;
+                autoFit = false;
                 pinchD0 = Math.max(1f, d);
                 pinchZ0 = zoom;
                 pinchFx = toSceneX(mx);
@@ -371,6 +423,7 @@ public class SceneCanvas extends View {
                 if (hit < 0) {
                     /* 没点到图层 = 拖画布（滚动式） */
                     mode = 3;
+                    autoFit = false;
                     panPx = px; panPy = py; panLeft0 = camLeft; panTop0 = camTop;
                     return true;
                 }
@@ -416,12 +469,9 @@ public class SceneCanvas extends View {
                         nx = clamp(nx, -LIMIT, LIMIT);
                         ny = clamp(ny, -LIMIT, LIMIT);
                     } else {
-                        /* 关着的时候只做"不许再往外拖"，已经摆在外面的不被强行拉回来，
-                           免得没开开关的对象被动一下位置就跳进画幅 */
-                        float lox = Math.min(0f, startX), hix = Math.max(Math.max(0f, 1f - ly.w), startX);
-                        float loy = Math.min(0f, startY), hiy = Math.max(Math.max(0f, 1f - ly.h), startY);
-                        nx = clamp(nx, lox, hix);
-                        ny = clamp(ny, loy, hiy);
+                        /* 关着就跟 1.8.8 一样，老老实实夹在画幅里 */
+                        nx = clamp(nx, 0f, Math.max(0f, 1f - ly.w));
+                        ny = clamp(ny, 0f, Math.max(0f, 1f - ly.h));
                     }
                     ly.x = nx;
                     ly.y = ny;
@@ -454,6 +504,7 @@ public class SceneCanvas extends View {
                     ly.h = clamp(w * ratio0, Math.max(0.02f, dp * 10 / pxY()), 4f);
                 }
                 if (cb != null) cb.onRect(sel, ly);
+                keepVisible(px, py);
                 invalidate();
                 return true;
             }
@@ -462,6 +513,7 @@ public class SceneCanvas extends View {
             case MotionEvent.ACTION_POINTER_UP:
                 /* 手指数量一变就结束当前手势，下一次 DOWN 重新取基准 */
                 mode = 0;
+                keepVisible(px, py);
                 invalidate();
                 return true;
         }
