@@ -520,19 +520,10 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
                 && ps.srcProp(col, sceneName, FRAME, "x0", "na").length() > 0
                 && !"na".equals(ps.srcProp(col, sceneName, FRAME, "x0", "na"));
         if (!ok) {
-            /* 老场景没记过画幅：先按内容包围盒起一个，之后只往大长，不自动缩 */
-            float l = 0f, t = 0f, r = 1f, b = 1f;
-            if (!layers.isEmpty()) {
-                l = Float.MAX_VALUE; t = Float.MAX_VALUE; r = -Float.MAX_VALUE; b = -Float.MAX_VALUE;
-                for (SceneCanvas.Layer ly : layers) {
-                    l = Math.min(l, ly.x); t = Math.min(t, ly.y);
-                    r = Math.max(r, ly.x + ly.w); b = Math.max(b, ly.y + ly.h);
-                }
-                if (r - l < 0.02f) r = l + 0.02f;
-                if (b - t < 0.02f) b = t + 0.02f;
-            }
-            saveFrame(l, t, r, b);
-            x0 = l; y0 = t; x1 = r; y1 = b;
+            /* 老场景没记过画幅：就按相机画面那一块（0..1）起手。
+               不要用内容包围盒，否则一进来就把框外的源全包进来了 */
+            saveFrame(0f, 0f, 1f, 1f);
+            x0 = 0f; y0 = 0f; x1 = 1f; y1 = 1f;
         }
         canvas.setFrame(x0, y0, x1, y1);
     }

@@ -177,36 +177,21 @@ public class SceneMixer {
     private float fx0 = 0f, fy0 = 0f, fx1 = 1f, fy1 = 1f;
 
     private void applyFrame(PlaylistStore.Scene sc) {
-        /* 开：用冻结下来的画幅（打开开关那一刻存的），拖什么都不变
-           关：实时取所有可见源的包围盒 */
-        if (new Config(ctx).freeMove()) try {
+        /* 画幅就是编辑器里那一个（存 @frame）：开=冻死不动，关=被拖的层出界才撑大。
+           没存过就退回相机画面 0..1，绝不按内容包围盒重算，框外的源继续在框外 */
+        fx0 = 0f; fy0 = 0f; fx1 = 1f; fy1 = 1f;
+        try {
             PlaylistStore ps = PlaylistStore.get(ctx);
             String a = ps.srcProp(col, sc.name, "@frame", "x0", null);
-            if (a != null) {
-                float x0 = Float.parseFloat(a);
-                float y0 = Float.parseFloat(ps.srcProp(col, sc.name, "@frame", "y0", "0"));
-                float x1 = Float.parseFloat(ps.srcProp(col, sc.name, "@frame", "x1", "1"));
-                float y1 = Float.parseFloat(ps.srcProp(col, sc.name, "@frame", "y1", "1"));
-                if (x1 - x0 > 0.01f && y1 - y0 > 0.01f) {
-                    fx0 = x0; fy0 = y0; fx1 = x1; fy1 = y1;
-                    return;
-                }
+            if (a == null) return;
+            float x0 = Float.parseFloat(a);
+            float y0 = Float.parseFloat(ps.srcProp(col, sc.name, "@frame", "y0", "0"));
+            float x1 = Float.parseFloat(ps.srcProp(col, sc.name, "@frame", "x1", "1"));
+            float y1 = Float.parseFloat(ps.srcProp(col, sc.name, "@frame", "y1", "1"));
+            if (x1 - x0 > 0.01f && y1 - y0 > 0.01f) {
+                fx0 = x0; fy0 = y0; fx1 = x1; fy1 = y1;
             }
         } catch (Throwable t) { }
-        if (layers.isEmpty()) {
-            fx0 = 0f; fy0 = 0f; fx1 = 1f; fy1 = 1f;
-            return;
-        }
-        float l = Float.MAX_VALUE, t = Float.MAX_VALUE, r = -Float.MAX_VALUE, b = -Float.MAX_VALUE;
-        for (Layer ly : layers) {
-            if (!ly.vis) continue;
-            l = Math.min(l, ly.x); t = Math.min(t, ly.y);
-            r = Math.max(r, ly.x + ly.w); b = Math.max(b, ly.y + ly.h);
-        }
-        if (l > r) { fx0 = 0f; fy0 = 0f; fx1 = 1f; fy1 = 1f; return; }
-        fx0 = l; fy0 = t; fx1 = r; fy1 = b;
-        if (fx1 - fx0 < 0.02f) fx1 = fx0 + 0.02f;
-        if (fy1 - fy0 < 0.02f) fy1 = fy0 + 0.02f;
     }
 
     private void applySizeMode(PlaylistStore.Scene sc) {
@@ -282,6 +267,10 @@ public class SceneMixer {
         }
         Canvas c = new Canvas(canvasBmp);
         c.drawColor(Color.BLACK);
+        /* 一个场景单位 = 固定多少个输出像素。画幅变大只是画布变大，
+           里面的东西按原比例、原位置摆着，不会跟着被放大/挪位置 */
+        float pxU = outW / Math.max(0.01f, fx1 - fx0);
+        float pyU = outH / Math.max(0.01f, fy1 - fy0);
 
         /* 1) 摄像头当背景：铺满、按比例裁（不留黑边） */
         if (camWanted) {
@@ -295,15 +284,16 @@ public class SceneMixer {
                 }
             }
             if (camBmp != null && !camBmp.isRecycled())
-                drawCover(c, camBmp, new RectF(0, 0, outW, outH), 255);
+                drawCover(c, camBmp, new RectF((0f - fx0) * pxU, (0f - fy0) * pyU,
+                        (1f - fx0) * pxU, (1f - fy0) * pyU), 255);
         }
 
         /* 2) 图层：列表越靠前越在上层，所以倒着画，先画的在底下 */
         for (int i = layers.size() - 1; i >= 0; i--) {
             Layer ly = layers.get(i);
             if (!ly.vis) continue;
-            RectF dst = new RectF((ly.x - fx0) * outW, (ly.y - fy0) * outH,
-                    (ly.x + ly.w - fx0) * outW, (ly.y + ly.h - fy0) * outH);
+            RectF dst = new RectF((ly.x - fx0) * pxU, (ly.y - fy0) * pyU,
+                    (ly.x + ly.w - fx0) * pxU, (ly.y + ly.h - fy0) * pyU);
             if (dst.right <= dst.left || dst.bottom <= dst.top) continue;
             int px = Math.max(1, Math.round(dst.width()));
             int py = Math.max(1, Math.round(dst.height()));
