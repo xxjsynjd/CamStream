@@ -59,8 +59,16 @@ public class MainActivity extends Activity {
     private final java.util.TreeSet<Integer> plChecked = new java.util.TreeSet<Integer>();
     /** 外接键盘按着 Ctrl：这时点行是「多选」，不是「播放」 */
     private boolean ctrlDown;
-    /** 元数据后台补齐时刷列表的节流时间戳 */
-    private long plMetaRefreshAt;
+    /** 元数据补齐了，等列表空闲（没在滚、没按着）再刷一次，别打断滑动和点击 */
+    private boolean plMetaDirty;
+    /** 手指/鼠标正按在播放列表上：这期间绝对不能 invalidateViews，否则点击会被吞 */
+    private boolean plTouchDown;
+    /** 列表正在滚动（滚动中不刷新） */
+    private boolean plScrolling;
+    /** 当前显示模式缓存（getView 每行都读一遍 SharedPreferences 太浪费） */
+    private int plShowMode;
+    /** 上次提交预取的签名：列表没变就别重复扫 400 个 File */
+    private String plPrefetchSig;
     private TextView listTitle;
     private LinearLayout setsPage;                   /* 选项卡第二页：场景 */
     private LinearLayout sourcesPage;                /* 选项卡第三页：播放源 */
@@ -448,12 +456,20 @@ public class MainActivity extends Activity {
             @Override public boolean onTouch(View v, android.view.MotionEvent e) {
                 switch (e.getActionMasked()) {
                     case android.view.MotionEvent.ACTION_DOWN:
+                        plTouchDown = true;
+                        v.getParent().requestDisallowInterceptTouchEvent(true);
+                        break;
                     case android.view.MotionEvent.ACTION_MOVE:
                         v.getParent().requestDisallowInterceptTouchEvent(true);
                         break;
                     case android.view.MotionEvent.ACTION_UP:
                     case android.view.MotionEvent.ACTION_CANCEL:
+                        plTouchDown = false;
                         v.getParent().requestDisallowInterceptTouchEvent(false);
+                        /* 按完松手：该触发点击的已经触发了，这时补刷元数据不会吞事件 */
+                        v.post(new Runnable() {
+                            @Override public void run() { flushMetaIfIdle(); }
+                        });
                         break;
                     default:
                         break;
@@ -498,6 +514,14 @@ public class MainActivity extends Activity {
                         return true;
                 }
             }
+        });
+        /* 滚动一停再补刷元数据：滚动中途刷新会抖 */
+        playList.setOnScrollListener(new android.widget.AbsListView.OnScrollListener() {
+            @Override public void onScrollStateChanged(android.widget.AbsListView v, int st) {
+                plScrolling = (st != android.widget.AbsListView.OnScrollListener.SCROLL_STATE_IDLE);
+                if (!plScrolling) flushMetaIfIdle();
+            }
+            @Override public void onScroll(android.widget.AbsListView v, int a, int b, int c) { }
         });
         listPage.addView(playList, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
@@ -3821,6 +3845,14 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+    /** 列表闲着才刷：正在滚、手指按着、或者没有新数据，都不动 */
+    private void flushMetaIfIdle() {
+        if (playList == null || !plMetaDirty) return;
+        if (plTouchDown || plScrolling) return;
+        plMetaDirty = false;
+        playList.invalidateViews();
+    }
+
     /** 显示编辑器：选每行显示什么，立即生效并记住 */
     private void showPlEditor() {
         final Config cfg = new Config(this);
@@ -3835,6 +3867,7 @@ public class MainActivity extends Activity {
                 .setItems(items, new android.content.DialogInterface.OnClickListener() {
                     @Override public void onClick(android.content.DialogInterface d, int which) {
                         cfg.setPlShow(which);
+                        plShowMode = which;
                         playAdapter.notifyDataSetChanged();
                         playList.invalidateViews();
                         /* 切到带元数据的模式，马上把还没探的补起来 */
@@ -3846,7 +3879,8 @@ public class MainActivity extends Activity {
                                 @Override public void run() {
                                     runOnUiThread(new Runnable() {
                                         @Override public void run() {
-                                            if (playList != null) playList.invalidateViews();
+                                            plMetaDirty = true;
+                                            flushMetaIfIdle();
                                         }
                                     });
                                 }
@@ -6012,24 +6046,27 @@ public class MainActivity extends Activity {
             }
         }
         int n = rows.size();
+        plShowMode = new Config(this).plShow();
         playAdapter.setRows(rows, paths, p.index());
-        /* 元数据是后台慢慢探的：探好一批就刷一下列表（400 首大概一分钟补齐，缓存之后秒开） */
+        /* 元数据后台慢慢探：探好只置个脏标记，等列表闲着（没在滚、没按着）再刷，
+           来回刷会让滑动抖、点击被吞。同一批列表只提交一次预取。 */
         if (!stored.isEmpty()) {
-            final java.util.List<java.io.File> fs = new java.util.ArrayList<java.io.File>();
-            for (String sp2 : stored) fs.add(new java.io.File(sp2));
-            MetaStore.prefetch(this, fs, new Runnable() {
-                @Override public void run() {
-                    runOnUiThread(new Runnable() {
-                        @Override public void run() {
-                            if (playList == null) return;
-                            long now = android.os.SystemClock.uptimeMillis();
-                            if (now - plMetaRefreshAt < 400L) return;
-                            plMetaRefreshAt = now;
-                            playList.invalidateViews();
-                        }
-                    });
-                }
-            });
+            String sig = stored.size() + "|" + stored.hashCode();
+            if (!sig.equals(plPrefetchSig)) {
+                plPrefetchSig = sig;
+                final java.util.List<java.io.File> fs = new java.util.ArrayList<java.io.File>();
+                for (String sp2 : stored) fs.add(new java.io.File(sp2));
+                MetaStore.prefetch(this, fs, new Runnable() {
+                    @Override public void run() {
+                        runOnUiThread(new Runnable() {
+                            @Override public void run() {
+                                plMetaDirty = true;
+                                flushMetaIfIdle();
+                            }
+                        });
+                    }
+                });
+            }
         }
         if (listTitle != null) {
             /* 选项卡已经写着「播放列表」，这里报数量 + 集合 / 场景 / 正在编辑哪个媒体源 */
@@ -6173,7 +6210,7 @@ public class MainActivity extends Activity {
             final int real = realIndex(i);
             String name = rows.get(i);
             String path = (real >= 0 && real < allPaths.size()) ? allPaths.get(real) : null;
-            int mode = new Config(MainActivity.this).plShow();
+            int mode = plShowMode;
             Meta meta = path == null ? null : MetaStore.cached(new java.io.File(path));
             String sum = meta == null ? L.t("metaProbing")
                     : (meta.ok ? meta.summary(true) : L.t("metaNone"));
