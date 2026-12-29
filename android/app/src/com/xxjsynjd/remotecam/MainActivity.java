@@ -9,6 +9,7 @@ import android.os.Bundle;
 import android.provider.Settings;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -65,6 +66,8 @@ public class MainActivity extends Activity {
     private boolean plTouchDown;
     /** 列表正在滚动（滚动中不刷新） */
     private boolean plScrolling;
+    /** 正在拖行换顺序（拖动中刷表会把行重建，拖影直接断掉） */
+    private boolean plDragging;
     /** 当前显示模式缓存（getView 每行都读一遍 SharedPreferences 太浪费） */
     private int plShowMode;
     /** 上次提交预取的签名：列表没变就别重复扫 400 个 File */
@@ -498,6 +501,7 @@ public class MainActivity extends Activity {
                         return true;
                     }
                     case android.view.DragEvent.ACTION_DRAG_ENDED:
+                        plDragging = false;
                         playList.setBackgroundColor(PanelKit.GREY6);
                         /* 拖影取消后把行恢复不透明（adapter 会给每行重画背景，这里补一刀） */
                         playList.invalidateViews();
@@ -505,6 +509,16 @@ public class MainActivity extends Activity {
                     default:
                         return true;
                 }
+            }
+        });
+        /* 按住一会儿（系统的长按阈值，约 500ms）就把这一行拎起来换顺序；
+           短按还是切歌。放在 ListView 上而不是行上，这样行里有没有可点控件都不影响 */
+        playList.setOnItemLongClickListener(new android.widget.AdapterView.OnItemLongClickListener() {
+            @Override public boolean onItemLongClick(android.widget.AdapterView<?> av,
+                                                      android.view.View v, int pos, long id) {
+                int real = playAdapter.realIndex(pos);
+                if (real < 0) return false;
+                return startDragRow(v, real);
             }
         });
         /* 滚动一停再补刷元数据：滚动中途刷新会抖 */
@@ -3839,6 +3853,24 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+    /** 把某一行拎起来准备换顺序（长按触发） */
+    private boolean startDragRow(View row, int real) {
+        if (row == null || plScrolling) return false;
+        android.content.ClipData cd =
+                android.content.ClipData.newPlainText("track", String.valueOf(real));
+        @SuppressWarnings("deprecation")
+        boolean ok = row.startDrag(cd, new View.DragShadowBuilder(row),
+                Integer.valueOf(real), 0);
+        if (ok) {
+            plDragging = true;
+            row.setAlpha(0.4f);
+            /* 按住约半秒（系统的长按阈值）进换顺序状态：给一下触感，心里有数 */
+            row.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+            Toast.makeText(MainActivity.this, L.t("plDragMoving"), Toast.LENGTH_SHORT).show();
+        }
+        return ok;
+    }
+
     /**
      * 点某一行：切到那一首（Ctrl 按着就是多选）。
      * ListView 的 onItemClick 和行内文字区的点击都走这里，400ms 内同一首只认一次，
@@ -3860,7 +3892,7 @@ public class MainActivity extends Activity {
     /** 列表闲着才刷：正在滚、手指按着、或者没有新数据，都不动 */
     private void flushMetaIfIdle() {
         if (playList == null || !plMetaDirty) return;
-        if (plTouchDown || plScrolling) return;
+        if (plTouchDown || plScrolling || plDragging) return;
         plMetaDirty = false;
         playList.invalidateViews();
     }
@@ -6262,15 +6294,8 @@ public class MainActivity extends Activity {
                         LinearLayout.LayoutParams.WRAP_CONTENT));
                 row.addView(box, new LinearLayout.LayoutParams(0,
                         LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-                /* 文字区单独接一下点击：万一 ListView 的 onItemClick 被外层手势吞掉，
-                   点字这块照样能切歌（去重靠 playRealAt） */
-                box.setClickable(true);
-                box.setOnClickListener(new View.OnClickListener() {
-                    @Override public void onClick(View v) {
-                        Object t = v.getTag();
-                        if (t instanceof Integer) playRealAt(((Integer) t).intValue());
-                    }
-                });
+                /* 文字区不能设成 clickable：一旦可点，它会把 DOWN 吃在自己身上，
+                   行的长按（拖动排序）就永远收不到。点击靠 ListView 的 onItemClick */
             }
 
             final int real = realIndex(i);
@@ -6322,22 +6347,17 @@ public class MainActivity extends Activity {
                     else plChecked.remove(Integer.valueOf(r));
                 }
             });
-
-            row.setOnLongClickListener(new View.OnLongClickListener() {
+            /* 勾选框本身可点，会把 ListView 的长按吞掉：按住它也算长按拖行 */
+            ck.setOnLongClickListener(new View.OnLongClickListener() {
                 @Override public boolean onLongClick(View v) {
-                    android.content.ClipData cd =
-                            android.content.ClipData.newPlainText("track", String.valueOf(real));
-                    @SuppressWarnings("deprecation")
-                    boolean ok = v.startDrag(cd, new View.DragShadowBuilder(v),
-                            Integer.valueOf(real), 0);
-                    if (ok) {
-                        v.setAlpha(0.4f);
-                        Toast.makeText(MainActivity.this, L.t("plDragMoving"),
-                                Toast.LENGTH_SHORT).show();
-                    }
-                    return ok;
+                    Object t = v.getTag();
+                    if (!(t instanceof Integer)) return false;
+                    ViewGroup p = (ViewGroup) v.getParent();
+                    return startDragRow(p, ((Integer) t).intValue());
                 }
             });
+
+            row.setTag(Integer.valueOf(real));
             return row;
         }
     }
