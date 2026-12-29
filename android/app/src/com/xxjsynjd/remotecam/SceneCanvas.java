@@ -246,7 +246,7 @@ public class SceneCanvas extends View {
             fill.setAlpha(255);
             if (i == sel) {
                 c.drawRect(tmp, frame);
-                float s = Math.max(dp * 10, Math.min(dp * 18, tmp.width() / 3));
+                float s = handleOf(tmp);
                 c.drawRect(tmp.right - s, tmp.bottom - s, tmp.right, tmp.bottom, handle);
             }
             c.drawText(ly.label == null ? ly.inst : ly.label, tmp.left + dp * 4, tmp.top + dp * 14, text);
@@ -379,8 +379,10 @@ public class SceneCanvas extends View {
                 }
                 Layer ly = layers.get(sel);
                 rectOf(ly, tmp);
-                float s = dp * 24;
-                mode = (px > tmp.right - s && py > tmp.bottom - s) ? 2 : 1;
+                float s = handleOf(tmp);
+                float mi = handleOf(tmp);
+                boolean inBox = px >= tmp.left && px <= tmp.right && py >= tmp.top && py <= tmp.bottom;
+                mode = (inBox && px > tmp.right - mi && py > tmp.bottom - mi) ? 2 : 1;
                 downSx = sx; downSy = sy;
                 startX = ly.x; startY = ly.y; startW = ly.w; startH = ly.h;
                 ratio0 = ly.h / Math.max(0.01f, ly.w);
@@ -411,8 +413,8 @@ public class SceneCanvas extends View {
                     ly.y = ny;
                 } else if (mod == MOD_CROP) {
                     /* 裁剪：框变小→源窗口等比变小，像素密度不变，所以"裁"不会把画面缩掉 */
-                    float nw = clamp(startW + dx, 0.05f, 4f);
-                    float nh = clamp(startH + dy, 0.05f, 4f);
+                    float nw = clamp(startW + dx, 0.02f, 4f);
+                    float nh = clamp(startH + dy, 0.02f, 4f);
                     /* 边界：框最多放到"源窗口刚好用尽"为止。再放就变成缩放了，那是另一件事 */
                     float maxW = ly.w * ((1f - ly.cx) / Math.max(0.001f, ly.cw));
                     float maxH = ly.h * ((1f - ly.cy) / Math.max(0.001f, ly.ch));
@@ -427,12 +429,15 @@ public class SceneCanvas extends View {
                     ly.crop = (ly.cw < 0.999f || ly.ch < 0.999f);
                     if (cb != null) cb.onCrop(sel, ly);
                 } else if (mod == MOD_FREE) {
-                    ly.w = clamp(startW + dx, 0.05f, 4f);
-                    ly.h = clamp(startH + dy, 0.05f, 4f);
+                    /* 自由缩放：两个方向各自变，但不许缩到屏幕上薄成一条线，否则再也抓不回来 */
+                    float minW = Math.max(0.02f, dp * 10 / pxX());
+                    float minH = Math.max(0.02f, dp * 10 / pxY());
+                    ly.w = clamp(startW + dx, minW, 4f);
+                    ly.h = clamp(startH + dy, minH, 4f);
                 } else {
-                    float w = clamp(startW + dx, 0.05f, 4f);
+                    float w = clamp(startW + dx, Math.max(0.02f, dp * 10 / pxX()), 4f);
                     ly.w = w;
-                    ly.h = clamp(w * ratio0, 0.05f, 4f);
+                    ly.h = clamp(w * ratio0, Math.max(0.02f, dp * 10 / pxY()), 4f);
                 }
                 if (cb != null) cb.onRect(sel, ly);
                 invalidate();
@@ -446,6 +451,17 @@ public class SceneCanvas extends View {
                 return true;
         }
         return super.onTouchEvent(e);
+    }
+
+    /**
+     * 手柄的范围：固定 dp*24 在框被缩小之后会盖满整个框，
+     * 于是"想移动"变成"一直在缩放"，框再小就彻底挪不动。
+     * 按框的尺寸自适应，始终给框中间留一块能直接拖动的地方。
+     */
+    private float handleOf(RectF r) {
+        float cap = Math.min(r.width(), r.height()) * 0.45f;
+        float s = Math.min(dp * 24, cap);
+        return Math.max(Math.min(dp * 8, cap), s);
     }
 
     private static float clamp(float v, float lo, float hi) {
