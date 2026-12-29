@@ -122,6 +122,19 @@ public class ApkCheckTest {
             chk("不存在的文件应当判坏", !ApkCheck.complete(new File(tmp, "nope.apk")));
             chk("null 应当判坏", !ApkCheck.complete(null));
             chk("目录应当判坏", !ApkCheck.complete(tmp));
+
+            /* 文件名里的版本：下载流程靠它判断「这一次要哪一版」 */
+            chk("CameraStreamingService-1.7.184.apk → 1.7.184",
+                    "1.7.184".equals(ApkCheck.versionOf("CameraStreamingService-1.7.184.apk")));
+            chk("任意前缀 foo-1.0.apk → 1.0",
+                    "1.0".equals(ApkCheck.versionOf("foo-1.0.apk")));
+            chk("没有短横就不算版本",
+                    ApkCheck.versionOf("CameraStreamingService1.7.184.apk") == null);
+            chk("短横后面不是数字点分就不算版本",
+                    ApkCheck.versionOf("CameraStreamingService-abc.apk") == null);
+            chk("null 文件名不给版本", ApkCheck.versionOf(null) == null);
+            chk("不是 .apk 结尾不给版本",
+                    ApkCheck.versionOf("CameraStreamingService-1.7.184.zip") == null);
         } finally {
             File[] fs = tmp.listFiles();
             if (fs != null) for (File f : fs) f.delete();

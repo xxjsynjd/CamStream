@@ -23,6 +23,21 @@ public final class ApkCheck {
     /** 低于这个字节数直接不当包（半个包、占位文件） */
     public static final long MIN_BYTES = 64 * 1024;
 
+    /**
+     * 从下载用的文件名里抠出该是哪一版：
+     * CameraStreamingService-1.7.184.apk → 1.7.184。抠不出来返回 null。
+     * 只认「短横之后、.apk 之前」且纯数字点分，别的一律不当版本。
+     */
+    public static String versionOf(String fileName) {
+        if (fileName == null) return null;
+        int i = fileName.lastIndexOf('-');
+        int j = fileName.lastIndexOf(".apk");
+        if (i < 0 || j <= i) return null;
+        String v = fileName.substring(i + 1, j).trim();
+        return v.matches("[0-9]+(\\.[0-9]+)*") ? v : null;
+    }
+
+
     public static boolean complete(File f) {
         if (f == null || !f.isFile() || f.length() < MIN_BYTES) return false;
         ZipFile z = null;

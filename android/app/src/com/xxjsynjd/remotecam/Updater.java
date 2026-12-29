@@ -612,15 +612,16 @@ public final class Updater {
     /**
      * 本地现成的包：应用私有 apk/ 目录优先（安装器只认这里），
      * 其次是公共下载目录那份复制品——能用就搬回 apk/ 再装。
-     * 两个都打不开就返回 null，老老实实重下。
+     * 两个都不可用就返回 null，老老实实重下。
      */
     private static File localReady(Activity act, String name) {
+        final String want = ApkCheck.versionOf(name);
         File dir = ApkProvider.dir(act);
         File own = new File(dir, name);
-        if (ApkCheck.complete(own)) return own;
+        if (usable(act, own, want)) return own;
         File pub = new File(Environment.getExternalStoragePublicDirectory(
                 Environment.DIRECTORY_DOWNLOADS), name);
-        if (!ApkCheck.complete(pub)) return null;
+        if (!usable(act, pub, want)) return null;
         try {
             java.io.FileInputStream fi = new java.io.FileInputStream(pub);
             java.io.FileOutputStream fo = new java.io.FileOutputStream(own);
@@ -629,12 +630,44 @@ public final class Updater {
             while ((n = fi.read(b)) > 0) fo.write(b, 0, n);
             fi.close();
             fo.close();
-            if (ApkCheck.complete(own)) return own;
+            if (usable(act, own, want)) return own;
         } catch (Throwable t) {
             DiagLog.log("更新：公共目录那份搬回失败 " + t);
         }
         return null;
     }
+
+    /**
+     * 能用 = 包能完整打开，而且包里写的版本就是这一次要的那一版。
+     * 只认文件名会出事：往那个目录里塞一个改了名的旧包，名字对得上就照样装。
+     */
+    private static boolean usable(Activity act, File f, String want) {
+        if (!ApkCheck.complete(f)) return false;
+        String got = apkVersionName(act, f);
+        if (got == null) {
+            DiagLog.log("更新：读不出包里写的版本，不敢直接用 " + f.getName());
+            return false;
+        }
+        if (want != null && !want.equals(got)) {
+            DiagLog.log("更新：版本对不上（文件名要 " + want + "，包里写 " + got
+                    + "），不用 " + f.getName());
+            return false;
+        }
+        return true;
+    }
+
+    /** 读 APK 里记的 versionName；读不出来返回 null */
+    private static String apkVersionName(Activity act, File f) {
+        try {
+            android.content.pm.PackageInfo pi = act.getPackageManager()
+                    .getPackageArchiveInfo(f.getAbsolutePath(), 0);
+            if (pi == null || pi.versionName == null || pi.versionName.length() == 0) return null;
+            return pi.versionName;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
 
     private static void downloadFromNet(final Activity act, final String url, final String name) {
         final java.util.concurrent.atomic.AtomicBoolean cancelled =
