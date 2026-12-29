@@ -39,6 +39,8 @@ public class CameraServerService extends Service implements HttpServer.Host {
     private static final long STALL_MS = 6000;
 
     public static volatile boolean running = false;
+    /** 摄像头最新原始帧：只给场景编辑器当底图用，不进 /video */
+    public volatile byte[] lastCamFrame;
 
     private CameraCore camera;
     private CameraCore camera2;          /* 双采集：第二路（前+后同开） */
@@ -453,6 +455,7 @@ public class CameraServerService extends Service implements HttpServer.Host {
                 new CameraCore.Listener() {
                     @Override
                     public void onFrame(byte[] jpeg) {
+                        lastCamFrame = jpeg;                                        /* 编辑器底图要用 */
                         if (mixer != null) { mixer.setCameraFrame(jpeg); return; }  /* 场景里当背景层用 */
                         latest = jpeg;
                         seq++;

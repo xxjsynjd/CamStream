@@ -41,6 +41,16 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
     private final List<SceneCanvas.Layer> layers = new ArrayList<SceneCanvas.Layer>();
     private int sel = 0;
 
+    /* 摄像头底图跟着服务的最新帧走，编辑时看到的就是推出去的底 */
+    private final android.os.Handler ui = new android.os.Handler(android.os.Looper.getMainLooper());
+    private byte[] lastCam;
+    private final Runnable camTick = new Runnable() {
+        @Override public void run() {
+            pullCamera();
+            ui.postDelayed(this, 250);
+        }
+    };
+
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         ps = PlaylistStore.get(this);
@@ -50,6 +60,34 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
         if (sceneName == null || sceneName.length() == 0) sceneName = ps.curSceneName(col);
         setContentView(build());
         reload();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        reload();                       /* 源面板里改了顺序/增删，回来就是最新的 */
+        ui.removeCallbacks(camTick);
+        ui.post(camTick);
+    }
+
+    @Override protected void onPause() {
+        ui.removeCallbacks(camTick);
+        super.onPause();
+    }
+
+    /** 取服务里摄像头的最新帧当底图；服务没跑就保持 CAM 冷板 */
+    private void pullCamera() {
+        CameraServerService s = CameraServerService.inst();
+        byte[] f = s == null ? null : s.lastCamFrame;
+        if (f == null || f == lastCam) return;
+        lastCam = f;
+        try {
+            android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
+            o.inSampleSize = 2;
+            Bitmap b = android.graphics.BitmapFactory.decodeByteArray(f, 0, f.length, o);
+            if (b != null) canvas.setCamera(b);
+        } catch (Throwable t) {
+            DiagLog.log("编辑器底图解码失败：" + t);
+        }
     }
 
     /* ---------------- 界面 ---------------- */
@@ -217,6 +255,7 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
         if (sel < 0) sel = 0;
         rebuildChips();
         pushToCanvas();
+        applyOutput();
         loadStills();
     }
 
@@ -224,7 +263,7 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
         chipBar.removeAllViews();
         /* 摄像头固定在最底层，先放一个锁定的 chip 让人一眼看见它在 */
         TextView camChip = new TextView(this);
-        camChip.setText("🎥 " + L.t("camSrc"));
+        camChip.setText("🎥 " + L.t("camSrc") + " · 底");
         camChip.setTextSize(12);
         camChip.setTextColor(Color.parseColor("#8A9099"));
         camChip.setPadding(dp(10), dp(6), dp(10), dp(6));
@@ -244,7 +283,8 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
             final int idx = i;
             SceneCanvas.Layer ly = layers.get(i);
             TextView c = new TextView(this);
-            c.setText(ly.label + "  " + Math.round(ly.w * 100) + "%×" + Math.round(ly.h * 100) + "%");
+            c.setText((i + 1) + "  " + ly.label + "  "
+                    + Math.round(ly.w * 100) + "%×" + Math.round(ly.h * 100) + "%");
             c.setTextSize(12);
             c.setPadding(dp(10), dp(6), dp(10), dp(6));
             boolean on = i == sel;
@@ -263,6 +303,21 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
             p.setMargins(0, 0, dp(6), 0);
             chipBar.addView(c, p);
         }
+    }
+
+    /** 画布跟输出对齐：edge 档把真正推出去的范围框出来，框外压暗 */
+    private void applyOutput() {
+        boolean edge = "edge".equals(new Config(this).sizeMode());
+        float mr = 0f, mb = 0f;
+        for (SceneCanvas.Layer ly : layers) {
+            if ("0".equals(ps.srcProp(col, sceneName, ly.inst, "vis", "1"))) continue;
+            float r = Math.min(1f, ly.x + ly.w);
+            float b = Math.min(1f, ly.y + ly.h);
+            if (r > mr) mr = r;
+            if (b > mb) mb = b;
+        }
+        if (!edge || mr <= 0.02f || mb <= 0.02f) { mr = 1f; mb = 1f; }
+        canvas.setOutput(edge, mr, mb);
     }
 
     private void pushToCanvas() {
@@ -346,6 +401,7 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
         ps.setSrcProp(col, sceneName, ly.inst, "y", fmt(ly.y));
         ps.setSrcProp(col, sceneName, ly.inst, "w", fmt(ly.w));
         ps.setSrcProp(col, sceneName, ly.inst, "h", fmt(ly.h));
+        applyOutput();
     }
 
     @Override public void onSelect(int i) {
@@ -360,6 +416,7 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
         boolean vis = !"0".equals(ps.srcProp(col, sceneName, ly.inst, "vis", "1"));
         ps.setSrcProp(col, sceneName, ly.inst, "vis", vis ? "0" : "1");
         refreshSel();
+        applyOutput();
         Toast.makeText(this, vis ? "这一路不再进画面（声音照旧）" : "这一路重新进画面",
                 Toast.LENGTH_SHORT).show();
     }

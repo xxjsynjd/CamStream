@@ -40,7 +40,19 @@ public class SceneCanvas extends View {
     private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint placeholder = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF tmp = new RectF();
+    private final android.graphics.Rect tmpI = new android.graphics.Rect();
+    private final Paint camPlate = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint camText = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint dim = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint outFrame = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint outLabel = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final float dp;
+
+    /* 摄像头底图：跟输出画面一样 cover 铺满 */
+    private Bitmap cam;
+    /* edge 档时输出范围（0~1），范围外要压暗，跟实际输出对齐 */
+    private boolean edgeMode;
+    private float outR = 1f, outB = 1f;
 
     private int sel = -1;
     private int mode;                 /* 0 空闲 1 移动 2 缩放 */
@@ -58,6 +70,18 @@ public class SceneCanvas extends View {
         text.setTextSize(dp * 12);
         text.setShadowLayer(dp * 2, 0, dp, Color.BLACK);
         placeholder.setColor(Color.parseColor("#2A2E38"));
+
+        camPlate.setColor(Color.parseColor("#1B1F27"));
+        camText.setColor(Color.parseColor("#3C4350"));
+        camText.setTextSize(dp * 16);
+        camText.setTextAlign(Paint.Align.CENTER);
+        dim.setColor(Color.parseColor("#B3000000"));
+        outFrame.setStyle(Paint.Style.STROKE);
+        outFrame.setStrokeWidth(dp * 1.5f);
+        outFrame.setColor(Color.parseColor("#FFC53D"));
+        outFrame.setPathEffect(new android.graphics.DashPathEffect(new float[] { dp * 6, dp * 4 }, 0));
+        outLabel.setColor(Color.parseColor("#FFC53D"));
+        outLabel.setTextSize(dp * 11);
         setBackgroundColor(Color.BLACK);
     }
 
@@ -67,6 +91,19 @@ public class SceneCanvas extends View {
         layers.clear();
         layers.addAll(ls);
         sel = selected;
+        invalidate();
+    }
+
+    public void setCamera(Bitmap b) {
+        cam = b;
+        invalidate();
+    }
+
+    /** 跟"场景画面尺寸"档位对齐：edge 档下输出只到内容右/下边缘 */
+    public void setOutput(boolean edge, float r, float b) {
+        edgeMode = edge;
+        outR = Math.max(0.02f, Math.min(1f, r));
+        outB = Math.max(0.02f, Math.min(1f, b));
         invalidate();
     }
 
@@ -89,6 +126,19 @@ public class SceneCanvas extends View {
     @Override protected void onDraw(Canvas c) {
         super.onDraw(c);
         int W = getWidth(), H = getHeight();
+
+        /* 1) 摄像头：跟 SceneMixer 一样 cover 铺满整幅，没有帧就画一块 CAM 冷板 */
+        RectF full = new RectF(0, 0, W, H);
+        if (cam != null && !cam.isRecycled()) {
+            RectF src = coverRect(cam.getWidth(), cam.getHeight(), W, H);
+            src.round(tmpI);
+            c.drawBitmap(cam, tmpI, full, fill);
+        } else {
+            c.drawRect(full, camPlate);
+            c.drawText("CAMERA", W / 2f, H / 2f, camText);
+        }
+
+        /* 2) 图层：列表越靠前越在上层，跟源面板同一个顺序 */
         for (int i = layers.size() - 1; i >= 0; i--) {
             Layer ly = layers.get(i);
             rectOf(ly, tmp);
@@ -106,6 +156,16 @@ public class SceneCanvas extends View {
             }
             c.drawText(ly.label == null ? ly.inst : ly.label, tmp.left + dp * 4, tmp.top + dp * 14, text);
         }
+        /* 3) edge 档：把最后真正会推出去的那块框出来，框外的部分压暗，所见即输出 */
+        if (edgeMode && (outR < 0.999f || outB < 0.999f)) {
+            RectF keep = new RectF(0, 0, W * outR, H * outB);
+            c.drawRect(keep.right, 0, W, H, dim);
+            c.drawRect(0, keep.bottom, W, H, dim);
+            c.drawRect(keep, outFrame);
+            c.drawText(Math.round(outR * 100) + "% × " + Math.round(outB * 100) + "%",
+                    keep.left + dp * 6, keep.top + dp * 16, outLabel);
+        }
+
         if (layers.isEmpty()) {
             Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
             p.setColor(Color.parseColor("#6B7280"));
@@ -113,6 +173,23 @@ public class SceneCanvas extends View {
             p.setTextAlign(Paint.Align.CENTER);
             c.drawText("这个场景还没有可编辑的画面源", W / 2f, H / 2f, p);
         }
+    }
+
+    /** cover：按「填满不拉伸」取源矩形，跟输出那边同一套口径 */
+    private static RectF coverRect(int sw, int sh, int dw, int dh) {
+        RectF r = new RectF(0, 0, sw, sh);
+        if (sw <= 0 || sh <= 0) return r;
+        float sAsp = sw / (float) sh, dAsp = dw / (float) dh;
+        if (sAsp > dAsp) {                    /* 源更宽：左右各裁一点 */
+            float w = sh * dAsp;
+            float dx = (sw - w) / 2f;
+            r.set(dx, 0, dx + w, sh);
+        } else {                              /* 源更高：上下各裁一点 */
+            float h = sw / dAsp;
+            float dy = (sh - h) / 2f;
+            r.set(0, dy, sw, dy + h);
+        }
+        return r;
     }
 
     private void rectOf(Layer ly, RectF out) {
