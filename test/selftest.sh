@@ -26,4 +26,8 @@ javac -encoding UTF-8 -d "$OUT" "$SRC/Meta.java" "$HERE/MetaTest.java"
 echo "== Meta =="
 java -cp "$OUT" MetaTest
 
+javac -encoding UTF-8 -d "$OUT" "$SRC/ApkCheck.java" "$HERE/ApkCheckTest.java"
+echo "== ApkCheck =="
+java -cp "$OUT" ApkCheckTest
+
 rm -rf "$OUT"

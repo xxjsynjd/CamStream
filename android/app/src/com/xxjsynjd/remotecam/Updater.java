@@ -584,7 +584,59 @@ public final class Updater {
     /** 下载完成但用户还没允许「安装未知应用」时，等回到应用再补装 */
     private static File PENDING;
 
+    /** 本地已经有能完整打开的包就直接装，没有才走网络 */
     private static void download(final Activity act, final String url, final String name) {
+        final Handler ui = new Handler(Looper.getMainLooper());
+        new Thread(new Runnable() {
+            public void run() {
+                File have = null;
+                try {
+                    have = localReady(act, name);
+                } catch (Throwable ignored) {
+                }
+                if (have != null) {
+                    DiagLog.log("更新：本地已有完整包 " + have.getName()
+                            + "（" + have.length() + " B），跳过下载直接安装");
+                    notifyDone(act);
+                    final File f = have;
+                    ui.post(new Runnable() {
+                        public void run() { install(act, f); }
+                    });
+                    return;
+                }
+                downloadFromNet(act, url, name);
+            }
+        }).start();
+    }
+
+    /**
+     * 本地现成的包：应用私有 apk/ 目录优先（安装器只认这里），
+     * 其次是公共下载目录那份复制品——能用就搬回 apk/ 再装。
+     * 两个都打不开就返回 null，老老实实重下。
+     */
+    private static File localReady(Activity act, String name) {
+        File dir = ApkProvider.dir(act);
+        File own = new File(dir, name);
+        if (ApkCheck.complete(own)) return own;
+        File pub = new File(Environment.getExternalStoragePublicDirectory(
+                Environment.DIRECTORY_DOWNLOADS), name);
+        if (!ApkCheck.complete(pub)) return null;
+        try {
+            java.io.FileInputStream fi = new java.io.FileInputStream(pub);
+            java.io.FileOutputStream fo = new java.io.FileOutputStream(own);
+            byte[] b = new byte[64 * 1024];
+            int n;
+            while ((n = fi.read(b)) > 0) fo.write(b, 0, n);
+            fi.close();
+            fo.close();
+            if (ApkCheck.complete(own)) return own;
+        } catch (Throwable t) {
+            DiagLog.log("更新：公共目录那份搬回失败 " + t);
+        }
+        return null;
+    }
+
+    private static void downloadFromNet(final Activity act, final String url, final String name) {
         final java.util.concurrent.atomic.AtomicBoolean cancelled =
                 new java.util.concurrent.atomic.AtomicBoolean(false);
         final java.util.concurrent.atomic.AtomicReference<HttpURLConnection> connRef =
@@ -680,6 +732,12 @@ public final class Updater {
                     if (got <= 0) throw new Exception("空响应");
                     if (out.exists() && !out.delete()) throw new Exception("cannot replace " + name);
                     if (!part.renameTo(out)) throw new Exception("rename failed");
+                    /* 字节收齐不等于包是好的（截断/中间缺一段都可能拿到全长的坏包），
+                       落盘后按 ZIP 完整读一遍，不过关就删掉让上层换下一个镜像 */
+                    if (!ApkCheck.complete(out)) {
+                        out.delete();
+                        throw new Exception("安装包不完整");
+                    }
                     /* 公共下载目录再留一份，方便自己收着或分给别人 */
                     try {
                         File pub = new File(Environment.getExternalStoragePublicDirectory(
