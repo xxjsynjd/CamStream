@@ -1,0 +1,306 @@
+package com.xxjsynjd.remotecam;
+
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Matrix;
+import android.graphics.Paint;
+import android.graphics.RectF;
+import android.os.SystemClock;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * 场景合成器：把当前场景里挂的几路媒体源按各自的矩形叠成一张画面。
+ *
+ * 为什么要它：APP 原来的视频出口只有一路（cam / dvd / app 三选一，互斥），
+ * 想同屏看到两路以上的画面，只能在这里把各路的 JPEG 逐帧合到一张画布上，
+ * 合完再往 latest/seq 里塞 —— 对 /video、/snapshot、看门狗都是透明的。
+ *
+ * 图层几何存在场景的 props 里（跟 OBS 把源的位置存进场景一个意思）：
+ *   player.x / player.y / player.w / player.h   0~1 的相对矩形
+ *   player.op                                   不透明度 0~100
+ *   scene.cam = "1"                             要不要把摄像头当背景垫在最底下
+ *
+ * 叠放顺序跟界面上的源列表一致：列表越靠前越在上层。
+ */
+public class SceneMixer {
+
+    public interface Listener {
+        void onFrame(byte[] jpeg);
+        void onError(String why);
+    }
+
+    /** props 里几个键名的后缀（前面拼实例 id） */
+    public static final String K_X = ".x";
+    public static final String K_Y = ".y";
+    public static final String K_W = ".w";
+    public static final String K_H = ".h";
+    public static final String K_OP = ".op";
+    public static final String K_CAM = "scene.cam";
+
+    private static final class Layer {
+        String inst = "";
+        Player pl;
+        PlayerVideo pv;
+        volatile byte[] frame;           /* 解码线程刚吐出来的一帧 JPEG */
+        volatile long frameAt;
+        Bitmap bmp;                      /* 合成线程自己解出来的位图 */
+        byte[] bmpFrom;                  /* 上面这张位图是从哪一帧解的，同一帧不重复解 */
+        float x, y, w, h;
+        int op = 100;
+        boolean vis = true;      /* 眼睛：关掉的这一路还在播、还有声，只是不进画面 */
+    }
+
+    private final Context ctx;
+    private final String col;
+    private final String sceneName;
+    private final int outW, outH, quality, maxFps;
+    private final Listener cb;
+    private final List<Layer> layers = new ArrayList<Layer>();
+
+    private volatile boolean run;
+    private Thread comp;
+    private Bitmap canvasBmp;
+    private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
+
+    private volatile boolean camWanted;
+    private volatile byte[] camFrame;
+    private volatile long camAt;
+    private Bitmap camBmp;
+    private byte[] camFrom;
+
+    private volatile long lastOutAt;
+    private volatile int composed;
+
+    public SceneMixer(Context c, String col, String sceneName,
+                      int outW, int outH, int quality, int maxFps, Listener l) {
+        this.ctx = c.getApplicationContext();
+        this.col = col;
+        this.sceneName = sceneName;
+        this.outW = Math.max(160, outW);
+        this.outH = Math.max(120, outH);
+        this.quality = Math.max(30, Math.min(95, quality));
+        this.maxFps = Math.max(1, Math.min(30, maxFps));
+        this.cb = l;
+    }
+
+    /** 场景里有没有要求把摄像头当背景 */
+    public boolean wantsCamera() { return camWanted; }
+
+    public boolean running() { return run; }
+
+    public long lastFrameAt() { return lastOutAt; }
+
+    /** 摄像头帧（服务那边把相机回调转过来）；不是用作背景就丢掉，省一次解码 */
+    public void setCameraFrame(byte[] jpeg) {
+        if (!camWanted) return;
+        camFrame = jpeg;
+        camAt = System.currentTimeMillis();
+    }
+
+    public void start() {
+        stop();
+        PlaylistStore ps = PlaylistStore.get(ctx);
+        PlaylistStore.Set set = ps.get(col);
+        PlaylistStore.Scene sc = set == null ? null : set.scene(sceneName);
+        if (sc == null) { cb.onError("场景不存在：" + sceneName); return; }
+
+        camWanted = "1".equals(sc.props.get(K_CAM));
+        List<String> srcs = new ArrayList<String>(sc.sources);
+
+        for (String inst : srcs) {
+            if (!PlaylistStore.isMedia(inst)) continue;
+            Layer ly = new Layer();
+            ly.inst = inst;
+            ly.x = f(sc.props.get(inst + K_X), 0f);
+            ly.y = f(sc.props.get(inst + K_Y), 0f);
+            ly.w = f(sc.props.get(inst + K_W), 1f);
+            ly.h = f(sc.props.get(inst + K_H), 1f);
+            ly.op = (int) Math.max(0, Math.min(100, f(sc.props.get(inst + K_OP), 100f)));
+            ly.vis = !"0".equals(sc.props.get(inst + ".vis"));
+            if (ly.w <= 0.01f) ly.w = 1f;
+            if (ly.h <= 0.01f) ly.h = 1f;
+
+            Player pl = Player.getOrCreate(ctx, PlaylistStore.busOf(inst));
+            ly.pl = pl;
+            ensurePlaying(ps, sc, inst, pl);
+
+            final Layer fly = ly;
+            ly.pv = new PlayerVideo(pl, new PlayerVideo.Listener() {
+                @Override public void onFrame(byte[] jpeg) { fly.frame = jpeg; fly.frameAt = System.currentTimeMillis(); }
+                @Override public void onFile(String name) { }
+                @Override public void onError(String why) { DiagLog.log("场景图层 " + fly.inst + "：" + why); }
+            });
+            ly.pv.start(quality, maxFps, 0);
+            layers.add(ly);
+            DiagLog.log("场景图层 " + inst + " 矩形 " + ly.x + "," + ly.y + " " + ly.w + "x" + ly.h
+                    + " 不透明 " + ly.op);
+        }
+
+        run = true;
+        comp = new Thread(new Runnable() {
+            @Override public void run() { loop(); }
+        }, "scenemix");
+        comp.start();
+        DiagLog.log("场景合成启动：" + col + " / " + sceneName + " 图层 " + layers.size()
+                + " 输出 " + outW + "x" + outH + " 摄像头背景 " + camWanted);
+    }
+
+    /** 这一路要是没在播，就按场景里的曲目给它装上并开播；已经在播就别打断 */
+    private void ensurePlaying(PlaylistStore ps, PlaylistStore.Scene sc, String inst, Player pl) {
+        try {
+            if (pl.isPlayingNow()) return;
+            if (pl.count() > 0) { pl.play(pl.index() < 0 ? 0 : pl.index()); return; }
+            List<File> files = new ArrayList<File>();
+            for (String p : ps.tracksOf(col, sceneName, inst)) {
+                File f = new File(p);
+                if (!(f.isFile() && f.length() > 0)) {
+                    File alt = new File(new Config(ctx).playerDir(), f.getName());
+                    if (alt.isFile() && alt.length() > 0) f = alt;
+                }
+                if (f.isFile() && f.length() > 0) files.add(f);
+            }
+            if (files.isEmpty()) { DiagLog.log("场景图层 " + inst + "：这一路没有曲目，先空着"); return; }
+            pl.setQueue(files, 0, true);
+        } catch (Throwable t) {
+            DiagLog.log("场景图层 " + inst + " 起播失败：" + t);
+        }
+    }
+
+    public void stop() {
+        run = false;
+        Thread t = comp;
+        comp = null;
+        if (t != null) t.interrupt();
+        for (Layer ly : layers) {
+            if (ly.pv != null) { try { ly.pv.stop(); } catch (Throwable ignored) { } }
+            if (ly.bmp != null && !ly.bmp.isRecycled()) { try { ly.bmp.recycle(); } catch (Throwable ignored) { } }
+            ly.bmp = null;
+        }
+        layers.clear();
+        if (canvasBmp != null && !canvasBmp.isRecycled()) {
+            try { canvasBmp.recycle(); } catch (Throwable ignored) { }
+        }
+        canvasBmp = null;
+        if (camBmp != null && !camBmp.isRecycled()) {
+            try { camBmp.recycle(); } catch (Throwable ignored) { }
+        }
+        camBmp = null;
+        camFrame = null;
+    }
+
+    private void loop() {
+        final long gap = 1000L / maxFps;
+        while (run) {
+            long t0 = SystemClock.elapsedRealtime();
+            try { composeOnce(); } catch (Throwable t) { DiagLog.log("场景合成失败：" + t); }
+            long spent = SystemClock.elapsedRealtime() - t0;
+            long rest = gap - spent;
+            if (rest > 0) SystemClock.sleep(rest);
+            else SystemClock.sleep(2);
+        }
+    }
+
+    private void composeOnce() {
+        if (canvasBmp == null) {
+            canvasBmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888);
+        }
+        Canvas c = new Canvas(canvasBmp);
+        c.drawColor(Color.BLACK);
+
+        /* 1) 摄像头当背景：铺满、按比例裁（不留黑边） */
+        if (camWanted) {
+            byte[] cf = camFrame;
+            if (cf != null && cf != camFrom) {
+                Bitmap nb = decode(cf, outW, outH);
+                if (nb != null) {
+                    if (camBmp != null && !camBmp.isRecycled()) camBmp.recycle();
+                    camBmp = nb;
+                    camFrom = cf;
+                }
+            }
+            if (camBmp != null && !camBmp.isRecycled())
+                drawCover(c, camBmp, new RectF(0, 0, outW, outH), 255);
+        }
+
+        /* 2) 图层：列表越靠前越在上层，所以倒着画，先画的在底下 */
+        for (int i = layers.size() - 1; i >= 0; i--) {
+            Layer ly = layers.get(i);
+            if (!ly.vis) continue;
+            RectF dst = new RectF(ly.x * outW, ly.y * outH,
+                    (ly.x + ly.w) * outW, (ly.y + ly.h) * outH);
+            if (dst.right <= dst.left || dst.bottom <= dst.top) continue;
+            int px = Math.max(1, Math.round(dst.width()));
+            int py = Math.max(1, Math.round(dst.height()));
+
+            byte[] f = ly.frame;
+            if (f != null && f != ly.bmpFrom) {
+                Bitmap nb = decode(f, px, py);
+                if (nb != null) {
+                    if (ly.bmp != null && !ly.bmp.isRecycled()) ly.bmp.recycle();
+                    ly.bmp = nb;
+                    ly.bmpFrom = f;
+                }
+            }
+            if (ly.bmp == null || ly.bmp.isRecycled()) continue;
+            int a = (int) Math.max(0, Math.min(255, ly.op * 255 / 100));
+            paint.setAlpha(a);
+            c.drawBitmap(ly.bmp, null, dst, paint);
+            paint.setAlpha(255);
+        }
+
+        ByteArrayOutputStream bos = new ByteArrayOutputStream(outW * outH / 6);
+        canvasBmp.compress(Bitmap.CompressFormat.JPEG, quality, bos);
+        byte[] jpeg = bos.toByteArray();
+        if (jpeg != null && jpeg.length > 0) {
+            lastOutAt = System.currentTimeMillis();
+            composed++;
+            cb.onFrame(jpeg);
+        }
+    }
+
+    private Bitmap decode(byte[] jpeg, int w, int h) {
+        if (jpeg == null || jpeg.length == 0) return null;
+        try {
+            BitmapFactory.Options o = new BitmapFactory.Options();
+            o.inJustDecodeBounds = true;
+            BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length, o);
+            if (o.outWidth <= 0 || o.outHeight <= 0) return null;
+            int samp = 1;
+            while (o.outWidth / (samp * 2) >= w && o.outHeight / (samp * 2) >= h) samp *= 2;
+            BitmapFactory.Options o2 = new BitmapFactory.Options();
+            o2.inSampleSize = samp;
+            o2.inPreferredConfig = Bitmap.Config.RGB_565;
+            return BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length, o2);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** 铺满并居中裁（摄像头背景用，比例不对时不留黑边） */
+    private void drawCover(Canvas c, Bitmap b, RectF dst, int alpha) {
+        float bw = b.getWidth(), bh = b.getHeight();
+        float scale = Math.max(dst.width() / bw, dst.height() / bh);
+        float dw = bw * scale, dh = bh * scale;
+        Matrix m = new Matrix();
+        m.postScale(scale, scale);
+        m.postTranslate(dst.centerX() - dw / 2f, dst.centerY() - dh / 2f);
+        c.save();
+        c.clipRect(dst);
+        paint.setAlpha(alpha);
+        c.drawBitmap(b, m, paint);
+        paint.setAlpha(255);
+        c.restore();
+    }
+
+    private static float f(String s, float dflt) {
+        if (s == null || s.trim().isEmpty()) return dflt;
+        try { return Float.parseFloat(s.trim()); } catch (Throwable t) { return dflt; }
+    }
+}

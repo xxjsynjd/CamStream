@@ -22,15 +22,34 @@ public class Player {
 
     private static volatile Player inst;
 
+    /** 按音频总线登记：场景合成器（SceneMixer）在服务进程里也要拿到 main 之外的那几路实例 */
+    private static final java.util.Map<Integer, Player> BY_BUS =
+            new java.util.HashMap<Integer, Player>();
+
     public static synchronized Player get(Context ctx) {
-        if (inst == null) inst = new Player(ctx.getApplicationContext(), AudioBus.PLAYER);
+        if (inst == null) {
+            inst = new Player(ctx.getApplicationContext(), AudioBus.PLAYER);
+            BY_BUS.put(AudioBus.PLAYER, inst);
+        }
         return inst;
     }
 
     /** 同一个场景里再添加的播放器实例：各自一条解码链路、各自一路音频总线 */
     public static Player create(Context ctx, int busSrc) {
-        return new Player(ctx.getApplicationContext(), busSrc);
+        Player p = new Player(ctx.getApplicationContext(), busSrc);
+        synchronized (Player.class) { BY_BUS.put(busSrc, p); }
+        return p;
     }
+
+    /** 取某条总线上的实例；没有就建一个（服务侧合成场景时用，别让画面等界面先建） */
+    public static synchronized Player getOrCreate(Context ctx, int busSrc) {
+        Player p = BY_BUS.get(busSrc);
+        if (p == null) p = create(ctx, busSrc);
+        return p;
+    }
+
+    /** 只看不建：界面没建过这一路就返回 null */
+    public static synchronized Player byBus(int busSrc) { return BY_BUS.get(busSrc); }
 
     public static Player peek() { return inst; }
 

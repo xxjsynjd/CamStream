@@ -31,6 +31,8 @@ public class PlayerVideo {
     private static final long SYNC_TOLERANCE_MS = 1200;   /* 画面与声音差超过这个就重新对齐 */
 
     private final Listener cb;
+    /** 跟随哪个播放器实例；null = 主播放器（原来那套行为） */
+    private final Player bound;
     private volatile boolean run = true;
     private Thread th;
     private volatile String cur = "";
@@ -41,7 +43,12 @@ public class PlayerVideo {
     private int maxFps = 15;
     private int rot = 0;
 
-    public PlayerVideo(Listener l) { cb = l; }
+    public PlayerVideo(Listener l) { cb = l; bound = null; }
+
+    /** 绑定到场景里某一路播放器实例（player#2…），解的是它当前那一首的画面 */
+    public PlayerVideo(Player p, Listener l) { cb = l; bound = p; }
+
+    private Player player() { return bound != null ? bound : Player.peek(); }
 
     public String current() { return cur; }
     public long lastFrameAt() { return lastFrameAt; }
@@ -71,7 +78,7 @@ public class PlayerVideo {
         String openedPath = "";
         while (run) {
             aliveAt = System.currentTimeMillis();
-            Player pl = Player.peek();
+            Player pl = player();
             if (pl == null || !pl.isPlayingNow()) {
                 /* 没在播：什么都不解，最后一帧留在 /video 上（相当于暂停画面） */
                 SystemClock.sleep(300);

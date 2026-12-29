@@ -147,6 +147,7 @@
           <option value="1" data-t="camFront">前摄（id 1）</option>
           <option value="app" data-t="camApp">APP 播放输出（DVD）</option>
           <option value="dvd" data-t="camDvd">DVD 视频（文件夹）</option>
+          <option value="scene">场景合成（Scene）</option>
         </select>
       </div>
       <div class="row">
@@ -1353,7 +1354,8 @@ function refresh(){
     if(!cfgLoaded){
       ensureCamOption(j.camera);
       document.getElementById("cam").value =
-          (j.source === "dvd") ? "dvd" : (j.source === "app" ? "app" : String(j.camera));
+          (j.source === "dvd") ? "dvd" : (j.source === "app" ? "app"
+              : (j.source === "scene" ? "scene" : String(j.camera)));
       if (j.source === "app" && j.appfile) document.getElementById("dvdDir").value = j.dvddir || "";
       if (j.dvddir) document.getElementById("dvdDir").value = j.dvddir;
       document.getElementById("preset").value = j.preset;
@@ -1427,10 +1429,11 @@ function applyCfgSend(){
   var camSel = document.getElementById("cam").value;
   var isDvd = camSel === "dvd";
   var isApp = camSel === "app";
-  var isCam = !isDvd && !isApp;
+  var isScene = camSel === "scene";
+  var isCam = !isDvd && !isApp && !isScene;
   var q = new URLSearchParams({
     cam: isCam ? camSel : "",
-    source: isDvd ? "dvd" : (isApp ? "app" : "cam"),
+    source: isDvd ? "dvd" : (isApp ? "app" : (isScene ? "scene" : "cam")),
     dvddir: document.getElementById("dvdDir").value || "",
     preset: document.getElementById("preset").value,
     quality: document.getElementById("quality").value,

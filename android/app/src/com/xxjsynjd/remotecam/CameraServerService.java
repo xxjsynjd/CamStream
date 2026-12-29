@@ -416,11 +416,26 @@ public class CameraServerService extends Service implements HttpServer.Host {
     private volatile long lastDvdAt;
     private volatile String dvdName = "";
 
+    /** 场景合成（source=scene）：把场景里几路画面叠成一张推 /video */
+    private SceneMixer mixer;
+    private volatile long lastSceneAt;
+
     private void startCamera() {
-        if ("dvd".equals(cfg.source())) { stopCamerasQuiet(); startDvd(); return; }
-        if ("app".equals(cfg.source())) { stopCamerasQuiet(); startAppSource(); return; }
+        if ("dvd".equals(cfg.source())) { stopSceneMixer(); stopCamerasQuiet(); startDvd(); return; }
+        if ("app".equals(cfg.source())) { stopSceneMixer(); stopCamerasQuiet(); startAppSource(); return; }
         if (dvd != null) { dvd.stop(); dvd = null; }
         stopAppSource();
+        boolean sceneMode = "scene".equals(cfg.source());
+        if (sceneMode) {
+            startSceneMixer();
+            if (mixer == null || !mixer.wantsCamera()) {
+                /* 场景没勾摄像头背景：相机不用开，省电省温度 */
+                stopCamerasQuiet();
+                return;
+            }
+        } else {
+            stopSceneMixer();
+        }
         Player pl = player();
         if (pl != null) pl.setExternalPcm(null);
         int[] want = Config.presetSize(cfg.preset());
@@ -438,6 +453,7 @@ public class CameraServerService extends Service implements HttpServer.Host {
                 new CameraCore.Listener() {
                     @Override
                     public void onFrame(byte[] jpeg) {
+                        if (mixer != null) { mixer.setCameraFrame(jpeg); return; }  /* 场景里当背景层用 */
                         latest = jpeg;
                         seq++;
                         if (consecutiveErrors != 0) {
@@ -567,6 +583,41 @@ public class CameraServerService extends Service implements HttpServer.Host {
         }
     }
 
+    /** 场景合成：按当前场景里存的坐标，把几路画面叠成一张推进 latest */
+    private void startSceneMixer() {
+        stopSceneMixer();
+        PlaylistStore ps = PlaylistStore.get(this);
+        String col = ps.currentName();
+        String scene = ps.curSceneName(col);
+        int w = 1280, h = 720;
+        try {
+            int[] sz = Config.presetSize(cfg.preset());
+            if (sz != null && sz[0] > 0 && sz[1] > 0) { w = sz[0]; h = sz[1]; }
+        } catch (Throwable ignored) { }
+        if (w > 1280 || h > 720) { w = 1280; h = 720; }
+        final SceneMixer m = new SceneMixer(this, col, scene, w, h, cfg.quality(), cfg.maxFps(),
+                new SceneMixer.Listener() {
+                    @Override public void onFrame(byte[] jpeg) {
+                        latest = jpeg;
+                        seq++;
+                        lastSceneAt = System.currentTimeMillis();
+                    }
+                    @Override public void onError(String why) { DiagLog.log("场景合成：" + why); }
+                });
+        mixer = m;
+        m.start();
+        DiagLog.log("场景合成启动：" + col + " / " + scene + " " + w + "x" + h);
+    }
+
+    private void stopSceneMixer() {
+        SceneMixer m = mixer;
+        mixer = null;
+        lastSceneAt = 0;
+        if (m != null) {
+            try { m.stop(); } catch (Throwable t) { DiagLog.log("停止场景合成失败：" + t); }
+        }
+    }
+
     /** 视频文件来源：和摄像头互斥，帧同样进 latest/seq，/video 不用改 */
     private void startDvd() {
         stopAppSource();
@@ -633,10 +684,15 @@ public class CameraServerService extends Service implements HttpServer.Host {
                             updateNotif();
                         }
                     } catch (Throwable ignored) {}
-                    boolean nonCam = "dvd".equals(cfg.source()) || "app".equals(cfg.source());
+                    boolean nonCam = "dvd".equals(cfg.source()) || "app".equals(cfg.source())
+                            || "scene".equals(cfg.source());
                     if (!nonCam && camera.isUserStopped()) continue;
                     long last;
-                    if ("dvd".equals(cfg.source())) last = lastDvdAt;
+                    if ("scene".equals(cfg.source())) {
+                        /* 合成器只要在跑就有帧（黑底也算），没起步就先别判 */
+                        if (lastSceneAt == 0) continue;
+                        last = lastSceneAt;
+                    } else if ("dvd".equals(cfg.source())) last = lastDvdAt;
                     else if ("app".equals(cfg.source())) {
                         /* 播放器没在播（暂停/空曲库）时 /video 本来就不该有新帧 */
                         Player pl = Player.peek();
@@ -698,6 +754,7 @@ public class CameraServerService extends Service implements HttpServer.Host {
         try { camera.stop(); } catch (Exception ignored) {}
         try { camera2.stop(); } catch (Exception ignored) {}
         stopAppSource();
+        stopSceneMixer();
         if (dvd != null) { try { dvd.stop(); } catch (Exception ignored) { } dvd = null; }
         latest2 = null;
         try { http.stop(); } catch (Exception ignored) {}

@@ -2000,6 +2000,25 @@ public class MainActivity extends Activity {
             }
         }, "开机登录后自动启动服务"));
 
+        /* 场景编辑器：调每一路画面的位置大小，存进场景属性，服务用 source=scene 时照着合成 */
+        android.widget.TextView sceneEd = new android.widget.TextView(this);
+        sceneEd.setText("▦  " + L.t("sceneEditor"));
+        sceneEd.setTextSize(14);
+        sceneEd.setTextColor(android.graphics.Color.parseColor("#8FD8FF"));
+        int sp4 = (int) (4 * getResources().getDisplayMetrics().density);
+        int sp12 = (int) (12 * getResources().getDisplayMetrics().density);
+        sceneEd.setPadding(sp4, sp12, sp4, sp12);
+        sceneEd.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                try {
+                    startActivity(new android.content.Intent(MainActivity.this, SceneEditorActivity.class));
+                } catch (Throwable t) {
+                    Toast.makeText(MainActivity.this, "打开场景编辑器失败：" + t, Toast.LENGTH_LONG).show();
+                }
+            }
+        });
+        box.addView(sceneEd);
+
         box.addView(confirmSwitch(L.t("optStatsOnStart"), gcfg.statsOnStart(), new ConfirmSet() {
             @Override public void set(boolean on) {
                 new Config(MainActivity.this).setStatsOnStart(on);
