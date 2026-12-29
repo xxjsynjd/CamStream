@@ -224,6 +224,7 @@ public class SceneMixer {
             if (l2 > r2) { bx0 = 0f; by0 = 0f; bx1 = 1f; by1 = 1f; }
             else { bx0 = l2; by0 = t2; bx1 = r2; by1 = b2; }
         }
+        /* 关：编辑器已经把框跟随内容算好并落盘了，这里直接用 */
         fx0 = bx0; fy0 = by0; fx1 = bx1; fy1 = by1;
     }
 

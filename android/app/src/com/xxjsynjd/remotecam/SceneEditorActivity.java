@@ -522,6 +522,11 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
             x0 = l; y0 = t; x1 = r; y1 = b;
         }
         canvas.setFrame(x0, y0, x1, y1);
+        float m0 = pf(ps.srcProp(col, sceneName, FRAME, "mx0", ""));
+        float n0 = pf(ps.srcProp(col, sceneName, FRAME, "my0", ""));
+        float m1 = pf(ps.srcProp(col, sceneName, FRAME, "mx1", ""));
+        float n1 = pf(ps.srcProp(col, sceneName, FRAME, "my1", ""));
+        if (m1 > m0 && n1 > n0) canvas.setFrameRel(m0, n0, m1, n1);
         float mx0 = pf(ps.srcProp(col, sceneName, FRAME, "mx0", ""));
         float my0 = pf(ps.srcProp(col, sceneName, FRAME, "my0", ""));
         float mx1 = pf(ps.srcProp(col, sceneName, FRAME, "mx1", ""));
@@ -535,6 +540,11 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
         ps.setSrcProp(col, sceneName, FRAME, "y0", fmt(y0));
         ps.setSrcProp(col, sceneName, FRAME, "x1", fmt(x1));
         ps.setSrcProp(col, sceneName, FRAME, "y1", fmt(y1));
+        float[] rel = canvas.frameRelArr();
+        ps.setSrcProp(col, sceneName, FRAME, "mx0", fmt(rel[0]));
+        ps.setSrcProp(col, sceneName, FRAME, "my0", fmt(rel[1]));
+        ps.setSrcProp(col, sceneName, FRAME, "mx1", fmt(rel[2]));
+        ps.setSrcProp(col, sceneName, FRAME, "my1", fmt(rel[3]));
     }
 
     private static float pf(String s) {

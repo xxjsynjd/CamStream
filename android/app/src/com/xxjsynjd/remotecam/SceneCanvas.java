@@ -51,7 +51,8 @@ public class SceneCanvas extends View {
     private boolean hasFrame = false;
     /** 定框那一刻，框里那批内容的位置（用来把框跟着内容一起平移，尺寸不变） */
     private final RectF frel = new RectF();
-    private final RectF startF = new RectF();
+    /** 框里那批内容的身份：一旦是成员就一直跟，直到松手时重新认定 */
+    private final java.util.List<Layer> members = new java.util.ArrayList<>();
     private boolean followFrame = false;
     private boolean hasRel = false;
     private OnFrame frameCb = null;
@@ -154,8 +155,9 @@ public class SceneCanvas extends View {
         /* 开：框冻死，谁也不跟 */
         if (freeMove && hasFrame) { out.set(frm); return; }
         if (hasFrame) {
-            /* 关：就是基准框本人 —— 尺寸不被内容撑大，位置只在你拖动框里的内容时整体跟过去 */
+            /* 关：框跟着框里的内容走（整框平移、尺寸不变），框外的东西既不参与也不撑框 */
             out.set(frm);
+            if (followMembers(out)) return;
             return;
         }
         float l = Float.MAX_VALUE, t = Float.MAX_VALUE, r = -Float.MAX_VALUE, b = -Float.MAX_VALUE;
@@ -168,6 +170,53 @@ public class SceneCanvas extends View {
         if (b - t < 0.02f) b = t + 0.02f;
         out.set(l, t, r, b);
     }
+
+    /** 框按"框里那批内容的整体位移"平移，尺寸一点不动 */
+    private boolean followMembers(RectF out) {
+        if (!hasRel) return false;
+        RectF m = new RectF();
+        if (!curMemberBox(m)) return false;
+        float dx = (m.left + m.right) / 2 - (frel.left + frel.right) / 2;
+        float dy = (m.top + m.bottom) / 2 - (frel.top + frel.bottom) / 2;
+        out.offset(dx, dy);
+        return true;
+    }
+
+    /** 框里那批内容的包围盒（按成员身份，不看它现在飘到哪） */
+    private boolean curMemberBox(RectF out) {
+        float l = Float.MAX_VALUE, t = Float.MAX_VALUE, r = -Float.MAX_VALUE, b = -Float.MAX_VALUE;
+        for (Layer ly : members) {
+            if (!layers.contains(ly)) continue;
+            l = Math.min(l, ly.x); t = Math.min(t, ly.y);
+            r = Math.max(r, ly.x + ly.w); b = Math.max(b, ly.y + ly.h);
+        }
+        if (l > r) return false;
+        out.set(l, t, r, b);
+        return true;
+    }
+
+    /** 重新认定成员：谁压在基准框里算谁 */
+    private void pickMembers() {
+        members.clear();
+        for (Layer ly : layers) if (hitsFrame(ly)) members.add(ly);
+        RectF m = new RectF();
+        if (curMemberBox(m)) frel.set(m); else frel.set(frm);
+        hasRel = true;
+    }
+
+    /** 松手：把现在看到的框定下来，成员重认，并落盘 */
+    public void commitFrame() {
+        if (!hasFrame) return;
+        RectF v = new RectF();
+        frameRect(v);
+        frm.set(v);
+        pickMembers();
+        if (frameCb != null) frameCb.onFrame(frm.left, frm.top, frm.right, frm.bottom);
+        invalidate();
+    }
+
+    /** 框里那批内容的位置（落盘用） */
+    public float[] frameRelArr() { return new float[]{frel.left, frel.top, frel.right, frel.bottom}; }
 
     /** 层有没有像素压在基准框里 */
     private boolean hitsFrame(Layer ly) {
@@ -264,9 +313,7 @@ public class SceneCanvas extends View {
             frameRect(vFrame);
             frm.set(vFrame);
             hasFrame = true;
-            RectF m2 = new RectF();
-            if (memberBox(m2)) { frel.set(m2); hasRel = true; }
-            else { frel.set(frm); hasRel = true; }
+            pickMembers();
             if (frameCb != null) frameCb.onFrame(frm.left, frm.top, frm.right, frm.bottom);
         }
         freeMove = on;
@@ -525,9 +572,6 @@ public class SceneCanvas extends View {
                 mode = (inBox && px > tmp.right - mi && py > tmp.bottom - mi) ? 2 : 1;
                 downSx = sx; downSy = sy;
                 startX = ly.x; startY = ly.y; startW = ly.w; startH = ly.h;
-                /* 关着：框跟着框里的内容一起平移；开着：框钉死。整块在框外的源拖它不动框 */
-                followFrame = !freeMove && hitsFrame(ly);
-                startF.set(frm);
                 ratio0 = ly.h / Math.max(0.01f, ly.w);
                 invalidate();
                 return true;
@@ -557,12 +601,7 @@ public class SceneCanvas extends View {
                     ny = clamp(ny, -LIMIT, LIMIT);
                     ly.x = nx;
                     ly.y = ny;
-                    if (followFrame && hasFrame) {
-                        frm.set(startF.left + (nx - startX), startF.top + (ny - startY),
-                                startF.right + (nx - startX), startF.bottom + (ny - startY));
-                        if (frameCb != null)
-                            frameCb.onFrame(frm.left, frm.top, frm.right, frm.bottom);
-                    }
+                    /* 框的跟随统一由 frameRect 按"框里内容的整体位移"算，这里不再二次平移 */
                     recomputeFrame();
                 } else if (mod == MOD_CROP) {
                     /* 裁剪：框变小→源窗口等比变小，像素密度不变，所以"裁"不会把画面缩掉 */
@@ -602,6 +641,7 @@ public class SceneCanvas extends View {
             case MotionEvent.ACTION_CANCEL:
             case MotionEvent.ACTION_POINTER_UP:
                 /* 手指数量一变就结束当前手势，下一次 DOWN 重新取基准 */
+                if (mode == 1 || mode == 2) commitFrame();
                 mode = 0;
                 keepVisible(px, py);
                 invalidate();
