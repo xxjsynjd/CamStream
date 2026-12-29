@@ -292,6 +292,48 @@ public class Player {
         });
     }
 
+    /** 删掉若干首（下标按当前队列算）；当前曲被删就停下，指针落在原位置的下一首 */
+    public void removeTracks(final java.util.List<Integer> idxs) {
+        if (idxs == null || idxs.isEmpty()) return;
+        ui.post(new Runnable() {
+            @Override public void run() { removeTracksNow(idxs); }
+        });
+    }
+
+    /** 同步版：调用方保证在 UI 线程（界面要马上把新队列写回库时用这个） */
+    public boolean removeTracksNow(java.util.List<Integer> idxs) {
+        if (idxs == null || idxs.isEmpty()) return false;
+        int removed;
+        boolean curGone;
+        synchronized (Player.this) {
+            int[] r = QueueOps.remove(tracks, idxs, idx);
+            removed = r[0];
+            curGone = r[1] != 0;
+            idx = r[2];
+            if (tracks.isEmpty()) queueSet = false;
+        }
+        if (curGone) release();
+        DiagLog.log("删除曲目：" + removed + " 首，剩 " + count()
+                + (curGone ? "（删掉了正在放的那首，已停）" : ""));
+        return curGone;
+    }
+
+    /** 挪一首：只改顺序，不打断正在播的那首（当前曲下标跟着算） */
+    public void moveTrack(final int from, final int to) {
+        ui.post(new Runnable() {
+            @Override public void run() { moveTrackNow(from, to); }
+        });
+    }
+
+    /** 同步版：返回新的当前曲下标 */
+    public int moveTrackNow(int from, int to) {
+        synchronized (Player.this) {
+            idx = QueueOps.move(tracks, from, to, idx);
+        }
+        DiagLog.log("拖动排序：" + from + " → " + to);
+        return idx;
+    }
+
     public synchronized String trackName(int i) {
         if (i < 0 || i >= tracks.size()) return "";
         return tracks.get(i).getName();

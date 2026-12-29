@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.xxjsynjd.remotecam"
-    android:versionCode="274"
-    android:versionName="1.7.171">
+    android:versionCode="275"
+    android:versionName="1.7.172">
 
     <uses-sdk android:minSdkVersion="21" android:targetSdkVersion="30" />
 

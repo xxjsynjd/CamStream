@@ -580,6 +580,17 @@ public final class L {
         M.put("libDirSet", new String[]{"曲库文件夹：%s","Library folder: %s","Папка библиотеки: %s","Dossier de la bibliothèque : %s","ライブラリフォルダー：%s","Bibliotheksordner: %s","Carpeta de la biblioteca: %s","Pasta da biblioteca: %s"});
         M.put("dvdDirSet", new String[]{"视频文件夹：%s\n网页上点「应用」生效","Video folder: %s\nTap Apply in the web console to take effect","Папка видео: %s\nНажмите «Применить» в веб-консоли","Dossier vidéo : %s\nCliquez sur « Appliquer » dans la console web","ビデオフォルダー：%s\nWeb コンソールで「適用」を押すと反映されます","Videoordner: %s\nIm Web-Konsolen „Anwenden“ drücken","Carpeta de vídeo: %s\nPulse «Aplicar» en la consola web","Pasta de vídeos: %s\nToque em «Aplicar» no console web"});
         M.put("minutesHint", new String[]{"分钟（0=整轮）","Minutes (0 = whole round)","Минуты (0 = весь круг)","Minutes (0 = tour complet)","分（0＝1 巡）","Minuten (0 = ganzer Durchlauf)","Minutos (0 = ronda completa)","Minutos (0 = rodada completa)"});
+        M.put("plDelTip", new String[]{"删除勾选的曲目","Delete checked tracks",null,null,null,null,null,null});
+        M.put("plDelNone", new String[]{"先在左边勾选要删的曲目（外接键盘可以按住 Ctrl 点行）","Check the tracks to delete first (with a keyboard hold Ctrl and tap rows)",null,null,null,null,null,null});
+        M.put("plDelConfirm", new String[]{"要删掉勾选的 %d 首吗？删了之后这个场景的列表里就没有它们了。","Delete the %d checked tracks? They will be removed from this scene's list.",null,null,null,null,null,null});
+        M.put("plDelOk", new String[]{"删除","Delete",null,null,null,null,null,null});
+        M.put("plDelDone", new String[]{"已删 %d 首","Deleted %d tracks",null,null,null,null,null,null});
+        M.put("plCheckedN", new String[]{"已勾选 %d 首（点行还是播放，点左边的勾改选择）","%d checked (tap a row to play, tap the box to change)",null,null,null,null,null,null});
+        M.put("plCheckedCleared", new String[]{"顺序变了，已清空勾选","Order changed — selection cleared",null,null,null,null,null,null});
+        M.put("plDragMoving", new String[]{"拖动中，松手落到那一行","Dragging — drop it on a row",null,null,null,null,null,null});
+        M.put("plDragMiss", new String[]{"没落在列表上，位置没改","Dropped outside the list — nothing moved",null,null,null,null,null,null});
+        M.put("plDragHint", new String[]{"长按一行可以拖动排序","Long-press a row to drag it around",null,null,null,null,null,null});
+        M.put("srcDragHint", new String[]{"长按一行可以拖动排序（↑↓ 也还在）","Long-press a row to drag it (the arrows still work)",null,null,null,null,null,null});
         M.put("playlist", new String[]{"播放列表","Playlist","Плейлист","Playlist","プレイリスト","Playlist","Lista de reproducción","Lista de reprodução"});
         M.put("libEmptyFmt", new String[]{"曲库为空（%s）","Library is empty (%s)","Библиотека пуста (%s)","Bibliothèque vide (%s)","ライブラリが空です（%s）","Bibliothek ist leer (%s)","Biblioteca vacía (%s)","Biblioteca vazia (%s)"});
         M.put("battery", new String[]{"电池","Battery","Батарея","Batterie","バッテリー","Akku","Batería","Bateria"});

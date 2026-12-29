@@ -55,6 +55,10 @@ public class MainActivity extends Activity {
     private boolean userSeeking;
     private android.widget.ListView playList;
     private PlaylistAdapter playAdapter;
+    /** 播放列表里被勾上的曲目（真实队列下标；过滤不影响它） */
+    private final java.util.TreeSet<Integer> plChecked = new java.util.TreeSet<Integer>();
+    /** 外接键盘按着 Ctrl：这时点行是「多选」，不是「播放」 */
+    private boolean ctrlDown;
     private TextView listTitle;
     private LinearLayout setsPage;                   /* 选项卡第二页：场景 */
     private LinearLayout sourcesPage;                /* 选项卡第三页：播放源 */
@@ -428,7 +432,12 @@ public class MainActivity extends Activity {
             public void onItemClick(android.widget.AdapterView<?> av, android.view.View v, int i, long id) {
                 /* 过滤之后界面上第 i 行不一定是队列里的第 i 首，得换算回真实下标 */
                 int real = playAdapter.realIndex(i);
-                if (real >= 0) cur().play(real);
+                if (real < 0) return;
+                if (ctrlDown) {            /* Ctrl+点 = 多选，不切歌 */
+                    toggleChecked(real);
+                    return;
+                }
+                cur().play(real);
             }
         });
         /* 嵌在 ScrollView 里：手指按在列表上时把父级的滚动拦截关掉，
@@ -448,6 +457,44 @@ public class MainActivity extends Activity {
                         break;
                 }
                 return false;   /* 不吃事件，照常交给 ListView 自己滚 */
+            }
+        });
+        /* 鼠标/手指把行拖到别的行上松手 = 换位置（长按行开始拖，拖影跟着走） */
+        playList.setOnDragListener(new View.OnDragListener() {
+            @Override public boolean onDrag(View v, android.view.DragEvent e) {
+                switch (e.getAction()) {
+                    case android.view.DragEvent.ACTION_DRAG_STARTED:
+                        return true;
+                    case android.view.DragEvent.ACTION_DRAG_ENTERED:
+                        playList.setBackgroundColor(android.graphics.Color.parseColor("#1E2733"));
+                        return true;
+                    case android.view.DragEvent.ACTION_DRAG_EXITED:
+                        playList.setBackgroundColor(PanelKit.GREY6);
+                        return true;
+                    case android.view.DragEvent.ACTION_DROP: {
+                        playList.setBackgroundColor(PanelKit.GREY6);
+                        Object ls = e.getLocalState();
+                        if (!(ls instanceof Integer)) return false;
+                        int fromReal = ((Integer) ls).intValue();
+                        int shown = playList.pointToPosition((int) e.getX(), (int) e.getY());
+                        int toReal = playAdapter.realIndex(shown);
+                        if (toReal < 0) {
+                            Toast.makeText(MainActivity.this, L.t("plDragMiss"),
+                                    Toast.LENGTH_SHORT).show();
+                            return false;
+                        }
+                        if (toReal == fromReal) return false;
+                        moveTrackAt(fromReal, toReal);
+                        return true;
+                    }
+                    case android.view.DragEvent.ACTION_DRAG_ENDED:
+                        playList.setBackgroundColor(PanelKit.GREY6);
+                        /* 拖影取消后把行恢复不透明（adapter 会给每行重画背景，这里补一刀） */
+                        playList.invalidateViews();
+                        return true;
+                    default:
+                        return true;
+                }
             }
         });
         listPage.addView(playList, new LinearLayout.LayoutParams(
@@ -567,8 +614,13 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         lrlp.topMargin = (int) (tdp * 6);
         libRow.setLayoutParams(lrlp);
+        /* 删除勾上的：勾了哪几首就删哪几首（外接键盘 Ctrl+点也能勾） */
+        android.widget.ImageView plDel = libIconBtn(R.drawable.ic_obs_trash, L.t("plDelTip"),
+                new View.OnClickListener() {
+                    @Override public void onClick(View v) { deleteChecked(); }
+                }, tdp);
         android.widget.ImageView[] libs = { rescanBtn, dirBtn, plImport, plExport,
-                plAddSong, plAddDir, plCmd };
+                plAddSong, plAddDir, plCmd, plDel };
         for (int k = 0; k < libs.length; k++) {
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, iconH, 1f);
             lp.leftMargin = (int) (tdp * 3);
@@ -2469,6 +2521,12 @@ public class MainActivity extends Activity {
             }
         } catch (Throwable ignored) {
         }
+        /* 外接键盘：记着 Ctrl 的状态，列表行点一下就是勾选/取消，不是播放（跟文件管理器一个手感） */
+        if (e.getKeyCode() == android.view.KeyEvent.KEYCODE_CTRL_LEFT
+                || e.getKeyCode() == android.view.KeyEvent.KEYCODE_CTRL_RIGHT) {
+            ctrlDown = e.getAction() == android.view.KeyEvent.ACTION_DOWN;
+            return super.dispatchKeyEvent(e);
+        }
         return super.dispatchKeyEvent(e);
     }
 
@@ -3756,6 +3814,68 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+    /** Ctrl+点 / 勾选框：勾上或取消勾选（真实队列下标） */
+    private void toggleChecked(int real) {
+        if (plChecked.contains(Integer.valueOf(real))) plChecked.remove(Integer.valueOf(real));
+        else plChecked.add(Integer.valueOf(real));
+        if (listTitle != null) {
+            listTitle.setText(plChecked.isEmpty()
+                    ? L.t("playlist")
+                    : String.format(L.t("plCheckedN"), plChecked.size()));
+        }
+        playList.invalidateViews();
+    }
+
+    /** 把 from 这一首挪到 to 的位置：播放器队列、库、界面一起改 */
+    private void moveTrackAt(int from, int to) {
+        Player p = cur();
+        int wasIdx = p.index();
+        p.moveTrackNow(from, to);
+        java.util.List<java.io.File> q = p.queue();
+        PlaylistStore ps = PlaylistStore.get(this);
+        String col = ps.currentName();
+        ps.replaceTracks(col, ps.curSceneName(col), curInst, q);
+        /* 顺序变了，之前勾的下标就不再指同一首，直接清掉最不容易误删 */
+        if (!plChecked.isEmpty()) {
+            plChecked.clear();
+            Toast.makeText(this, L.t("plCheckedCleared"), Toast.LENGTH_SHORT).show();
+        }
+        DiagLog.log("拖动排序 " + from + " → " + to
+                + "（当前曲 " + wasIdx + " → " + p.index() + "）");
+        syncViews();
+    }
+
+    /** 删除勾选的曲目：确认后从队列和库里一起删 */
+    private void deleteChecked() {
+        if (plChecked.isEmpty()) {
+            Toast.makeText(this, L.t("plDelNone"), Toast.LENGTH_LONG).show();
+            return;
+        }
+        final java.util.List<Integer> ids = new java.util.ArrayList<Integer>(plChecked);
+        new ObsDialog(this)
+                .setTitle(L.t("plDelTip"))
+                .setMessage(String.format(L.t("plDelConfirm"), ids.size()))
+                .setPositiveButton(L.t("plDelOk"), new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int w) {
+                        Player p = cur();
+                        boolean curGone = p.removeTracksNow(ids);
+                        java.util.List<java.io.File> q = p.queue();
+                        PlaylistStore ps = PlaylistStore.get(MainActivity.this);
+                        String col = ps.currentName();
+                        ps.replaceTracks(col, ps.curSceneName(col), curInst, q);
+                        plChecked.clear();
+                        DiagLog.log("删除勾选 " + ids.size() + " 首，剩 " + q.size()
+                                + (curGone ? "（含正在放的）" : ""));
+                        Toast.makeText(MainActivity.this,
+                                String.format(L.t("plDelDone"), ids.size()),
+                                Toast.LENGTH_SHORT).show();
+                        syncViews();
+                    }
+                })
+                .setNegativeButton(L.t("cancel"), null)
+                .show();
+    }
+
     private void syncViews() {
         PlaylistStore ps = PlaylistStore.get(this);
 
@@ -3967,6 +4087,19 @@ public class MainActivity extends Activity {
             sourcesPage.addView(sourceRow(srcs.get(i), dp));
         }
 
+        /* 拖到哪一行上松手 = 插到那个位置，按落点高低算 */
+        sourcesPage.setOnDragListener(new View.OnDragListener() {
+            @Override public boolean onDrag(View v, android.view.DragEvent e) {
+                if (e.getAction() == android.view.DragEvent.ACTION_DRAG_STARTED) return true;
+                if (e.getAction() != android.view.DragEvent.ACTION_DROP) return true;
+                Object ls = e.getLocalState();
+                if (!(ls instanceof String)) return false;
+                int to = dropIndexIn(sourcesPage, e.getY(), dp);
+                if (to >= 0) moveSourceTo((String) ls, to);
+                return true;
+            }
+        });
+
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
@@ -3993,6 +4126,34 @@ public class MainActivity extends Activity {
         hint.setTextSize(11);
         hint.setPadding(0, (int) (dp * 8), 0, 0);
         sourcesPage.addView(hint);
+    }
+
+    /** 落点 y 落在第几行上（只数带 tag 的源行）；超出底部算最后一行 */
+    private int dropIndexIn(LinearLayout box, float y, float dp) {
+        int last = -1;
+        int count = 0;
+        for (int i = 0; i < box.getChildCount(); i++) {
+            View c = box.getChildAt(i);
+            if (!(c.getTag() instanceof String)) continue;
+            float mid = (c.getTop() + c.getBottom()) / 2f;
+            if (y < mid) return count;
+            last = count;
+            count++;
+        }
+        return last;
+    }
+
+    /** 把源 id 挪到第 to 位，写回库并重排（不动正在输出的东西） */
+    private void moveSourceTo(String id, int to) {
+        PlaylistStore ps = PlaylistStore.get(this);
+        String col = ps.currentName();
+        java.util.List<String> srcs = ps.sourcesOf(col);
+        int from = srcs.indexOf(id);
+        if (from < 0 || from == to || to < 0 || to >= srcs.size()) return;
+        srcs.add(to, srcs.remove(from));
+        ps.setSources(col, srcs);
+        DiagLog.log("源拖动排序：" + id + " " + from + " → " + to);
+        syncViews();
     }
 
     /** 源名字：重命名过就用自定义名，否则按类型自动编号（Media player 2 …） */
@@ -4150,6 +4311,19 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         rlp.bottomMargin = (int) (dp * 4);
         row.setLayoutParams(rlp);
+        /* 长按任一行就能拖动排序（箭头也还在，手感和 OBS 的来源面板一样） */
+        row.setTag(sid);
+        row.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override public boolean onLongClick(View v) {
+                android.content.ClipData cd =
+                        android.content.ClipData.newPlainText("src", sid);
+                @SuppressWarnings("deprecation")
+                boolean ok = v.startDrag(cd, new View.DragShadowBuilder(v), sid, 0);
+                if (ok) Toast.makeText(MainActivity.this, L.t("plDragMoving"),
+                        Toast.LENGTH_SHORT).show();
+                return ok;
+            }
+        });
 
         /* 源类型图标：OBS 来源面板每个源前面都带类型图标 */
         android.widget.ImageView kind = new android.widget.ImageView(this);
@@ -5869,23 +6043,75 @@ public class MainActivity extends Activity {
 
         @Override public android.view.View getView(int i, android.view.View conv,
                                                    android.view.ViewGroup parent) {
+            LinearLayout row;
+            android.widget.CheckBox ck;
             TextView tv;
-            if (conv instanceof TextView) {
-                tv = (TextView) conv;
+            if (conv instanceof LinearLayout && ((LinearLayout) conv).getChildCount() == 2) {
+                row = (LinearLayout) conv;
+                ck = (android.widget.CheckBox) row.getChildAt(0);
+                tv = (TextView) row.getChildAt(1);
             } else {
+                row = new LinearLayout(MainActivity.this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+                row.setPadding(padH, 0, padH, 0);
+
+                ck = new android.widget.CheckBox(MainActivity.this);
+                ck.setClickable(true);
+                ck.setFocusable(false);
+                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                        (int) (MainActivity.this.getResources().getDisplayMetrics().density * 30),
+                        (int) (MainActivity.this.getResources().getDisplayMetrics().density * 40));
+                row.addView(ck, clp);
+
                 tv = new TextView(MainActivity.this);
                 tv.setTextSize(14);
-                tv.setPadding(padH, padV, padH, padV);
+                tv.setPadding(0, padV, 0, padV);
                 tv.setSingleLine(true);
                 tv.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+                row.addView(tv, new LinearLayout.LayoutParams(0,
+                        LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
             }
+
+            final int real = realIndex(i);
             tv.setText(rows.get(i));
             /* 高亮比的是真实下标：过滤后当前这首若还在列表里，照样高亮 */
-            boolean on = (realIndex(i) == cur);
-            float d = tv.getResources().getDisplayMetrics().density;
+            boolean on = (real == cur);
+            float d = row.getResources().getDisplayMetrics().density;
             tv.setTextColor(PanelKit.TEXT);
-            tv.setBackground(PanelKit.itemBg(on, d, PanelKit.GREY6));
-            return tv;
+            row.setBackground(PanelKit.itemBg(on, d, PanelKit.GREY6));
+
+            /* 勾选框：绑真实下标，别让 ListView 复用把状态串到别的行 */
+            ck.setOnCheckedChangeListener(null);
+            ck.setChecked(plChecked.contains(real));
+            ck.setTag(Integer.valueOf(real));
+            ck.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+                @Override public void onCheckedChanged(android.widget.CompoundButton b, boolean on) {
+                    Object t = b.getTag();
+                    if (!(t instanceof Integer)) return;
+                    int r = ((Integer) t).intValue();
+                    if (on) plChecked.add(Integer.valueOf(r));
+                    else plChecked.remove(Integer.valueOf(r));
+                }
+            });
+
+            /* 长按这一行：开始拖动排序（拖影跟着手指，松手才落位） */
+            row.setOnLongClickListener(new View.OnLongClickListener() {
+                @Override public boolean onLongClick(View v) {
+                    android.content.ClipData cd =
+                            android.content.ClipData.newPlainText("track", String.valueOf(real));
+                    @SuppressWarnings("deprecation")
+                    boolean ok = v.startDrag(cd, new View.DragShadowBuilder(v),
+                            Integer.valueOf(real), 0);
+                    if (ok) {
+                        v.setAlpha(0.4f);
+                        Toast.makeText(MainActivity.this, L.t("plDragMoving"),
+                                Toast.LENGTH_SHORT).show();
+                    }
+                    return ok;
+                }
+            });
+            return row;
         }
     }
 
