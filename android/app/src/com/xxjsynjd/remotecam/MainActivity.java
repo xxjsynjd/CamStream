@@ -69,6 +69,9 @@ public class MainActivity extends Activity {
     private int plShowMode;
     /** 上次提交预取的签名：列表没变就别重复扫 400 个 File */
     private String plPrefetchSig;
+    /** 上一次点行切歌的下标与时刻：onItemClick 与文字区点击双通道去重 */
+    private int plLastClickReal = -1;
+    private long plLastClickAt;
     private TextView listTitle;
     private LinearLayout setsPage;                   /* 选项卡第二页：场景 */
     private LinearLayout sourcesPage;                /* 选项卡第三页：播放源 */
@@ -441,31 +444,20 @@ public class MainActivity extends Activity {
             @Override
             public void onItemClick(android.widget.AdapterView<?> av, android.view.View v, int i, long id) {
                 /* 过滤之后界面上第 i 行不一定是队列里的第 i 首，得换算回真实下标 */
-                int real = playAdapter.realIndex(i);
-                if (real < 0) return;
-                if (ctrlDown) {            /* Ctrl+点 = 多选，不切歌 */
-                    toggleChecked(real);
-                    return;
-                }
-                cur().play(real);
+                playRealAt(playAdapter.realIndex(i));
             }
         });
-        /* 嵌在 ScrollView 里：手指按在列表上时把父级的滚动拦截关掉，
-           否则列表内滑动会被外层当成整页滚动（反过来列表就滑不动了） */
+        /* 只记「手指按在列表上」这个状态：元数据补齐要刷表时靠它避让，
+           手势去留由 ListAwareScrollView 统一判 */
         playList.setOnTouchListener(new View.OnTouchListener() {
             @Override public boolean onTouch(View v, android.view.MotionEvent e) {
                 switch (e.getActionMasked()) {
                     case android.view.MotionEvent.ACTION_DOWN:
                         plTouchDown = true;
-                        v.getParent().requestDisallowInterceptTouchEvent(true);
-                        break;
-                    case android.view.MotionEvent.ACTION_MOVE:
-                        v.getParent().requestDisallowInterceptTouchEvent(true);
                         break;
                     case android.view.MotionEvent.ACTION_UP:
                     case android.view.MotionEvent.ACTION_CANCEL:
                         plTouchDown = false;
-                        v.getParent().requestDisallowInterceptTouchEvent(false);
                         /* 按完松手：该触发点击的已经触发了，这时补刷元数据不会吞事件 */
                         v.post(new Runnable() {
                             @Override public void run() { flushMetaIfIdle(); }
@@ -1087,10 +1079,12 @@ public class MainActivity extends Activity {
 
         // 控件太多，一屏放不下：套一层滚动容器，否则后面的按钮（配对码/导出/导入）
         // 会被直接裁到屏幕外，看着就像"按钮不见了"
-        android.widget.ScrollView sv = new android.widget.ScrollView(this);
+        ListAwareScrollView sv = new ListAwareScrollView(this);
         sv.setBackgroundColor(Color.parseColor("#111318"));
         sv.setFillViewport(true);
         sv.addView(root);
+        /* 列表区域内的手势不给外层 ScrollView 拦：列表自己滚、点击不被当成滑动 */
+        sv.setBlockArea(playList);
         /* 剩下的系统控件（按钮 / 勾选框 / 输入框）一次性换成 OBS 的样式 */
         PanelKit.themeAll(root, getResources().getDisplayMetrics().density);
         setContentView(sv);
@@ -3845,6 +3839,24 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+    /**
+     * 点某一行：切到那一首（Ctrl 按着就是多选）。
+     * ListView 的 onItemClick 和行内文字区的点击都走这里，400ms 内同一首只认一次，
+     * 免得两套事件各触发一遍把同一首播两次。
+     */
+    private void playRealAt(int real) {
+        if (real < 0) return;
+        long now = android.os.SystemClock.uptimeMillis();
+        if (ctrlDown) {
+            toggleChecked(real);
+            return;
+        }
+        if (real == plLastClickReal && now - plLastClickAt < 400L) return;
+        plLastClickReal = real;
+        plLastClickAt = now;
+        cur().play(real);
+    }
+
     /** 列表闲着才刷：正在滚、手指按着、或者没有新数据，都不动 */
     private void flushMetaIfIdle() {
         if (playList == null || !plMetaDirty) return;
@@ -6099,6 +6111,47 @@ public class MainActivity extends Activity {
      * 自己画列表项：系统的 simple_list_item 是黑字，配深色底等于看不见，
      * 所以上一条反馈L.t("listNoName")其实字一直在，只是黑字配黑底。
      */
+    /**
+     * 主界面整体在 ScrollView 里，播放列表又在里面自己滚。
+     * 手指落在列表上时整段手势必须交给列表，否则外层 ScrollView 会把竖向滑动
+     * 抢走（表现成列表滚不动），或者把轻点判成滑动（表现成点了不切歌）。
+     */
+    private static class ListAwareScrollView extends android.widget.ScrollView {
+        private android.view.View blockArea;
+        private boolean passThrough;
+
+        ListAwareScrollView(android.content.Context c) { super(c); }
+
+        void setBlockArea(android.view.View v) { blockArea = v; }
+
+        private boolean inArea(android.view.MotionEvent e) {
+            if (blockArea == null || blockArea.getVisibility() != android.view.View.VISIBLE) {
+                return false;
+            }
+            if (blockArea.getWidth() <= 0 || blockArea.getHeight() <= 0) return false;
+            int[] loc = new int[2];
+            blockArea.getLocationOnScreen(loc);
+            float x = e.getRawX();
+            float y = e.getRawY();
+            return x >= loc[0] && x <= loc[0] + blockArea.getWidth()
+                    && y >= loc[1] && y <= loc[1] + blockArea.getHeight();
+        }
+
+        @Override public boolean onInterceptTouchEvent(android.view.MotionEvent e) {
+            int a = e.getActionMasked();
+            if (a == android.view.MotionEvent.ACTION_DOWN) {
+                passThrough = inArea(e);
+            } else if (a == android.view.MotionEvent.ACTION_UP
+                    || a == android.view.MotionEvent.ACTION_CANCEL) {
+                boolean r = super.onInterceptTouchEvent(e);
+                passThrough = false;
+                return r;
+            }
+            if (passThrough) return false;
+            return super.onInterceptTouchEvent(e);
+        }
+    }
+
     private class PlaylistAdapter extends android.widget.BaseAdapter {
         /** 完整队列（未过滤）：过滤只影响显示，播放下标永远按这份算 */
         private final java.util.ArrayList<String> all = new java.util.ArrayList<String>();
@@ -6163,13 +6216,14 @@ public class MainActivity extends Activity {
         @Override public android.view.View getView(int i, android.view.View conv,
                                                    android.view.ViewGroup parent) {
             LinearLayout row;
+            LinearLayout box;
             android.widget.CheckBox ck;
             TextView tv;
             TextView sub;
             if (conv instanceof LinearLayout && ((LinearLayout) conv).getChildCount() == 2) {
                 row = (LinearLayout) conv;
                 ck = (android.widget.CheckBox) row.getChildAt(0);
-                LinearLayout box = (LinearLayout) row.getChildAt(1);
+                box = (LinearLayout) row.getChildAt(1);
                 tv = (TextView) box.getChildAt(0);
                 sub = (TextView) box.getChildAt(1);
             } else {
@@ -6177,6 +6231,9 @@ public class MainActivity extends Activity {
                 row.setOrientation(LinearLayout.HORIZONTAL);
                 row.setGravity(android.view.Gravity.CENTER_VERTICAL);
                 row.setPadding(padH, 0, padH, 0);
+                /* 三档显示的行高必须一致，否则滚动时行高一高一低，看着一顿一顿 */
+                row.setMinimumHeight((int) (MainActivity.this.getResources()
+                        .getDisplayMetrics().density * 46));
 
                 ck = new android.widget.CheckBox(MainActivity.this);
                 ck.setClickable(true);
@@ -6186,7 +6243,7 @@ public class MainActivity extends Activity {
                         (int) (MainActivity.this.getResources().getDisplayMetrics().density * 40));
                 row.addView(ck, clp);
 
-                LinearLayout box = new LinearLayout(MainActivity.this);
+                box = new LinearLayout(MainActivity.this);
                 box.setOrientation(LinearLayout.VERTICAL);
                 box.setGravity(android.view.Gravity.CENTER_VERTICAL);
                 tv = new TextView(MainActivity.this);
@@ -6205,9 +6262,19 @@ public class MainActivity extends Activity {
                         LinearLayout.LayoutParams.WRAP_CONTENT));
                 row.addView(box, new LinearLayout.LayoutParams(0,
                         LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+                /* 文字区单独接一下点击：万一 ListView 的 onItemClick 被外层手势吞掉，
+                   点字这块照样能切歌（去重靠 playRealAt） */
+                box.setClickable(true);
+                box.setOnClickListener(new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        Object t = v.getTag();
+                        if (t instanceof Integer) playRealAt(((Integer) t).intValue());
+                    }
+                });
             }
 
             final int real = realIndex(i);
+            box.setTag(Integer.valueOf(real));
             String name = rows.get(i);
             String path = (real >= 0 && real < allPaths.size()) ? allPaths.get(real) : null;
             int mode = plShowMode;
@@ -6222,16 +6289,13 @@ public class MainActivity extends Activity {
                 tv.setText(name);
                 tv.setTextSize(14);
                 tv.setTextColor(PanelKit.TEXT);
-                tv.setPadding(0, padV, 0, padV);
             } else if (mode == 1) {
                 tv.setVisibility(View.VISIBLE);
                 sub.setVisibility(View.VISIBLE);
                 tv.setText(name);
                 tv.setTextSize(14);
                 tv.setTextColor(PanelKit.TEXT);
-                tv.setPadding(0, (int) (padV * 0.6f), 0, 0);
                 sub.setText(sum);
-                sub.setPadding(0, 0, 0, (int) (padV * 0.6f));
             } else {
                 /* 只有元数据：名字不占主行，元数据当主文本，文件名降级成灰色小字 */
                 tv.setVisibility(View.VISIBLE);
@@ -6239,9 +6303,7 @@ public class MainActivity extends Activity {
                 tv.setText(sum);
                 tv.setTextSize(14);
                 tv.setTextColor(PanelKit.TEXT);
-                tv.setPadding(0, (int) (padV * 0.6f), 0, 0);
                 sub.setText(name);
-                sub.setPadding(0, 0, 0, (int) (padV * 0.6f));
             }
 
             boolean on = (real == cur);
