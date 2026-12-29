@@ -409,16 +409,19 @@ public class SceneCanvas extends View {
                 if (mode == 1) {
                     float nx = startX + dx, ny = startY + dy;
                     if (freeMove || mod == MOD_OUTSIDE) {
-                        /* 不限定视频模式 / 音量上+下：可以摆到画幅外。
-                           可拖范围以「所有视频源的右/下边界」为准（画幅本身也算一份），
-                           不是只按相机那一层算 —— 源越多、摆得越开，能拖的地方就越大 */
-                        float cr = Math.max(1f, contentRight(ly)) + 1f;
-                        float cb = Math.max(1f, contentBottom(ly)) + 1f;
-                        nx = clamp(nx, -Math.min(LIMIT, cr), Math.min(LIMIT, cr) - ly.w);
-                        ny = clamp(ny, -Math.min(LIMIT, cb), Math.min(LIMIT, cb) - ly.h);
+                        /* 不限定视频模式 / 音量上+下：只放开"正在拖的这一层"，
+                           可以摆到画幅外，输出那边只截画幅内的部分。
+                           边界只看自己（±LIMIT 帧），绝不参照别的源，
+                           否则别的层的摆放会反过来把这一层夹住 */
+                        nx = clamp(nx, -LIMIT, LIMIT);
+                        ny = clamp(ny, -LIMIT, LIMIT);
                     } else {
-                        nx = clamp(nx, 0f, Math.max(0f, 1f - ly.w));
-                        ny = clamp(ny, 0f, Math.max(0f, 1f - ly.h));
+                        /* 关着的时候只做"不许再往外拖"，已经摆在外面的不被强行拉回来，
+                           免得没开开关的对象被动一下位置就跳进画幅 */
+                        float lox = Math.min(0f, startX), hix = Math.max(Math.max(0f, 1f - ly.w), startX);
+                        float loy = Math.min(0f, startY), hiy = Math.max(Math.max(0f, 1f - ly.h), startY);
+                        nx = clamp(nx, lox, hix);
+                        ny = clamp(ny, loy, hiy);
                     }
                     ly.x = nx;
                     ly.y = ny;
@@ -470,19 +473,6 @@ public class SceneCanvas extends View {
      * 于是"想移动"变成"一直在缩放"，框再小就彻底挪不动。
      * 按框的尺寸自适应，始终给框中间留一块能直接拖动的地方。
      */
-    /* 所有源里最靠右/最靠下的边界，画幅本身始终算在内 */
-    private float contentRight(Layer self) {
-        float r = 1f;
-        for (Layer ly : layers) if (ly != self) r = Math.max(r, ly.x + ly.w);
-        return r;
-    }
-
-    private float contentBottom(Layer self) {
-        float b = 1f;
-        for (Layer ly : layers) if (ly != self) b = Math.max(b, ly.y + ly.h);
-        return b;
-    }
-
     private float handleOf(RectF r) {
         float cap = Math.min(r.width(), r.height()) * 0.45f;
         float s = Math.min(dp * 24, cap);
