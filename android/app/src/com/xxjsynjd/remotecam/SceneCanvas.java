@@ -64,8 +64,6 @@ public class SceneCanvas extends View {
     /* 摄像头底图：跟输出画面一样 cover 铺满画幅 */
     private Bitmap cam;
     /* edge 档时输出范围（0~1），范围外要压暗，跟实际输出对齐 */
-    private boolean edgeMode;
-    private float outR = 1f, outB = 1f;
 
     /** 拖手柄时的修饰：0 等比缩放，1 自由缩放（音量上），2 裁剪（音量下），3 可移出画幅（音量上+下） */
     public static final int MOD_ASPECT = 0, MOD_FREE = 1, MOD_CROP = 2, MOD_OUTSIDE = 3;
@@ -245,14 +243,6 @@ public class SceneCanvas extends View {
         invalidate();
     }
 
-    /** 跟"场景画面尺寸"档位对齐：edge 档下输出只到内容右/下边缘 */
-    public void setOutput(boolean edge, float r, float b) {
-        edgeMode = edge;
-        outR = Math.max(0.02f, Math.min(1f, r));
-        outB = Math.max(0.02f, Math.min(1f, b));
-        invalidate();
-    }
-
     public void setSelected(int i) {
         sel = i;
         invalidate();
@@ -344,18 +334,13 @@ public class SceneCanvas extends View {
         }
         c.restore();
 
-        /* 2) edge 档：真正会推出去的那块框出来，框外压暗。压暗要画在图层下面，
+        /* 2) 画幅外压暗：输出只取画幅里这一块。压暗画在图层下面，
               否则源一拖出画幅就被暗幕盖住，看不见也抓不住 —— 输出里不显示 ≠ 编辑器里看不见 */
-        if (freeMove && (outR < 0.999f || outB < 0.999f)) {
-            RectF keep = new RectF(full.left, full.top,
-                    full.left + full.width() * outR, full.top + full.height() * outB);
-            if (keep.right < full.right)
-                c.drawRect(keep.right, full.top, full.right, full.bottom, dim);
-            if (keep.bottom < full.bottom)
-                c.drawRect(full.left, keep.bottom, full.right, full.bottom, dim);
-            c.drawRect(keep, outFrame);
-            c.drawText(Math.round(outR * 100) + "% × " + Math.round(outB * 100) + "%",
-                    keep.left + dp * 6, keep.top + dp * 16, outLabel);
+        if (full.left > 0 || full.top > 0 || full.right < getWidth() || full.bottom < getHeight()) {
+            if (full.top > 0) c.drawRect(0, 0, getWidth(), full.top, dim);
+            if (full.bottom < getHeight()) c.drawRect(0, full.bottom, getWidth(), getHeight(), dim);
+            if (full.left > 0) c.drawRect(0, full.top, full.left, full.bottom, dim);
+            if (full.right < getWidth()) c.drawRect(full.right, full.top, getWidth(), full.bottom, dim);
         }
 
         /* 3) 图层：列表越靠前越在上层，跟源面板同一个顺序；画幅外的也照画 */

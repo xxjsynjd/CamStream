@@ -327,6 +327,8 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
 
     /** 画幅存在场景属性里的伪源名 */
     private static final String FRAME = "@frame";
+    /** 画幅数据的版本号：老值一律不认，避免把旧的包围盒读成画幅 */
+    private static final String FRAME_VER = "2";
 
     private int dp(int v) {
         return Math.round(v * getResources().getDisplayMetrics().density);
@@ -374,7 +376,6 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
         canvas.post(new Runnable() {
             @Override public void run() { canvas.fit(); }
         });
-        applyOutput();
         loadStills();
     }
 
@@ -425,19 +426,6 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
     }
 
     /** 画布跟输出对齐：edge 档把真正推出去的范围框出来，框外压暗 */
-    private void applyOutput() {
-        boolean edge = "edge".equals(new Config(this).sizeMode());
-        float mr = 0f, mb = 0f;
-        for (SceneCanvas.Layer ly : layers) {
-            if ("0".equals(ps.srcProp(col, sceneName, ly.inst, "vis", "1"))) continue;
-            float r = Math.min(1f, ly.x + ly.w);
-            float b = Math.min(1f, ly.y + ly.h);
-            if (r > mr) mr = r;
-            if (b > mb) mb = b;
-        }
-        if (!edge || mr <= 0.02f || mb <= 0.02f) { mr = 1f; mb = 1f; }
-        canvas.setOutput(edge, mr, mb);
-    }
 
     private void pushToCanvas() {
         canvas.setLayers(layers, sel);
@@ -512,13 +500,13 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
     /* ---------------- 画幅（关闭「不限定视频模式」时的输出框） ---------------- */
 
     private void loadFrame() {
-        float x0 = pf(ps.srcProp(col, sceneName, FRAME, "x0", "na"));
-        float y0 = pf(ps.srcProp(col, sceneName, FRAME, "y0", "na"));
-        float x1 = pf(ps.srcProp(col, sceneName, FRAME, "x1", "na"));
-        float y1 = pf(ps.srcProp(col, sceneName, FRAME, "y1", "na"));
-        boolean ok = x1 > x0 && y1 > y0
-                && ps.srcProp(col, sceneName, FRAME, "x0", "na").length() > 0
-                && !"na".equals(ps.srcProp(col, sceneName, FRAME, "x0", "na"));
+        float x0 = pf(ps.srcProp(col, sceneName, FRAME, "x0", "0"));
+        float y0 = pf(ps.srcProp(col, sceneName, FRAME, "y0", "0"));
+        float x1 = pf(ps.srcProp(col, sceneName, FRAME, "x1", "1"));
+        float y1 = pf(ps.srcProp(col, sceneName, FRAME, "y1", "1"));
+        /* 只认当前版本的画幅：老版本写进去的是"内容包围盒"，读进来会把框搞乱 */
+        boolean ok = FRAME_VER.equals(ps.srcProp(col, sceneName, FRAME, "v", ""))
+                && x1 > x0 && y1 > y0;
         if (!ok) {
             /* 老场景没记过画幅：就按相机画面那一块（0..1）起手。
                不要用内容包围盒，否则一进来就把框外的源全包进来了 */
@@ -529,11 +517,11 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
     }
 
     private void saveFrame(float x0, float y0, float x1, float y1) {
+        ps.setSrcProp(col, sceneName, FRAME, "v", FRAME_VER);
         ps.setSrcProp(col, sceneName, FRAME, "x0", fmt(x0));
         ps.setSrcProp(col, sceneName, FRAME, "y0", fmt(y0));
         ps.setSrcProp(col, sceneName, FRAME, "x1", fmt(x1));
         ps.setSrcProp(col, sceneName, FRAME, "y1", fmt(y1));
-        applyOutput();
     }
 
     private static float pf(String s) {
@@ -547,7 +535,6 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
         ps.setSrcProp(col, sceneName, ly.inst, "y", fmt(ly.y));
         ps.setSrcProp(col, sceneName, ly.inst, "w", fmt(ly.w));
         ps.setSrcProp(col, sceneName, ly.inst, "h", fmt(ly.h));
-        applyOutput();
     }
 
     @Override public void onCrop(int i, SceneCanvas.Layer ly) {
@@ -570,7 +557,6 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
         boolean vis = !"0".equals(ps.srcProp(col, sceneName, ly.inst, "vis", "1"));
         ps.setSrcProp(col, sceneName, ly.inst, "vis", vis ? "0" : "1");
         refreshSel();
-        applyOutput();
         Toast.makeText(this, vis ? "这一路不再进画面（声音照旧）" : "这一路重新进画面",
                 Toast.LENGTH_SHORT).show();
     }
