@@ -500,8 +500,15 @@ public class MainActivity extends Activity {
                             return false;
                         }
                         int fromReal = ((Integer) ls).intValue();
-                        /* 用最后那次 DRAG_LOCATION 记下的插位，跟白线是同一个判据 */
-                        int insert = aimDropLine(e.getY());
+                        /* 只用白线最后指示的那一位，绝不按 DROP 自带坐标重算。
+                           DROP 的坐标在抬手瞬间不可靠，ListView 带滚动时还可能相对内容区，
+                           重算会让落点比白线偏一到两行——白线准、松手不准就是这一处。
+                           必须在 hideDropLine() 之前取，它会把 plDropInsert 置回 -1。 */
+                        int insert = plDropInsert;
+                        if (insert < 0) {
+                            /* 中途滑出列表再进来，白线被收掉了：退回按坐标算一次兜底 */
+                            insert = aimDropLine(e.getY());
+                        }
                         hideDropLine();
                         int toReal = insertReal(insert);
                         if (toReal < 0) {
