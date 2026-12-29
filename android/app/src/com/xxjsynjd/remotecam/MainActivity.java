@@ -2000,24 +2000,6 @@ public class MainActivity extends Activity {
             }
         }, "开机登录后自动启动服务"));
 
-        /* 场景编辑器：调每一路画面的位置大小，存进场景属性，服务用 source=scene 时照着合成 */
-        android.widget.TextView sceneEd = new android.widget.TextView(this);
-        sceneEd.setText("▦  " + L.t("sceneEditor"));
-        sceneEd.setTextSize(14);
-        sceneEd.setTextColor(android.graphics.Color.parseColor("#8FD8FF"));
-        int sp4 = (int) (4 * getResources().getDisplayMetrics().density);
-        int sp12 = (int) (12 * getResources().getDisplayMetrics().density);
-        sceneEd.setPadding(sp4, sp12, sp4, sp12);
-        sceneEd.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                try {
-                    startActivity(new android.content.Intent(MainActivity.this, SceneEditorActivity.class));
-                } catch (Throwable t) {
-                    Toast.makeText(MainActivity.this, "打开场景编辑器失败：" + t, Toast.LENGTH_LONG).show();
-                }
-            }
-        });
-        box.addView(sceneEd);
 
         box.addView(confirmSwitch(L.t("optStatsOnStart"), gcfg.statsOnStart(), new ConfirmSet() {
             @Override public void set(boolean on) {
@@ -5986,6 +5968,17 @@ public class MainActivity extends Activity {
         info.setTextSize(11);
         row.addView(info);
 
+        /* 每个场景自己的「画面布局」入口：编辑这个场景里各路画面的位置大小 */
+        TextView layoutBtn = new TextView(this);
+        layoutBtn.setText("▦");
+        layoutBtn.setTextSize(15);
+        layoutBtn.setTextColor(Color.parseColor("#8FD8FF"));
+        layoutBtn.setPadding((int) (dp * 10), (int) (dp * 2), (int) (dp * 4), (int) (dp * 2));
+        layoutBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { openLayout(col, name); }
+        });
+        row.addView(layoutBtn);
+
         row.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 applyScene(col, name);
@@ -6001,16 +5994,30 @@ public class MainActivity extends Activity {
     private void sceneMenu(final String name) {
         new ObsDialog(this)
                 .setTitle(name)
-                .setItems(new String[] { L.t("propsTitle"), L.t("setRename"), L.t("sceneDel") },
+                .setItems(new String[] { L.t("sceneLayout"), L.t("propsTitle"), L.t("setRename"), L.t("sceneDel") },
                         new android.content.DialogInterface.OnClickListener() {
                             @Override public void onClick(android.content.DialogInterface d, int w) {
-                                if (w == 0) openSceneProps(name);
-                                else if (w == 1) renameScene(name);
+                                if (w == 0) openLayout(PlaylistStore.get(MainActivity.this).currentName(), name);
+                                else if (w == 1) openSceneProps(name);
+                                else if (w == 2) renameScene(name);
                                 else delScene(name);
                             }
                         })
                 .setNegativeButton(L.t("cancel"), null)
                 .show();
+    }
+
+    /** 打开某个场景的画面布局编辑器（不用先切到那个场景） */
+    private void openLayout(String colName, String sceneName) {
+        try {
+            android.content.Intent it =
+                    new android.content.Intent(MainActivity.this, SceneEditorActivity.class);
+            it.putExtra("col", colName);
+            it.putExtra("scene", sceneName);
+            startActivity(it);
+        } catch (Throwable t) {
+            Toast.makeText(this, "打开画面布局失败：" + t, Toast.LENGTH_LONG).show();
+        }
     }
 
     /** 场景菜单里的「属性」：打开这个场景里那个源的属性页（先切到该场景再开） */

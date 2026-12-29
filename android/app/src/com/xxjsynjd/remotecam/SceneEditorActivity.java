@@ -44,8 +44,10 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         ps = PlaylistStore.get(this);
-        col = ps.currentName();
-        sceneName = ps.curSceneName(col);
+        col = getIntent().getStringExtra("col");
+        if (col == null || col.length() == 0) col = ps.currentName();
+        sceneName = getIntent().getStringExtra("scene");
+        if (sceneName == null || sceneName.length() == 0) sceneName = ps.curSceneName(col);
         setContentView(build());
         reload();
     }
@@ -209,7 +211,7 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
             if (ly.h <= 0.01f) ly.h = 1f;
             layers.add(ly);
         }
-        head.setText("场景编辑器 · " + sceneName);
+        head.setText(sceneName + " · 画面布局");
         hint.setVisibility(layers.isEmpty() ? View.VISIBLE : View.GONE);
         if (sel >= layers.size()) sel = layers.size() - 1;
         if (sel < 0) sel = 0;
