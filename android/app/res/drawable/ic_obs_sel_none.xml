@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="16dp" android:height="16dp"
+    android:viewportWidth="16" android:viewportHeight="16">
+    <!-- 清除勾选：只有空方框 -->
+    <path android:strokeColor="#FEFEFE" android:strokeWidth="1.5"
+        android:fillColor="#00000000"
+        android:pathData="M2.75,2.75 L13.25,2.75 L13.25,13.25 L2.75,13.25 Z" />
+</vector>

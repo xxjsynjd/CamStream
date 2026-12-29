@@ -701,16 +701,16 @@ public class MainActivity extends Activity {
                 new View.OnClickListener() {
                     @Override public void onClick(View v) { showPlEditor(); }
                 }, tdp);
-        /* 勾选三连：全选 / 反选 / 清除（这三件事图标表达不出来，短文字最直白） */
-        TextView plSelAllBtn = libTextBtn(L.t("plSelAll"), L.t("plSelAllTip"),
+        /* 勾选三连：全选(框+勾) / 反选(半框) / 清除(空框) —— 图标，长按出提示 */
+        android.widget.ImageView plSelAllBtn = libIconBtn(R.drawable.ic_obs_sel_all, L.t("plSelAllTip"),
                 new View.OnClickListener() {
                     @Override public void onClick(View v) { selectAllTracks(); }
                 }, tdp);
-        TextView plSelInvBtn = libTextBtn(L.t("plSelInv"), L.t("plSelInvTip"),
+        android.widget.ImageView plSelInvBtn = libIconBtn(R.drawable.ic_obs_sel_inv, L.t("plSelInvTip"),
                 new View.OnClickListener() {
                     @Override public void onClick(View v) { invertChecked(); }
                 }, tdp);
-        TextView plSelNoneBtn = libTextBtn(L.t("plSelNone"), L.t("plSelNoneTip"),
+        android.widget.ImageView plSelNoneBtn = libIconBtn(R.drawable.ic_obs_sel_none, L.t("plSelNoneTip"),
                 new View.OnClickListener() {
                     @Override public void onClick(View v) { clearChecked(); }
                 }, tdp);
