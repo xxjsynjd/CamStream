@@ -425,7 +425,7 @@ public final class Updater {
                                 final String html, final String apk, final String apkName,
                                 String notes, final String src, String sum, final List<Rel> all) {
         StringBuilder m = new StringBuilder();
-        m.append(L.t("currentPrefix") + cur).append("\n");
+        m.append(L.t("currentPrefix") + Ver.display(cur)).append("\n");
         m.append(L.t("latestPrefix")).append(tag).append("\n");
         if (src != null && src.length() > 0)
             m.append(L.t("srcPrefix") + src).append("\n");

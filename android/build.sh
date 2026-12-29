@@ -17,6 +17,9 @@ KS="$HERE/camstream.keystore"
 LIB="$HERE/libs"        # Shizuku api/provider jar（纯命令行构建，不走 gradle）
 
 VER=$(grep -o 'android:versionName="[^"]*"' "$APP/AndroidManifest.xml" | head -1 | sed 's/.*="\(.*\)"/\1/')
+# 产物文件名只留数字和点：万一 versionName 里带了中文，APK 名和发布路径也不受影响
+SAFE_VER=$(printf '%s' "$VER" | tr -cd '0-9.')
+[ -n "$SAFE_VER" ] || SAFE_VER="$VER"
 rm -rf "$WORK" "$OUT"
 mkdir -p "$WORK/classes" "$WORK/dex" "$OUT"
 
@@ -116,6 +119,23 @@ echo "==> 2/6 链接资源与清单"
   --auto-add-overlay \
   $RES_ARG
 
+# 版本别称：versionName 只放数字点分（商店校验和更新比较都用它），中文/英文的别称走这里。
+#   VER_LABEL="中文版" bash build.sh   → 关于页与更新弹窗显示「1.7.178 · 中文版」
+mkdir -p "$WORK/gen/com/xxjsynjd/remotecam"
+python3 - "$WORK/gen/com/xxjsynjd/remotecam/BuildInfo.java" "$VER" "${VER_LABEL:-}" <<'PY'
+import sys, json
+path, ver, label = sys.argv[1], sys.argv[2], sys.argv[3]
+src = '''package com.xxjsynjd.remotecam;
+
+/** build.sh 生成，勿手改：versionName 保持数字点分，别称只放 LABEL，不参与版本比较。 */
+public final class BuildInfo {
+    public static final String VERSION = %s;
+    public static final String LABEL = %s;
+}
+''' % (json.dumps(ver), json.dumps(label, ensure_ascii=False))
+open(path, "w", encoding="utf-8").write(src)
+PY
+
 echo "==> 3/6 编译 Java"
 find "$APP/src" "$WORK/gen" "$HERE/ext/src" -name "*.java" > "$WORK/sources.txt"
 "$JAVA_HOME/bin/javac" -encoding UTF-8 -source 8 -target 8 -nowarn \
@@ -183,8 +203,9 @@ fi
 "$BT/apksigner" sign \
   --ks "$KS" --ks-pass pass:camstream --key-pass pass:camstream \
   --ks-key-alias camstream \
-  --out "$OUT/CameraStreamingService-$VER.apk" \
+  --out "$OUT/CameraStreamingService-$SAFE_VER.apk" \
   "$WORK/aligned.apk"
 
-"$BT/apksigner" verify --print-certs "$OUT/CameraStreamingService-$VER.apk" | head -3
-ls -lh "$OUT/CameraStreamingService-$VER.apk" | awk '{print "产出：" $9 "  " $5}'
+"$BT/apksigner" verify --print-certs "$OUT/CameraStreamingService-$SAFE_VER.apk" | head -3
+ls -lh "$OUT/CameraStreamingService-$SAFE_VER.apk" | awk '{print "产出：" $9 "  " $5}'
+echo "版本名：$VER（Label: ${VER_LABEL:--}）"

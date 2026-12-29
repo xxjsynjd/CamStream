@@ -2743,7 +2743,7 @@ public class MainActivity extends Activity {
         } catch (Throwable ignored) { }
 
         TextView v = new TextView(this);
-        v.setText(String.format(L.t("aboutVer"), verName, verCode));
+        v.setText(String.format(L.t("aboutVer"), Ver.display(verName), verCode));
         v.setTextColor(PanelKit.TEXT);
         v.setTextSize(14);
         v.setPadding(0, (int) (dp * 8), 0, (int) (dp * 4));

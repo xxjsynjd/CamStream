@@ -104,7 +104,7 @@ public final class SourceExport {
         Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
         i.addCategory(Intent.CATEGORY_OPENABLE);
         i.setType("application/zip");
-        i.putExtra(Intent.EXTRA_TITLE, "CamStream-source-" + ver + ".zip");
+        i.putExtra(Intent.EXTRA_TITLE, "CamStream-source-" + Ver.safe(ver) + ".zip");
         a.startActivityForResult(i, req);
     }
 
