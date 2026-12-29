@@ -49,6 +49,11 @@ public class SceneCanvas extends View {
     private final RectF vFrame = new RectF();
     private final RectF frm = new RectF(0f, 0f, 1f, 1f);
     private boolean hasFrame = false;
+    /** 定框那一刻，框里那批内容的位置（用来把框跟着内容一起平移，尺寸不变） */
+    private final RectF frel = new RectF();
+    private final RectF startF = new RectF();
+    private boolean followFrame = false;
+    private boolean hasRel = false;
     private OnFrame frameCb = null;
     private final android.graphics.Rect tmpI = new android.graphics.Rect();
     private final Paint camPlate = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -146,14 +151,15 @@ public class SceneCanvas extends View {
      * 开：框冻死在打开那一刻，源可以出框，框外像素不输出。
      */
     public void frameRect(RectF out) {
-        /* 开：用冻结的那一份；关：只算"压在基准框里"的那些内容 */
+        /* 开：框冻死，谁也不跟 */
         if (freeMove && hasFrame) { out.set(frm); return; }
+        if (hasFrame) {
+            /* 关：就是基准框本人 —— 尺寸不被内容撑大，位置只在你拖动框里的内容时整体跟过去 */
+            out.set(frm);
+            return;
+        }
         float l = Float.MAX_VALUE, t = Float.MAX_VALUE, r = -Float.MAX_VALUE, b = -Float.MAX_VALUE;
         for (Layer ly : layers) {
-            if (hasFrame) {
-                if (ly.x + ly.w <= frm.left || ly.x >= frm.right) continue;
-                if (ly.y + ly.h <= frm.top || ly.y >= frm.bottom) continue;
-            }
             l = Math.min(l, ly.x); t = Math.min(t, ly.y);
             r = Math.max(r, ly.x + ly.w); b = Math.max(b, ly.y + ly.h);
         }
@@ -163,12 +169,42 @@ public class SceneCanvas extends View {
         out.set(l, t, r, b);
     }
 
+    /** 层有没有像素压在基准框里 */
+    private boolean hitsFrame(Layer ly) {
+        return !(ly.x + ly.w <= frm.left || ly.x >= frm.right
+                || ly.y + ly.h <= frm.top || ly.y >= frm.bottom);
+    }
+
+    /** 框里那批内容的包围盒 */
+    private boolean memberBox(RectF out) {
+        float l = Float.MAX_VALUE, t = Float.MAX_VALUE, r = -Float.MAX_VALUE, b = -Float.MAX_VALUE;
+        for (Layer ly : layers) {
+            if (!hitsFrame(ly)) continue;
+            l = Math.min(l, ly.x); t = Math.min(t, ly.y);
+            r = Math.max(r, ly.x + ly.w); b = Math.max(b, ly.y + ly.h);
+        }
+        if (l > r) return false;
+        out.set(l, t, r, b);
+        return true;
+    }
+
+    /** 框里那批内容当前的位置（给持久化用） */
+    public void getFrameRel(RectF out) { out.set(frel); }
+
+    public void setFrameRel(float x0, float y0, float x1, float y1) {
+        frel.set(x0, y0, x1, y1);
+        hasRel = x1 > x0 && y1 > y0;
+    }
+
     /** 载入持久画幅（关闭「不限定视频模式」时用） */
     public void setFrame(float x0, float y0, float x1, float y1) {
         frm.set(Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1));
         if (frm.width() < 0.02f) frm.right = frm.left + 0.02f;
         if (frm.height() < 0.02f) frm.bottom = frm.top + 0.02f;
         hasFrame = true;
+        RectF m = new RectF();
+        if (memberBox(m)) { frel.set(m); hasRel = true; }
+        else { frel.set(frm); hasRel = true; }
         invalidate();
     }
 
@@ -228,6 +264,9 @@ public class SceneCanvas extends View {
             frameRect(vFrame);
             frm.set(vFrame);
             hasFrame = true;
+            RectF m2 = new RectF();
+            if (memberBox(m2)) { frel.set(m2); hasRel = true; }
+            else { frel.set(frm); hasRel = true; }
             if (frameCb != null) frameCb.onFrame(frm.left, frm.top, frm.right, frm.bottom);
         }
         freeMove = on;
@@ -486,6 +525,9 @@ public class SceneCanvas extends View {
                 mode = (inBox && px > tmp.right - mi && py > tmp.bottom - mi) ? 2 : 1;
                 downSx = sx; downSy = sy;
                 startX = ly.x; startY = ly.y; startW = ly.w; startH = ly.h;
+                /* 关着：框跟着框里的内容一起平移；开着：框钉死。整块在框外的源拖它不动框 */
+                followFrame = !freeMove && hitsFrame(ly);
+                startF.set(frm);
                 ratio0 = ly.h / Math.max(0.01f, ly.w);
                 invalidate();
                 return true;
@@ -515,6 +557,12 @@ public class SceneCanvas extends View {
                     ny = clamp(ny, -LIMIT, LIMIT);
                     ly.x = nx;
                     ly.y = ny;
+                    if (followFrame && hasFrame) {
+                        frm.set(startF.left + (nx - startX), startF.top + (ny - startY),
+                                startF.right + (nx - startX), startF.bottom + (ny - startY));
+                        if (frameCb != null)
+                            frameCb.onFrame(frm.left, frm.top, frm.right, frm.bottom);
+                    }
                     recomputeFrame();
                 } else if (mod == MOD_CROP) {
                     /* 裁剪：框变小→源窗口等比变小，像素密度不变，所以"裁"不会把画面缩掉 */

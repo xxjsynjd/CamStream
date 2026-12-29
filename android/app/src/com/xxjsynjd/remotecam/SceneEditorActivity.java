@@ -506,8 +506,7 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
         float y1 = pf(ps.srcProp(col, sceneName, FRAME, "y1", "1"));
         boolean ok = FRAME_VER.equals(ps.srcProp(col, sceneName, FRAME, "v", ""))
                 && x1 > x0 && y1 > y0;
-        /* 基准框跟一个源都不挨着，说明是旧数据或内容整个挪走了 —— 用现在的内容重建，免得框飘在没人的地方 */
-        if (ok && !hasLayerInside(x0, y0, x1, y1)) ok = false;
+        /* 框跟内容挨不挨着都无所谓：源整块待在框外是正常态（开着的时候就这样），不许把框拽回去 */
         if (!ok) {
             float l = 0f, t = 0f, r = 1f, b = 1f;
             if (!layers.isEmpty()) {
@@ -523,16 +522,11 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
             x0 = l; y0 = t; x1 = r; y1 = b;
         }
         canvas.setFrame(x0, y0, x1, y1);
-    }
-
-    /** 这个框里有没有源（按像素相交算） */
-    private boolean hasLayerInside(float x0, float y0, float x1, float y1) {
-        for (SceneCanvas.Layer ly : layers) {
-            if (ly.x + ly.w <= x0 || ly.x >= x1) continue;
-            if (ly.y + ly.h <= y0 || ly.y >= y1) continue;
-            return true;
-        }
-        return false;
+        float mx0 = pf(ps.srcProp(col, sceneName, FRAME, "mx0", ""));
+        float my0 = pf(ps.srcProp(col, sceneName, FRAME, "my0", ""));
+        float mx1 = pf(ps.srcProp(col, sceneName, FRAME, "mx1", ""));
+        float my1 = pf(ps.srcProp(col, sceneName, FRAME, "my1", ""));
+        if (mx1 > mx0 && my1 > my0) canvas.setFrameRel(mx0, my0, mx1, my1);
     }
 
     private void saveFrame(float x0, float y0, float x1, float y1) {

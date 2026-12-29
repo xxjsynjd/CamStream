@@ -205,7 +205,7 @@ public class SceneMixer {
             fx0 = l2; fy0 = t2; fx1 = r2; fy1 = b2;
             return;
         }
-        /* 关：以基准框(@frame)为准，只算压在框里的可见源；框外的源照旧在框外 */
+        /* 关：用编辑器算好的基准框（框跟着框里的内容平移过），源超出框的部分按像素裁掉 */
         float bx0 = 0f, by0 = 0f, bx1 = 1f, by1 = 1f;
         try {
             PlaylistStore ps2 = PlaylistStore.get(ctx);
@@ -214,18 +214,17 @@ public class SceneMixer {
             bx1 = Float.parseFloat(ps2.srcProp(col, sc.name, "@frame", "x1", "1"));
             by1 = Float.parseFloat(ps2.srcProp(col, sc.name, "@frame", "y1", "1"));
         } catch (Throwable t) { }
-        float l = Float.MAX_VALUE, t = Float.MAX_VALUE, r = -Float.MAX_VALUE, b = -Float.MAX_VALUE;
-        for (Layer ly : layers) {
-            if (!ly.vis) continue;
-            if (ly.x + ly.w <= bx0 || ly.x >= bx1) continue;
-            if (ly.y + ly.h <= by0 || ly.y >= by1) continue;
-            l = Math.min(l, ly.x); t = Math.min(t, ly.y);
-            r = Math.max(r, ly.x + ly.w); b = Math.max(b, ly.y + ly.h);
+        if (!(bx1 - bx0 > 0.01f && by1 - by0 > 0.01f)) {
+            float l2 = Float.MAX_VALUE, t2 = Float.MAX_VALUE, r2 = -Float.MAX_VALUE, b2 = -Float.MAX_VALUE;
+            for (Layer ly : layers) {
+                if (!ly.vis) continue;
+                l2 = Math.min(l2, ly.x); t2 = Math.min(t2, ly.y);
+                r2 = Math.max(r2, ly.x + ly.w); b2 = Math.max(b2, ly.y + ly.h);
+            }
+            if (l2 > r2) { bx0 = 0f; by0 = 0f; bx1 = 1f; by1 = 1f; }
+            else { bx0 = l2; by0 = t2; bx1 = r2; by1 = b2; }
         }
-        if (l > r) { fx0 = 0f; fy0 = 0f; fx1 = 1f; fy1 = 1f; return; }
-        if (r - l < 0.02f) r = l + 0.02f;
-        if (b - t < 0.02f) b = t + 0.02f;
-        fx0 = l; fy0 = t; fx1 = r; fy1 = b;
+        fx0 = bx0; fy0 = by0; fx1 = bx1; fy1 = by1;
     }
 
     private void applySizeMode(PlaylistStore.Scene sc) {
