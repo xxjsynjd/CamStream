@@ -46,8 +46,8 @@ public final class Updater {
                     "https://api.github.com/repos/xxjsynjd/CamStream/releases/latest",
                     "https://github.com/xxjsynjd/CamStream", "gh"},
             {"Gitee", "gitee.com",
-                    "https://gitee.com/api/v5/repos/xxjsynjd01/camstream-dist/releases/latest",
-                    "https://gitee.com/xxjsynjd01/camstream-dist", "v5"},
+                    "https://gitee.com/api/v5/repos/xxjsynjd01/camstream-release/releases/latest",
+                    "https://gitee.com/xxjsynjd01/camstream-release", "v5"},
             {"极狐GitLab", "jihulab.com",
                     "https://jihulab.com/api/v4/projects/xxjsynjd%2Fcamstream/releases",
                     "https://jihulab.com/xxjsynjd/camstream", "gl"},
@@ -59,7 +59,7 @@ public final class Updater {
     /** Gitee 组织仓库的固定下载路径，任何源缺资产都往这里回退 */
     /** 分发仓库：每版在这里挂一个 apk 附件，源码那个仓库附件配额满了 */
     private static final String GITEE_DL =
-            "https://gitee.com/xxjsynjd01/camstream-dist/releases/download/%s/CameraStreamingService-%s.apk";
+            "https://gitee.com/xxjsynjd01/camstream-release/releases/download/%s/CameraStreamingService-%s.apk";
 
     /**
      * GitHub 的发行版资产落在 release-assets.githubusercontent.com，国内多数网络拉不动，
