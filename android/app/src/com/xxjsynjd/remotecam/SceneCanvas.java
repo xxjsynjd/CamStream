@@ -49,6 +49,9 @@ public class SceneCanvas extends View {
     private final RectF vFrame = new RectF();
     private final RectF frm = new RectF(0f, 0f, 1f, 1f);
     private boolean hasFrame = false;
+    /** 基准框：判断"在不在框里"永远拿它当尺子，交集不回头改它，免得越拖越小 */
+    private final RectF base = new RectF();
+    private boolean hasBase = false;
     /** 定框那一刻，框里那批内容的位置（用来把框跟着内容一起平移，尺寸不变） */
     private final RectF frel = new RectF();
     /** 框里那批内容的身份（按源标识记，界面重建 Layer 对象也不会丢） */
@@ -159,30 +162,30 @@ public class SceneCanvas extends View {
     public void frameRect(RectF out) {
         /* 开：框冻死，谁也不跟 */
         if (freeMove && hasFrame) { out.set(frm); return; }
-        if (hasFrame) {
+        if (hasFrame && hasBase) {
             /* 关：分两支
                ① 内容全部待在框里 → 左上钉住，右下角按内容走（跟着位置缩放）
                ② 内容有一部分探出框 → 整框跟它平移，尺寸不变，探出去的部分仍在框外
                框外整块的东西永远不参与 */
-            out.set(frm);
+            out.set(base);
             RectF m = new RectF();
             if (!hasRel || !curMemberBox(m)) return;
             if (frameMode == 0) {
                 /* 全在框里：左上钉死，右下跟着内容 */
-                out.set(frm.left, frm.top,
-                        Math.max(frm.left + 0.02f, m.right),
-                        Math.max(frm.top + 0.02f, m.bottom));
+                out.set(base.left, base.top,
+                        Math.max(base.left + 0.02f, m.right),
+                        Math.max(base.top + 0.02f, m.bottom));
                 return;
             }
             if (frameMode == 1) {
                 if (!touching) return;
                 /* 压着框边：框按"落在框里那部分像素"的上下左右边走。
                    整块都已经出去了，就退回"框跟着它走"，别把框缩没 */
-                boolean apart = m.right <= frm.left || m.left >= frm.right
-                        || m.bottom <= frm.top || m.top >= frm.bottom;
+                boolean apart = m.right <= base.left || m.left >= base.right
+                        || m.bottom <= base.top || m.top >= base.bottom;
                 if (apart) { followMembers(out); return; }
-                float l = Math.max(frm.left, m.left), t = Math.max(frm.top, m.top);
-                float r = Math.min(frm.right, m.right), b = Math.min(frm.bottom, m.bottom);
+                float l = Math.max(base.left, m.left), t = Math.max(base.top, m.top);
+                float r = Math.min(base.right, m.right), b = Math.min(base.bottom, m.bottom);
                 if (r - l < 0.02f) r = l + 0.02f;
                 if (b - t < 0.02f) b = t + 0.02f;
                 out.set(l, t, r, b);
@@ -236,11 +239,11 @@ public class SceneCanvas extends View {
     private int frameBranch() {
         RectF m = new RectF();
         if (!curMemberBox(m)) return 0;
-        boolean inside = m.left >= frm.left - 0.0001f && m.top >= frm.top - 0.0001f
-                && m.right <= frm.right + 0.0001f && m.bottom <= frm.bottom + 0.0001f;
+        boolean inside = m.left >= base.left - 0.0001f && m.top >= base.top - 0.0001f
+                && m.right <= base.right + 0.0001f && m.bottom <= base.bottom + 0.0001f;
         if (inside) return 0;
-        boolean apart = m.right <= frm.left || m.left >= frm.right
-                || m.bottom <= frm.top || m.top >= frm.bottom;
+        boolean apart = m.right <= base.left || m.left >= base.right
+                || m.bottom <= base.top || m.top >= base.bottom;
         return apart ? 2 : 1;
     }
 
@@ -260,11 +263,16 @@ public class SceneCanvas extends View {
         RectF v = new RectF();
         frameRect(v);
         frm.set(v);
-        /* 成员保持：拖远了也还认它，下一段继续跟；只有成员整个失效才重认 */
+        /* 只有"对象全在框里""整块在外面平移"这两种，基准才跟着挪；
+           压边时的交集只当显示/输出用，不回头改基准，否则框会一轮轮缩没 */
+        if (frameMode == 0 || frameMode == 2) {
+            base.set(v);
+            hasBase = true;
+        }
         if (!hasAnyMember()) pickMembers();
         else {
             RectF m = new RectF();
-            if (curMemberBox(m)) frel.set(m); else frel.set(frm);
+            if (curMemberBox(m)) frel.set(m); else frel.set(base);
             frameMode = frameBranch();
         }
         if (frameCb != null) frameCb.onFrame(frm.left, frm.top, frm.right, frm.bottom);
@@ -276,8 +284,8 @@ public class SceneCanvas extends View {
 
     /** 层有没有像素压在基准框里 */
     private boolean hitsFrame(Layer ly) {
-        return !(ly.x + ly.w <= frm.left || ly.x >= frm.right
-                || ly.y + ly.h <= frm.top || ly.y >= frm.bottom);
+        return !(ly.x + ly.w <= base.left || ly.x >= base.right
+                || ly.y + ly.h <= base.top || ly.y >= base.bottom);
     }
 
     /** 框里那批内容的包围盒 */
@@ -307,11 +315,24 @@ public class SceneCanvas extends View {
         if (frm.width() < 0.02f) frm.right = frm.left + 0.02f;
         if (frm.height() < 0.02f) frm.bottom = frm.top + 0.02f;
         hasFrame = true;
+        if (!hasBase) setBase(x0, y0, x1, y1);
         RectF m = new RectF();
         if (memberBox(m)) { frel.set(m); hasRel = true; }
         else { frel.set(frm); hasRel = true; }
         invalidate();
     }
+
+    /** 基准框（尺子）：只有在"对象全在框里"和"整块在外平移"时才跟着变 */
+    public void setBase(float x0, float y0, float x1, float y1) {
+        base.set(Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1));
+        if (base.width() < 0.02f) base.right = base.left + 0.02f;
+        if (base.height() < 0.02f) base.bottom = base.top + 0.02f;
+        hasBase = true;
+        pickMembers();
+        invalidate();
+    }
+
+    public float[] baseArr() { return new float[]{base.left, base.top, base.right, base.bottom}; }
 
     /** 画幅扩了要落盘 */
     public interface OnFrame { void onFrame(float x0, float y0, float x1, float y1); }
@@ -368,6 +389,8 @@ public class SceneCanvas extends View {
             /* 开之前先把当前那个框拍下来，开了就用这一份，谁也别想动它 */
             frameRect(vFrame);
             frm.set(vFrame);
+            base.set(vFrame);
+            hasBase = true;
             hasFrame = true;
             pickMembers();
             if (frameCb != null) frameCb.onFrame(frm.left, frm.top, frm.right, frm.bottom);

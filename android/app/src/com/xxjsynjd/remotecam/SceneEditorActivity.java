@@ -521,12 +521,13 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
             saveFrame(l, t, r, b);
             x0 = l; y0 = t; x1 = r; y1 = b;
         }
+        /* 基准框要单独读回来：它是判断"在不在框里"的尺子，跟显示框可能不一样 */
+        float bx0 = pf(ps.srcProp(col, sceneName, FRAME, "bx0", ""));
+        float by0 = pf(ps.srcProp(col, sceneName, FRAME, "by0", ""));
+        float bx1 = pf(ps.srcProp(col, sceneName, FRAME, "bx1", ""));
+        float by1 = pf(ps.srcProp(col, sceneName, FRAME, "by1", ""));
+        if (bx1 > bx0 && by1 > by0) canvas.setBase(bx0, by0, bx1, by1);
         canvas.setFrame(x0, y0, x1, y1);
-        float m0 = pf(ps.srcProp(col, sceneName, FRAME, "mx0", ""));
-        float n0 = pf(ps.srcProp(col, sceneName, FRAME, "my0", ""));
-        float m1 = pf(ps.srcProp(col, sceneName, FRAME, "mx1", ""));
-        float n1 = pf(ps.srcProp(col, sceneName, FRAME, "my1", ""));
-        if (m1 > m0 && n1 > n0) canvas.setFrameRel(m0, n0, m1, n1);
         float mx0 = pf(ps.srcProp(col, sceneName, FRAME, "mx0", ""));
         float my0 = pf(ps.srcProp(col, sceneName, FRAME, "my0", ""));
         float mx1 = pf(ps.srcProp(col, sceneName, FRAME, "mx1", ""));
@@ -540,6 +541,11 @@ public class SceneEditorActivity extends Activity implements SceneCanvas.OnEdit 
         ps.setSrcProp(col, sceneName, FRAME, "y0", fmt(y0));
         ps.setSrcProp(col, sceneName, FRAME, "x1", fmt(x1));
         ps.setSrcProp(col, sceneName, FRAME, "y1", fmt(y1));
+        float[] bs = canvas.baseArr();
+        ps.setSrcProp(col, sceneName, FRAME, "bx0", fmt(bs[0]));
+        ps.setSrcProp(col, sceneName, FRAME, "by0", fmt(bs[1]));
+        ps.setSrcProp(col, sceneName, FRAME, "bx1", fmt(bs[2]));
+        ps.setSrcProp(col, sceneName, FRAME, "by1", fmt(bs[3]));
         float[] rel = canvas.frameRelArr();
         ps.setSrcProp(col, sceneName, FRAME, "mx0", fmt(rel[0]));
         ps.setSrcProp(col, sceneName, FRAME, "my0", fmt(rel[1]));
