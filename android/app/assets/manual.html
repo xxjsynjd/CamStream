@@ -54,9 +54,16 @@
   .ok{background:#f0fbf6;border:1px solid #bfe9d8}
   .grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
   footer{color:var(--muted);font-size:13px;text-align:center;padding:0 24px 40px}
-  @media (max-width:920px){
+  /* 中宽（平板横屏、窄一点的桌面窗口）：仍然是左目录 + 右正文两栏，只把目录收窄 */
+  @media (max-width:1080px){
+    main{grid-template-columns:210px 1fr;gap:22px;padding:24px 18px 70px}
+    nav.toc{font-size:13px;padding:12px 10px}
+    .grid2{grid-template-columns:1fr 1fr}
+  }
+  /* 手机竖屏：真的放不下两栏，才切成顶部目录 + 单列 */
+  @media (max-width:640px){
     main{grid-template-columns:1fr;padding:20px 14px 60px}
-    nav.toc{position:static;max-height:none;order:-1}
+    nav.toc{position:static;max-height:38vh;overflow:auto;order:-1}
     .grid2{grid-template-columns:1fr}
     header.top h1{font-size:24px}
     section{padding:20px 16px}
@@ -116,19 +123,19 @@
   <section id="s1">
     <h2><span class="n">1</span>OBS 空场景起步</h2>
     <p>先把 OBS 打开，确认场景是空的——这样后面加的每一件东西都能看清来路。</p>
-    <figure><img src="@@s01@@" alt="OBS 桌面"><figcaption><span class="pill">第1张</span>OBS 主界面，场景里还没有源</figcaption></figure>
+    <figure><img src="manual-img/s01.jpg" alt="OBS 桌面"><figcaption><span class="pill">第1张</span>OBS 主界面，场景里还没有源</figcaption></figure>
   </section>
 
   <section id="s2">
     <h2><span class="n">2</span>打开添加源</h2>
     <p>在「来源」面板点「+」，弹出添加源对话框。</p>
-    <figure><img src="@@s02@@" alt="添加源对话框"><figcaption><span class="pill">第2张</span>添加源对话框：列出 OBS 自带源与插件提供的源</figcaption></figure>
+    <figure><img src="manual-img/s02.jpg" alt="添加源对话框"><figcaption><span class="pill">第2张</span>添加源对话框：列出 OBS 自带源与插件提供的源</figcaption></figure>
   </section>
 
   <section id="s3">
     <h2><span class="n">3</span>选插件提供的源</h2>
     <p>在列表里找插件那一项（CamStream / Camera Streaming Service），选中、命名、确定。</p>
-    <figure><img src="@@s03@@" alt="选中插件源"><figcaption><span class="pill">第3张</span>选中插件源，给源起个名字</figcaption></figure>
+    <figure><img src="manual-img/s03.jpg" alt="选中插件源"><figcaption><span class="pill">第3张</span>选中插件源，给源起个名字</figcaption></figure>
     <div class="note">看不到这一项，说明插件没装或 OBS 版本不匹配，先解决这个再往下走。</div>
   </section>
 
@@ -136,8 +143,8 @@
     <h2><span class="n">4</span>手机端起服务</h2>
     <p>手机打开 APP，点「启动服务」。没启动时首页显示的地址是不可用的。</p>
     <div class="grid2">
-      <figure><img src="@@s05a@@" alt="手机端未启动"><figcaption><span class="pill">第5张</span>未启动：显示 Start service</figcaption></figure>
-      <figure><img src="@@s05b@@" alt="手机端服务未启动"><figcaption><span class="pill">第5张</span>同一状态的另一视角</figcaption></figure>
+      <figure><img src="manual-img/s05a.jpg" alt="手机端未启动"><figcaption><span class="pill">第5张</span>未启动：显示 Start service</figcaption></figure>
+      <figure><img src="manual-img/s05b.jpg" alt="手机端服务未启动"><figcaption><span class="pill">第5张</span>同一状态的另一视角</figcaption></figure>
     </div>
   </section>
 
@@ -145,15 +152,15 @@
     <h2><span class="n">5</span>记下 OBS 地址</h2>
     <p>服务跑起来后，首页会给出供 OBS 使用的完整地址，例如 <code>https://192.168.2.10:12569</code>。用它，别自己拼。</p>
     <div class="grid2">
-      <figure><img src="@@s06a@@" alt="手机端运行中"><figcaption><span class="pill">第6张</span>运行中：OBS URL 已显示</figcaption></figure>
-      <figure><img src="@@s06b@@" alt="手机端运行中显示地址"><figcaption><span class="pill">第6张</span>端口与协议一并核对</figcaption></figure>
+      <figure><img src="manual-img/s06a.jpg" alt="手机端运行中"><figcaption><span class="pill">第6张</span>运行中：OBS URL 已显示</figcaption></figure>
+      <figure><img src="manual-img/s06b.jpg" alt="手机端运行中显示地址"><figcaption><span class="pill">第6张</span>端口与协议一并核对</figcaption></figure>
     </div>
   </section>
 
   <section id="s6">
     <h2><span class="n">6</span>填连接参数</h2>
     <p>回到 OBS 的源属性页，把地址填进去。需要账号的场合一并填上，解码相关保持默认即可。</p>
-    <figure><img src="@@s07@@" alt="服务端账号与解码参数"><figcaption><span class="pill">第7张</span>属性页：地址、账号、解码选项</figcaption></figure>
+    <figure><img src="manual-img/s07.jpg" alt="服务端账号与解码参数"><figcaption><span class="pill">第7张</span>属性页：地址、账号、解码选项</figcaption></figure>
     <table>
       <tr><th>项目</th><th>怎么填</th></tr>
       <tr><td>服务端地址</td><td>手机端首页那串，协议与端口一致</td></tr>
@@ -166,46 +173,46 @@
   <section id="s7">
     <h2><span class="n">7</span>首次相机授权</h2>
     <p>第一次连上，系统会弹相机权限。必须允许，否则只连得上、没画面。</p>
-    <figure><img src="@@s08@@" alt="相机授权弹窗"><figcaption><span class="pill">第8张</span>首次连接的授权弹窗</figcaption></figure>
+    <figure><img src="manual-img/s08.jpg" alt="相机授权弹窗"><figcaption><span class="pill">第8张</span>首次连接的授权弹窗</figcaption></figure>
     <div class="warn">误点拒绝：去系统设置 → 应用 → CamStream → 权限打开相机，再回 APP 重启服务。</div>
   </section>
 
   <section id="s8">
     <h2><span class="n">8</span>源进场景并缩放</h2>
     <p>画面出来后，按 OBS 的常规操作缩放、拖位。</p>
-    <figure><img src="@@s09@@" alt="源入场景并缩放"><figcaption><span class="pill">第9张</span>拖到合适位置、缩放到合适大小</figcaption></figure>
+    <figure><img src="manual-img/s09.jpg" alt="源入场景并缩放"><figcaption><span class="pill">第9张</span>拖到合适位置、缩放到合适大小</figcaption></figure>
   </section>
 
   <section id="s9">
     <h2><span class="n">9</span>场景面板与画幅</h2>
     <p>手机端的场景面板和 OBS 可以同时看：左边是 OBS 画布与定界框标注（这里 1520 × 855 px），右边是 APP 的播放列表与多轨信息，底部是按键提示。</p>
-    <figure><img src="@@s10@@" alt="APP 场景面板与 OBS 同屏"><figcaption><span class="pill">第10张</span>定界框尺寸标注 + APP 面板 + 按键提示同屏</figcaption></figure>
+    <figure><img src="manual-img/s10.jpg" alt="APP 场景面板与 OBS 同屏"><figcaption><span class="pill">第10张</span>定界框尺寸标注 + APP 面板 + 按键提示同屏</figcaption></figure>
     <div class="note">画幅（定界框）决定"输出多大范围"。不限定模式下，框跟着框里有像素的源走；框外的源在编辑器里仍可见可拖，只是输出时被裁掉。</div>
   </section>
 
   <section id="s10">
     <h2><span class="n">10</span>画面方向</h2>
     <p>手机横竖屏、装配角度不一致时，用属性页的「画面方向」把图转正。</p>
-    <figure><img src="@@s11@@" alt="画面方向下拉"><figcaption><span class="pill">第11张</span>画面方向下拉，按需选 90 / 180 / 270</figcaption></figure>
+    <figure><img src="manual-img/s11.jpg" alt="画面方向下拉"><figcaption><span class="pill">第11张</span>画面方向下拉，按需选 90 / 180 / 270</figcaption></figure>
   </section>
 
   <section id="s11">
     <h2><span class="n">11</span>转正后确认</h2>
     <p>选 270 之后预览已经正过来了，说明方向生效。</p>
-    <figure><img src="@@s12@@" alt="方向 270 后预览转正"><figcaption><span class="pill">第12张</span>方向 270 后预览转正</figcaption></figure>
+    <figure><img src="manual-img/s12.jpg" alt="方向 270 后预览转正"><figcaption><span class="pill">第12张</span>方向 270 后预览转正</figcaption></figure>
   </section>
 
   <section id="s12">
     <h2><span class="n">12</span>切回后置摄像头</h2>
     <p>从伪源（APP 播放输出 / DVD / 场景合成）拉回真机相机，就在同一个下拉里选具体摄像头。</p>
-    <figure><img src="@@s13@@" alt="切换后置摄像头"><figcaption><span class="pill">第13张</span>切到后置摄像头，画面恢复实拍</figcaption></figure>
+    <figure><img src="manual-img/s13.jpg" alt="切换后置摄像头"><figcaption><span class="pill">第13张</span>切到后置摄像头，画面恢复实拍</figcaption></figure>
     <div class="ok">1.8.39 起这条路径不会再把配置吞掉：只要选的是数字相机 id，就无条件把源拉回摄像头，并在日志里留一行记录。</div>
   </section>
 
   <section id="s13">
     <h2><span class="n">13</span>选择看哪一路（重点）</h2>
     <p>同一个下拉，除了前后摄，还会列出伪源和场景里的每一路轨道。想看哪一路就点哪一路。</p>
-    <figure><img src="@@s14@@" alt="设备下拉九项"><figcaption><span class="pill">关键截图</span>下拉共 9 项，当前选「视频源 · 播放器 4」，预览区已经是那一路画面</figcaption></figure>
+    <figure><img src="manual-img/s14.jpg" alt="设备下拉九项"><figcaption><span class="pill">关键截图</span>下拉共 9 项，当前选「视频源 · 播放器 4」，预览区已经是那一路画面</figcaption></figure>
     <table>
       <tr><th>下拉项</th><th>选它得到什么</th></tr>
       <tr><td>后置 / 前置摄像头</td><td>真机相机，普通摄像头用法</td></tr>
@@ -228,63 +235,63 @@
   <section id="s14">
     <h2><span class="n">14</span>播放列表与按键</h2>
     <p>手机端的播放列表负责选曲、排序、多选、删除；按键提示贴在界面下方。</p>
-    <figure><img src="@@s15a@@" alt="APP 播放列表与按键提示一"><figcaption><span class="pill">第14张</span>播放列表 + 按键提示（一）</figcaption></figure>
-    <figure><img src="@@s15b@@" alt="OBS 与 APP 场景面板联排"><figcaption><span class="pill">第14张</span>OBS 画面与 APP 面板左右对照</figcaption></figure>
+    <figure><img src="manual-img/s15a.jpg" alt="APP 播放列表与按键提示一"><figcaption><span class="pill">第14张</span>播放列表 + 按键提示（一）</figcaption></figure>
+    <figure><img src="manual-img/s15b.jpg" alt="OBS 与 APP 场景面板联排"><figcaption><span class="pill">第14张</span>OBS 画面与 APP 面板左右对照</figcaption></figure>
   </section>
 
   <section id="s15">
     <h2><span class="n">15</span>选中哪首在放</h2>
     <p>列表里高亮的那条就是当前播放项；OBS 那边的画面/音轨跟着它走。</p>
-    <figure><img src="@@s16a@@" alt="播放列表与按键提示二"><figcaption><span class="pill">第15张</span>播放列表 + 按键提示（二）</figcaption></figure>
-    <figure><img src="@@s16b@@" alt="选中曲目"><figcaption><span class="pill">第15张</span>选中曲目，OBS 侧同步显示</figcaption></figure>
+    <figure><img src="manual-img/s16a.jpg" alt="播放列表与按键提示二"><figcaption><span class="pill">第15张</span>播放列表 + 按键提示（二）</figcaption></figure>
+    <figure><img src="manual-img/s16b.jpg" alt="选中曲目"><figcaption><span class="pill">第15张</span>选中曲目，OBS 侧同步显示</figcaption></figure>
   </section>
 
   <section id="s16">
     <h2><span class="n">16</span>源清单</h2>
     <p>OBS 底部的来源列表能看到当前所有源；多轨时这里会有多个媒体播放器。</p>
-    <figure><img src="@@s17@@" alt="Sources 源列表"><figcaption><span class="pill">第16张</span>来源清单</figcaption></figure>
+    <figure><img src="manual-img/s17.jpg" alt="Sources 源列表"><figcaption><span class="pill">第16张</span>来源清单</figcaption></figure>
   </section>
 
   <section id="s17">
     <h2><span class="n">17</span>再加一路</h2>
     <p>想同时挂几路轨道，就在「+」里继续加媒体源。</p>
-    <figure><img src="@@s18@@" alt="添加源菜单"><figcaption><span class="pill">第17张</span>添加源菜单</figcaption></figure>
+    <figure><img src="manual-img/s18.jpg" alt="添加源菜单"><figcaption><span class="pill">第17张</span>添加源菜单</figcaption></figure>
   </section>
 
   <section id="s18">
     <h2><span class="n">18</span>新增播放器</h2>
     <p>新加的这一路会被编号（这里是 Media player 5），并在设备下拉里出现对应的「视频源 · 播放器 5」。</p>
-    <figure><img src="@@s19@@" alt="新增 Media player 5"><figcaption><span class="pill">第18张</span>新增 Media player 5</figcaption></figure>
+    <figure><img src="manual-img/s19.jpg" alt="新增 Media player 5"><figcaption><span class="pill">第18张</span>新增 Media player 5</figcaption></figure>
   </section>
 
   <section id="s19">
     <h2><span class="n">19</span>某一路在播</h2>
     <p>那一路开始播放后，就能在下拉里单独被选中观看。</p>
-    <figure><img src="@@s20@@" alt="Media player 4 播放中"><figcaption><span class="pill">第19张</span>Media player 4 正在播放</figcaption></figure>
+    <figure><img src="manual-img/s20.jpg" alt="Media player 4 播放中"><figcaption><span class="pill">第19张</span>Media player 4 正在播放</figcaption></figure>
   </section>
 
   <section id="s20">
     <h2><span class="n">20</span>播放列表空态</h2>
     <p>新建的那一路列表是空的，从这里开始加内容。</p>
-    <figure><img src="@@s21@@" alt="Playlist 空状态"><figcaption><span class="pill">第20张</span>Playlist 页空列表</figcaption></figure>
+    <figure><img src="manual-img/s21.jpg" alt="Playlist 空状态"><figcaption><span class="pill">第20张</span>Playlist 页空列表</figcaption></figure>
   </section>
 
   <section id="s21">
     <h2><span class="n">21</span>打开文件浏览器</h2>
     <p>点添加，进入文件浏览器。</p>
-    <figure><img src="@@s22@@" alt="添加单曲-文件浏览器"><figcaption><span class="pill">第21张</span>文件浏览器</figcaption></figure>
+    <figure><img src="manual-img/s22.jpg" alt="添加单曲-文件浏览器"><figcaption><span class="pill">第21张</span>文件浏览器</figcaption></figure>
   </section>
 
   <section id="s22">
     <h2><span class="n">22</span>在手机存储选文件</h2>
     <p>定位到手机存储里的目标文件夹，选中要播的文件。</p>
-    <figure><img src="@@s23@@" alt="在手机存储选文件"><figcaption><span class="pill">第22张</span>在手机存储里选文件</figcaption></figure>
+    <figure><img src="manual-img/s23.jpg" alt="在手机存储选文件"><figcaption><span class="pill">第22张</span>在手机存储里选文件</figcaption></figure>
   </section>
 
   <section id="s23">
     <h2><span class="n">23</span>添加完成</h2>
     <p>确认后列表里出现该条目，并提示已添加。</p>
-    <figure><img src="@@s24@@" alt="添加完成提示"><figcaption><span class="pill">第23张</span>已添加 1 条的提示</figcaption></figure>
+    <figure><img src="manual-img/s24.jpg" alt="添加完成提示"><figcaption><span class="pill">第23张</span>已添加 1 条的提示</figcaption></figure>
     <div class="ok">走到这里，多轨的完整链路就通了：手机端有多路播放列表 → OBS 侧有多个媒体源 → 设备下拉里每一路都能单独选中观看。</div>
   </section>
 
