@@ -1444,14 +1444,25 @@ public class CameraServerService extends Service implements HttpServer.Host {
         } else if (cam != null && cam.trim().startsWith("src:")) {
             /* 下拉里选的是场景里的某一路信号：只是这台客户端的观看选择，不是相机 id */
             DiagLog.log("单信号选择：" + cam.trim() + "（不改服务端输出源）");
-        } else if (cam != null && !cam.isEmpty() && !"dvd".equals(cfg.source())
-                && !"app".equals(cfg.source())) {
+        } else if (cam != null && !cam.isEmpty()) {
+            /* 选的是具体相机 id：不管当前是 app / dvd / scene 哪种伪源，都要把输出源拉回摄像头。
+               原先这里要求 source 不是 dvd/app 才处理，结果一旦切到「APP 播放输出（DVD）」，
+               再在下拉里选后置摄像头会被整段吞掉，界面永久黑屏且日志不留痕。 */
             int v;
             try { v = Integer.parseInt(cam.trim()); } catch (Exception e) { v = -1; }
-            if (v < 0) { DiagLog.log("cam 参数不合法，忽略：" + cam); v = cfg.cameraId(); }
-            if (v != cfg.cameraId()) {
-                cfg.setCameraId(v);
-                needRestartCam = true;
+            if (v < 0) {
+                DiagLog.log("cam 参数不合法，忽略：" + cam);
+            } else {
+                String prev = cfg.source();
+                if (!"cam".equals(prev)) {
+                    cfg.setSource("cam");
+                    needRestartCam = true;
+                    DiagLog.log("视频源从 " + prev + " 拉回摄像头（选中 camera " + v + "）");
+                }
+                if (v != cfg.cameraId()) {
+                    cfg.setCameraId(v);
+                    needRestartCam = true;
+                }
             }
         }
         if (preset != null && !preset.isEmpty() && !preset.equals(cfg.preset())) {
