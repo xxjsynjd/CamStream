@@ -73,6 +73,14 @@ public class HttpServer {
         boolean requestStop();
         /** 摄像头列表 JSON（含 USB/外接相机），供网页与 OBS 插件做设备下拉 */
         String camerasJson();
+        /** 单信号：场景里某一路源的原始帧（cam = 摄像头） */
+        byte[] sceneSourceFrame(String inst);
+        /** 当前曲目元数据（歌名/歌手/专辑/有没有封面） */
+        String nowJson();
+        /** 按设置决定要不要把当前曲目信息烧进这一帧；关着就原样返回 */
+        byte[] npFrame(byte[] frame);
+        /** 当前曲目封面原始字节；没有返回 null */
+        byte[] nowCover();
         /** 控制命令：freeze/unfreeze/zoom/zoomin/zoomout/shot/record_start/record_stop/state */
         String control(String op, String arg);
         /** 手机媒体播放器（APP / 网页 / CLI 共用） */
@@ -292,7 +300,9 @@ public class HttpServer {
             // /api/audio 是只读音频流、跟 /video 同性质（仍要清单），私网直连时放行，
             // 免得为了听手机上播的歌还得把整台机的远程配置打开
             boolean audioStreamRoute = "/api/audio".equals(route)
-                    || "/api/mic".equals(route);
+                    || "/api/mic".equals(route)
+                    || "/api/now".equals(route)      /* 当前曲目元数据：只读，给 OBS 浏览器源用 */
+                    || "/api/cover".equals(route);   /* 当前曲目封面：只读 */
             if (route.startsWith("/api/") && !(audioStreamRoute && isPrivateIp(ip))) {
                 boolean loop = "127.0.0.1".equals(ip) || "::1".equals(ip)
                         || "0:0:0:0:0:0:0:1".equals(ip);
@@ -322,6 +332,23 @@ public class HttpServer {
                 /* 已合并进主页面，统一入口 */
                 byte[] html = readAsset("index.html");
                 send(s, "text/html; charset=utf-8", html, false);
+            } else if ("/nowplaying".equals(route) || "/nowplaying.html".equals(route)) {
+                /* 给 OBS 的「浏览器源」用：透明背景，只显示当前曲目的封面与文字 */
+                byte[] html = readAsset("nowplaying.html");
+                send(s, "text/html; charset=utf-8", html, false);
+            } else if ("/api/now".equals(route)) {
+                send(s, "application/json; charset=utf-8",
+                        host.nowJson().getBytes("UTF-8"), true);
+            } else if ("/api/cover".equals(route)) {
+                byte[] cov = host.nowCover();
+                if (cov == null || cov.length == 0) {
+                    send(s, "text/plain; charset=utf-8", "no cover".getBytes("UTF-8"), false);
+                } else {
+                    /* 封面可能是 PNG（FLAC 常见），按头两字节认一下 */
+                    boolean png = cov.length > 2 && (cov[0] & 0xff) == 0x89
+                            && cov[1] == 0x50 && cov[2] == 0x4e;
+                    send(s, png ? "image/png" : "image/jpeg", cov, true);
+                }
             } else if ("/privacy".equals(route) || "/privacy.html".equals(route)) {
                 /* 隐私政策：给商店审核与用户随时查，不需要任何凭据 */
                 byte[] html = readAsset("privacy.html");
@@ -331,6 +358,10 @@ public class HttpServer {
                 byte[] html = readAsset("licenses.html");
                 send(s, "text/html; charset=utf-8", html, false);
             } else if ("/video".equals(route) || "/stream".equals(route)) {
+                /* src=<源实例名>：单信号模式下只看这一路（cam = 摄像头）。
+                   只改这一条连接出什么，不改服务端全局输出源 */
+                String srcSel = param(query, "src");
+                if (srcSel != null && srcSel.trim().length() == 0) srcSel = null;
                 // 第一层：CamManifest.xml 权限声明；没带或没声明就只给 No Signal Input
                 boolean webOk = WebAuth.check(webTok) || WebAuth.check(queryValue(query, "wt"));
                 if (!CamManifest.declared(manif, "stream") && !webOk) {
@@ -352,18 +383,18 @@ public class HttpServer {
                 int rule = Rules.evaluate(Rules.IN, ip, s.getLocalPort(), ua);
                 if (rule == Rules.DENY) {
                     DiagLog.log("入站规则拒绝：" + ip + (AppId.anonymous(appId) ? "" : " app=" + AppId.tag(appId)));
-                    if (streamDenied(s, ip, ua)) streamMjpeg(s);
+                    if (streamDenied(s, ip, ua)) streamMjpeg(s, false, srcSel);
                     return;
                 }
                 if (rule == Rules.ALLOW) {
-                    streamMjpeg(s);
+                    streamMjpeg(s, false, srcSel);
                     return;
                 }
                 // 第二层：设备授权；被拒就推黑屏字幕帧，用户后来放行自动接回真实流
                 if (AuthPrompt.decide(host.context(), ip, ua, appId) != Acl.ALLOW) {
-                    if (streamDenied(s, ip, ua)) streamMjpeg(s);
+                    if (streamDenied(s, ip, ua)) streamMjpeg(s, false, srcSel);
                 } else {
-                    streamMjpeg(s);
+                    streamMjpeg(s, false, srcSel);
                 }
             } else if ("/video2".equals(route) || "/stream2".equals(route)) {
                 /* 双采集第二路：鉴权与主路完全一致，别开旁门 */
@@ -435,6 +466,8 @@ public class HttpServer {
                 if (f == null) {
                     send(s, "text/plain", "no frame yet".getBytes("UTF-8"), false);
                 } else {
+                    /* 快照跟视频同一套：歌曲信息该在就在 */
+                    try { f = host.npFrame(f); } catch (Throwable ignored) { }
                     send(s, "image/jpeg", f, true);
                 }
             } else if ("/api/manifest".equals(route)) {
@@ -1512,6 +1545,11 @@ public class HttpServer {
 
     /** second=true 时推双采集的第二路；两路各自独立的连接与序号 */
     private void streamMjpeg(Socket s, boolean second) throws Exception {
+        streamMjpeg(s, second, null);
+    }
+
+    /** src 非空：这条连接只出这一路源的画面（单信号），不套场景布局 */
+    private void streamMjpeg(Socket s, boolean second, String src) throws Exception {
         OutputStream out = s.getOutputStream();
         out.write(("HTTP/1.0 200 OK\r\n"
                 + "Content-Type: multipart/x-mixed-replace; boundary=frame\r\n"
@@ -1520,14 +1558,27 @@ public class HttpServer {
         out.flush();
 
         long lastSeq = -1;
+        byte[] lastSrc = null;
         while (running && !s.isClosed()) {
-            byte[] frame = second ? host.latestFrame2() : host.latestFrame();
-            long seq = second ? host.frameSeq2() : host.frameSeq();
-            if (frame == null || seq == lastSeq) {
-                Thread.sleep(5);
-                continue;
+            byte[] frame;
+            long seq;
+            if (src != null) {
+                /* 单信号：直接转发该源的原始帧，帧变了才发 */
+                frame = host.sceneSourceFrame(src);
+                seq = (frame == null) ? -1 : System.identityHashCode(frame);
+                if (frame == null || frame == lastSrc) { Thread.sleep(8); continue; }
+                lastSrc = frame;
+            } else {
+                frame = second ? host.latestFrame2() : host.latestFrame();
+                seq = second ? host.frameSeq2() : host.frameSeq();
+                if (frame == null || seq == lastSeq) {
+                    Thread.sleep(5);
+                    continue;
+                }
+                lastSeq = seq;
             }
-            lastSeq = seq;
+            /* 歌曲信息直接烧进画面：客户端那边不用再加浏览器源 */
+            try { frame = host.npFrame(frame); } catch (Throwable ignored) { }
             long t0 = System.currentTimeMillis();
             out.write("--frame\r\n".getBytes("UTF-8"));
             out.write("Content-Type: image/jpeg\r\n".getBytes("UTF-8"));

@@ -420,6 +420,8 @@ public class CameraServerService extends Service implements HttpServer.Host {
 
     /** 场景合成（source=scene）：把场景里几路画面叠成一张推 /video */
     private SceneMixer mixer;
+    /** 单信号模式默认推哪一路（源面板第一路，没媒体源就用摄像头） */
+    private volatile String soloDefault = "cam";
     private volatile long lastSceneAt;
 
     private void startCamera() {
@@ -608,6 +610,11 @@ public class CameraServerService extends Service implements HttpServer.Host {
                     @Override public void onError(String why) { DiagLog.log("场景合成：" + why); }
                 });
         mixer = m;
+        String first = "cam";
+        for (String one : ps.sourcesOf(col, scene)) {
+            if (PlaylistStore.isMedia(one)) { first = one; break; }
+        }
+        soloDefault = first;
         m.start();
         DiagLog.log("场景合成启动：" + col + " / " + scene + " " + w + "x" + h);
     }
@@ -795,6 +802,10 @@ public class CameraServerService extends Service implements HttpServer.Host {
 
     @Override
     public byte[] latestFrame() {
+        if ("scene".equals(cfg.source()) && "single".equals(cfg.multiMode())) {
+            byte[] one = sceneSourceFrame(soloDefault);
+            if (one != null) return one;
+        }
         if (frozen) {
             byte[] f = frozenFrame;
             if (f != null) return f;
@@ -955,7 +966,153 @@ public class CameraServerService extends Service implements HttpServer.Host {
 
     @Override
     public String camerasJson() {
-        return CameraDevices.json(this);
+        String base = CameraDevices.json(this);
+        /* 正在播放的那几路视频源，直接当成"设备"追加到下拉里：
+           插件和网页在设备列表里就能看到它们，选哪一路就只看哪一路 */
+        try {
+            java.util.List<String> live = null;
+            SceneMixer mx = mixer;
+            if (mx != null) live = mx.liveInsts(4000);
+            if (live == null || live.isEmpty()) {
+                if (latest == null) return base;      /* 一路都没在出帧，就别列 */
+                live = new java.util.ArrayList<String>();
+                live.add("cam");                       /* 单路输出：当前这一路就是"摄像头/当前画面" */
+            }
+            org.json.JSONArray all = new org.json.JSONArray(base);
+            for (String inst : live) {
+                org.json.JSONObject o = new org.json.JSONObject();
+                o.put("id", "src:" + inst);
+                o.put("src", inst);
+                o.put("facing", "live");
+                o.put("label", "视频源 · " + liveLabel(inst, mx != null));
+                all.put(o);
+            }
+            return all.toString();
+        } catch (Throwable t) {
+            DiagLog.log("视频源列表拼装失败：" + t);
+            return base;
+        }
+    }
+
+    /** 设备下拉里那一路叫什么 */
+    private String liveLabel(String inst, boolean sceneMix) {
+        if (!"cam".equals(inst)) return PlaylistStore.instLabel(inst, "播放器");
+        if (sceneMix) return "摄像头";
+        String src = cfg.source();
+        if ("dvd".equals(src)) return "DVD 画面";
+        if ("app".equals(src)) return "APP 播放画面";
+        return "摄像头";
+    }
+
+    /* ---------------- 当前曲目（给 OBS 元数据页） ---------------- */
+
+    private volatile SongTag nowTagCache;
+    private volatile String nowTagPath = "";
+
+    /** 当前这首的标签；换歌了才重读。HTTP 线程调用，不在主线程 */
+    private SongTag nowTag() {
+        Player pl = player();
+        String path = pl == null ? null : pl.nowPath();
+        if (path == null) path = "";
+        if (path.length() == 0) {
+            nowTagPath = "";
+            nowTagCache = null;
+            return null;
+        }
+        if (!path.equals(nowTagPath)) {
+            nowTagPath = path;
+            SongTag t;
+            try {
+                t = SongTag.read(new java.io.File(path));
+            } catch (Throwable th) {
+                t = new SongTag();
+            }
+            nowTagCache = t;
+        }
+        return nowTagCache;
+    }
+
+    @Override
+    public String nowJson() {
+        Player pl = player();
+        SongTag t = nowTag();
+        String name = pl == null ? "" : pl.nowName();
+        boolean playing = pl != null && pl.isPlayingNow();
+        long pos = 0, dur = 0;
+        try {
+            if (pl != null) { pos = pl.posMs(); dur = pl.durMs(); }
+        } catch (Throwable ignored) { }
+        boolean cover = t != null && t.hasCover();
+        StringBuilder sb = new StringBuilder(256);
+        sb.append("{\"playing\":").append(playing)
+          .append(",\"file\":\"").append(NpJson.esc(name)).append('"')
+          .append(",\"title\":\"").append(NpJson.esc(t == null ? "" : t.title)).append('"')
+          .append(",\"artist\":\"").append(NpJson.esc(t == null ? "" : t.artist)).append('"')
+          .append(",\"album\":\"").append(NpJson.esc(t == null ? "" : t.album)).append('"')
+          .append(",\"hasCover\":").append(cover)
+          /* 换歌或换图时版本号变，网页那边的 <img> 才会重新拉，不会一直用旧的 */
+          .append(",\"coverVer\":\"").append(NpJson.ver(nowTagPath, t)).append('"')
+          .append(",\"pos\":").append(pos)
+          .append(",\"dur\":").append(dur)
+          .append('}');
+        return sb.toString();
+    }
+
+    @Override
+    public byte[] nowCover() {
+        SongTag t = nowTag();
+        return (t == null || !t.hasCover()) ? null : t.cover;
+    }
+
+    /* 同一帧被好几个客户端拉时只叠一次：按帧对象 + 歌曲版本做键 */
+    private byte[] npIn;
+    private byte[] npOut;
+    private String npKey = "";
+
+    /** 歌曲信息烧进画面：没在放歌、或用户关了开关，就原样返回，不花一丁点 CPU */
+    @Override
+    public synchronized byte[] npFrame(byte[] frame) {
+        if (frame == null || frame.length == 0) return frame;
+        Config c = cfg;
+        if (c == null || !c.npOnVideo()) return frame;
+        Player pl = player();
+        if (pl == null || !pl.isPlayingNow()) return frame;
+        SongTag t = nowTag();
+
+        String title = t != null ? t.title : null;
+        if (title == null || title.trim().length() == 0) title = pl.nowName();
+        if (title == null) title = "";
+
+        String sub = "";
+        if (t != null) {
+            String a = t.artist == null ? "" : t.artist.trim();
+            String b = t.album == null ? "" : t.album.trim();
+            if (a.length() > 0) sub = b.length() > 0 ? a + " · " + b : a;
+            else if (b.length() > 0) sub = b;
+        }
+
+        byte[] cov = (t != null && t.hasCover()) ? t.cover : null;
+        String ver = NpJson.ver(nowTagPath, t);
+        String key = System.identityHashCode(frame) + ":" + frame.length + ":" + ver
+                + ":" + title + ":" + sub + ":" + c.npQuality();
+        if (npIn == frame && key.equals(npKey) && npOut != null) return npOut;
+        byte[] out = NpOverlay.draw(frame, title, sub, cov, ver, c.npQuality());
+        npIn = frame;
+        npOut = out;
+        npKey = key;
+        return out;
+    }
+
+    /** 单信号：某一路源的原始帧（cam 或媒体实例名）。
+     *  这一路还没出帧时给当前合成帧兜底 —— 注意直接读字段，不能回头调 latestFrame()，
+     *  否则单信号模式下会自己调自己。 */
+    public byte[] sceneSourceFrame(String inst) {
+        SceneMixer mx = mixer;
+        if (mx != null) {
+            byte[] f = mx.sourceFrame(inst);
+            if (f != null) return f;
+        }
+        return latest;
     }
 
     private void setFreeze(boolean on) {
@@ -1242,6 +1399,9 @@ public class CameraServerService extends Service implements HttpServer.Host {
                 needRestartCam = true;
                 DiagLog.log("视频源切到 " + ("app".equals(s2) ? "APP 播放输出" : "DVD 文件夹"));
             }
+        } else if (cam != null && cam.trim().startsWith("src:")) {
+            /* 下拉里选的是场景里的某一路信号：只是这台客户端的观看选择，不是相机 id */
+            DiagLog.log("单信号选择：" + cam.trim() + "（不改服务端输出源）");
         } else if (cam != null && !cam.isEmpty() && !"dvd".equals(cfg.source())
                 && !"app".equals(cfg.source())) {
             int v;

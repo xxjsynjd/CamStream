@@ -72,7 +72,8 @@ public class MainActivity extends Activity {
     private View plDropLine;
     private int plDropInsert = -1;
     /** 当前显示模式缓存（getView 每行都读一遍 SharedPreferences 太浪费） */
-    private int plShowMode;
+    /** 播放列表每行显示什么（Config.PL_* 位掩码） */
+    private int plFlags;
     /** 上次提交预取的签名：列表没变就别重复扫 400 个 File */
     private String plPrefetchSig;
     /** 上一次点行切歌的下标与时刻：onItemClick 与文字区点击双通道去重 */
@@ -2221,6 +2222,44 @@ public class MainActivity extends Activity {
                     }
                 }));
 
+        /* 场景里有多路视频源时，客户端默认看什么：整场景合成，还是某一路单信号 */
+        String[] mmLabels = {L.t("mmScene"), L.t("mmSingle")};
+        box.addView(comboRow(L.t("mmMode"), mmLabels,
+                "single".equals(ocfg.multiMode()) ? 1 : 0, new Combo.OnPick() {
+                    @Override public void onPick(int i) {
+                        new Config(MainActivity.this).setMultiMode(i == 1 ? "single" : "scene");
+                        DiagLog.log("多视频源输出：" + (i == 1 ? "单信号" : "场景"));
+                    }
+                }));
+        TextView mmTip = new TextView(this);
+        mmTip.setText(L.t("mmHint"));
+        mmTip.setTextColor(Color.parseColor("#9AA0A6"));
+        mmTip.setTextSize(12);
+        mmTip.setLineSpacing(3, 1);
+        mmTip.setPadding(0, 0, 0, (int) (dp * 8));
+        box.addView(mmTip);
+
+        /* 歌曲信息直接烧进 /video：开着画面里就有歌名封面，关着就零成本直转 */
+        android.widget.CheckBox npv = new android.widget.CheckBox(this);
+        npv.setText(L.t("npVideo"));
+        npv.setTextColor(Color.parseColor("#DDDDDD"));
+        npv.setChecked(ocfg.npOnVideo());
+        npv.setPadding(0, (int) (dp * 6), 0, (int) (dp * 6));
+        npv.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+            @Override public void onCheckedChanged(android.widget.CompoundButton b, boolean on) {
+                new Config(MainActivity.this).setNpOnVideo(on);
+                DiagLog.log("视频画面里显示歌曲信息：" + (on ? "开" : "关"));
+            }
+        });
+        box.addView(npv);
+        TextView npTip = new TextView(this);
+        npTip.setText(L.t("npVideoHint"));
+        npTip.setTextColor(Color.parseColor("#9AA0A6"));
+        npTip.setTextSize(12);
+        npTip.setLineSpacing(3, 1);
+        npTip.setPadding(0, 0, 0, (int) (dp * 8));
+        box.addView(npTip);
+
         /* 服务端口：改完要重开 HTTP 才听新端口 */
         LinearLayout portRow = new LinearLayout(this);
         portRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -4114,28 +4153,49 @@ public class MainActivity extends Activity {
         playList.invalidateViews();
     }
 
-    /** 显示编辑器：选每行显示什么，立即生效并记住 */
+    /** 显示编辑器：勾选每行显示什么，立即生效并记住 */
     private void showPlEditor() {
         final Config cfg = new Config(this);
-        final int now = cfg.plShow();
-        String[] items = new String[]{
-                L.t("plShowName"),
-                L.t("plShowNameMeta"),
-                L.t("plShowMeta")
-        };
+        final int now = cfg.plFlags();
+        final float dp = getResources().getDisplayMetrics().density;
+
+        final int[] bits = {Config.PL_NAME, Config.PL_META, Config.PL_SONG, Config.PL_COVER};
+        String[] names = {L.t("plShowNameOnly"), L.t("plShowMetaOnly"),
+                          L.t("plShowSongOnly"), L.t("plShowCoverOnly")};
+        final android.widget.CheckBox[] cbs = new android.widget.CheckBox[bits.length];
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        for (int i = 0; i < bits.length; i++) {
+            android.widget.CheckBox cb = new android.widget.CheckBox(this);
+            cb.setText(names[i]);
+            cb.setTextSize(13);
+            cb.setTextColor(PanelKit.TEXT);
+            cb.setChecked((now & bits[i]) != 0);
+            cb.setPadding(0, (int) (dp * 7), 0, (int) (dp * 7));
+            box.addView(cb, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT));
+            cbs[i] = cb;
+        }
+
         new ObsDialog(this)
                 .setTitle(L.t("plShowTip"))
-                .setItems(items, new android.content.DialogInterface.OnClickListener() {
+                .setMessage(L.t("plShowMultiTip"))
+                .setView(box)
+                .setPositiveButton(L.t("ok"), new android.content.DialogInterface.OnClickListener() {
                     @Override public void onClick(android.content.DialogInterface d, int which) {
-                        cfg.setPlShow(which);
-                        plShowMode = which;
+                        int flags = 0;
+                        for (int i = 0; i < cbs.length; i++) if (cbs[i].isChecked()) flags |= bits[i];
+                        cfg.setPlFlags(flags);
+                        plFlags = cfg.plFlags();
                         playAdapter.notifyDataSetChanged();
                         playList.invalidateViews();
-                        /* 切到带元数据的模式，马上把还没探的补起来 */
-                        if (which != 0) {
+                        /* 勾了技术参数：把还没探的补起来 */
+                        if ((plFlags & Config.PL_META) != 0) {
                             java.util.List<String> st = playlistPathsNow();
                             java.util.List<java.io.File> fs = new java.util.ArrayList<java.io.File>();
-                            for (String s : st) fs.add(new java.io.File(s));
+                            for (String s2 : st) fs.add(new java.io.File(s2));
                             MetaStore.prefetch(MainActivity.this, fs, new Runnable() {
                                 @Override public void run() {
                                     runOnUiThread(new Runnable() {
@@ -4146,6 +4206,21 @@ public class MainActivity extends Activity {
                                     });
                                 }
                             });
+                        }
+                        /* 勾了歌曲信息或封面：后台读标签，读完再刷一次行 */
+                        if ((plFlags & (Config.PL_SONG | Config.PL_COVER)) != 0) {
+                            java.util.List<String> st = playlistPathsNow();
+                            for (String s2 : st) {
+                                SongTags.request(s2, new Runnable() {
+                                    @Override public void run() {
+                                        runOnUiThread(new Runnable() {
+                                            @Override public void run() {
+                                                if (playAdapter != null) playAdapter.notifyDataSetChanged();
+                                            }
+                                        });
+                                    }
+                                });
+                            }
                         }
                         Toast.makeText(MainActivity.this, L.t("plShowDone"),
                                 Toast.LENGTH_SHORT).show();
@@ -6435,7 +6510,7 @@ public class MainActivity extends Activity {
             }
         }
         int n = rows.size();
-        plShowMode = new Config(this).plShow();
+        plFlags = new Config(this).plFlags();
         playAdapter.setRows(rows, paths, p.index());
         /* 元数据后台慢慢探：探好只置个脏标记，等列表闲着（没在滚、没按着）再刷，
            来回刷会让滑动抖、点击被吞。同一批列表只提交一次预取。 */
@@ -6595,12 +6670,14 @@ public class MainActivity extends Activity {
             LinearLayout row;
             LinearLayout box;
             android.widget.ImageView ck;
+            android.widget.ImageView cover;
             TextView tv;
             TextView sub;
-            if (conv instanceof LinearLayout && ((LinearLayout) conv).getChildCount() == 2) {
+            if (conv instanceof LinearLayout && ((LinearLayout) conv).getChildCount() == 3) {
                 row = (LinearLayout) conv;
                 ck = (android.widget.ImageView) row.getChildAt(0);
-                box = (LinearLayout) row.getChildAt(1);
+                cover = (android.widget.ImageView) row.getChildAt(1);
+                box = (LinearLayout) row.getChildAt(2);
                 tv = (TextView) box.getChildAt(0);
                 sub = (TextView) box.getChildAt(1);
             } else {
@@ -6622,6 +6699,16 @@ public class MainActivity extends Activity {
                         (int) (MainActivity.this.getResources().getDisplayMetrics().density * 30),
                         (int) (MainActivity.this.getResources().getDisplayMetrics().density * 40));
                 row.addView(ck, clp);
+
+                /* 封面小图：34dp 方块，勾了「显示封面」且有图才占位，没图就整块收起来 */
+                cover = new android.widget.ImageView(MainActivity.this);
+                cover.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
+                int cpx = (int) (MainActivity.this.getResources().getDisplayMetrics().density * 34);
+                LinearLayout.LayoutParams cvlp = new LinearLayout.LayoutParams(cpx, cpx);
+                cvlp.rightMargin = (int) (MainActivity.this.getResources()
+                        .getDisplayMetrics().density * 10);
+                cover.setVisibility(View.GONE);
+                row.addView(cover, cvlp);
 
                 box = new LinearLayout(MainActivity.this);
                 box.setOrientation(LinearLayout.VERTICAL);
@@ -6650,33 +6737,67 @@ public class MainActivity extends Activity {
             box.setTag(Integer.valueOf(real));
             String name = rows.get(i);
             String path = (real >= 0 && real < allPaths.size()) ? allPaths.get(real) : null;
-            int mode = plShowMode;
-            Meta meta = path == null ? null : MetaStore.cached(new java.io.File(path));
-            String sum = meta == null ? L.t("metaProbing")
-                    : (meta.ok ? meta.summary(true) : L.t("metaNone"));
+            final int flags = plFlags;
+            boolean wantName = (flags & Config.PL_NAME) != 0;
+            boolean wantMeta = (flags & Config.PL_META) != 0;
+            boolean wantSong = (flags & Config.PL_SONG) != 0;
+            boolean wantCover = (flags & Config.PL_COVER) != 0;
 
-            /* 显示编辑器：三种模式 —— 只有文件名 / 文件名+元数据 / 只有元数据 */
-            if (mode == 0) {
-                tv.setVisibility(View.VISIBLE);
-                sub.setVisibility(View.GONE);
-                tv.setText(name);
-                tv.setTextSize(14);
-                tv.setTextColor(PanelKit.TEXT);
-            } else if (mode == 1) {
-                tv.setVisibility(View.VISIBLE);
+            Meta meta = (path == null || !wantMeta) ? null : MetaStore.cached(new java.io.File(path));
+            SongTag tag = path == null ? null : SongTags.get(path);
+            if (path != null && (wantSong || wantCover) && tag == null) {
+                /* 还没读过标签：排进后台，读完刷一次列表；行里先不显示假名字 */
+                SongTags.request(path, new Runnable() {
+                    @Override public void run() {
+                        runOnUiThread(new Runnable() {
+                            @Override public void run() {
+                                if (playAdapter != null) playAdapter.notifyDataSetChanged();
+                            }
+                        });
+                    }
+                });
+            }
+
+            /* 主行：勾了文件名就显示文件名；只勾歌曲信息时用歌名顶上 */
+            String title = (tag != null && tag.title != null && tag.title.length() > 0)
+                    ? tag.title : null;
+            String head = wantName ? name : (title != null ? title : name);
+
+            /* 副行：技术参数与歌曲信息各自独立，勾了才拼进来 */
+            StringBuilder sb = new StringBuilder();
+            if (wantMeta) {
+                if (meta == null) sb.append(L.t("metaProbing"));
+                else sb.append(meta.ok ? meta.summary(true) : L.t("metaNone"));
+            }
+            if (wantSong && tag != null) {
+                String songLine = tag.line();
+                if (songLine.length() > 0) {
+                    if (sb.length() > 0) sb.append("  ·  ");
+                    sb.append(songLine);
+                }
+            }
+
+            tv.setVisibility(View.VISIBLE);
+            tv.setText(head);
+            tv.setTextSize(14);
+            tv.setTextColor(PanelKit.TEXT);
+            if (sb.length() > 0) {
                 sub.setVisibility(View.VISIBLE);
-                tv.setText(name);
-                tv.setTextSize(14);
-                tv.setTextColor(PanelKit.TEXT);
-                sub.setText(sum);
+                sub.setText(sb.toString());
             } else {
-                /* 只有元数据：名字不占主行，元数据当主文本，文件名降级成灰色小字 */
-                tv.setVisibility(View.VISIBLE);
-                sub.setVisibility(View.VISIBLE);
-                tv.setText(sum);
-                tv.setTextSize(14);
-                tv.setTextColor(PanelKit.TEXT);
-                sub.setText(name);
+                sub.setVisibility(View.GONE);
+            }
+
+            /* 封面：勾了且这张确实带图才显示 */
+            int tpx = (int) (row.getResources().getDisplayMetrics().density * 34);
+            android.graphics.Bitmap th = (wantCover && tag != null && tag.hasCover())
+                    ? SongTags.thumb(path, tpx) : null;
+            if (th != null) {
+                cover.setImageBitmap(th);
+                cover.setVisibility(View.VISIBLE);
+            } else {
+                cover.setImageDrawable(null);
+                cover.setVisibility(View.GONE);
             }
 
             boolean on = (real == cur);

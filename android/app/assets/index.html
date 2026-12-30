@@ -218,6 +218,8 @@
       <div class="url" id="obsUrl">–</div>
       <div class="muted" style="margin-top:10px" data-t="snap">单张快照（调试用）</div>
       <div class="url" id="snapUrl">–</div>
+      <div class="muted" style="margin-top:10px" data-t="npHint">正在播放的歌曲（OBS → 添加「浏览器源」，填这个地址；背景透明）</div>
+      <div class="url" id="npUrl">–</div>
     </div>
   </div>
 </div>
@@ -276,6 +278,8 @@ function ensurePass(){
   });
 }
 
+/* 单信号：本机只想看场景里的某一路（不改服务端输出源） */
+var SRC_SEL = "";
 /* 画面门禁：没口令或口令错，预览区不拉流、只显示锁定文案 */
 var PASS_OK = false;
 function setPreviewLock(msg){
@@ -289,7 +293,9 @@ function startPreview(){
   var img = document.getElementById("preview");
   var lk = document.getElementById("previewLock");
   if (lk) lk.style.display = "none";
-  img.src = "/video?t=" + Date.now() + manifestParam() + (WEB_TOKEN ? ("&wt=" + WEB_TOKEN) : "");
+  img.src = "/video?t=" + Date.now() + manifestParam()
+      + (SRC_SEL ? ("&src=" + encodeURIComponent(SRC_SEL)) : "")
+      + (WEB_TOKEN ? ("&wt=" + WEB_TOKEN) : "");
 }
 
 /* 口令输入走自定义遮罩：输入框 type=password，界面上不再出现明文 */
@@ -380,7 +386,8 @@ var I18N = {
     modeJpeg:"HAL 直出 JPEG（快，部分机型会崩）",
     rot:"画面方向",
     dualL:"双采集（前后同开）",
-    dualHint:"第二路单独出流，OBS 第二个源填 /video2",
+    npHint:"正在播放的歌曲（OBS → 添加「浏览器源」，填这个地址；背景透明）",
+  dualHint:"第二路单独出流，OBS 第二个源填 /video2",
     rotAuto:"自动（按传感器）",
     rot90:"90° 顺时针",
     rot270:"270° 顺时针",
@@ -489,7 +496,8 @@ var I18N = {
     modeJpeg:"Direct HAL JPEG (fast, may crash on some phones)",
     rot:"Rotation",
     dualL:"Dual capture (front + back)",
-    dualHint:"Second stream is separate; point the 2nd OBS source at /video2",
+    npHint:"Now playing (OBS → add a Browser Source with this URL; background is transparent)",
+  dualHint:"Second stream is separate; point the 2nd OBS source at /video2",
     rotAuto:"Auto (sensor)",
     rot90:"90° clockwise",
     rot270:"270° clockwise",
@@ -1303,9 +1311,16 @@ function loadCameras(){
     sel.innerHTML = "";
     list.forEach(function(c){
       var o = document.createElement("option");
-      o.value = String(c.id);
-      var lab = c.label || T("camNumLabel").replace("{0}", c.id);
-      o.textContent = lab + "（id " + c.id + "）";
+      if (c.src) {
+        /* 场景里的某一路信号：单信号观看，只影响这台客户端 */
+        o.value = "src:" + c.src;
+        o.textContent = c.label || ("场景信号 · " + c.src);
+        o.setAttribute("data-src", c.src);
+      } else {
+        o.value = String(c.id);
+        var lab = c.label || T("camNumLabel").replace("{0}", c.id);
+        o.textContent = lab + "（id " + c.id + "）";
+      }
       sel.appendChild(o);
     });
     if(cur) ensureCamOption(cur);
@@ -1349,6 +1364,8 @@ function refresh(){
     document.getElementById("size").textContent = (j.jpegBytes/1024).toFixed(0) + " KB";
     document.getElementById("uptime").textContent = fmtUp(j.uptime);
     document.getElementById("obsUrl").textContent = "http://" + j.ip + ":" + j.port + "/video";
+    try { document.getElementById("npUrl").textContent =
+        "http://" + j.ip + ":" + j.port + "/nowplaying"; } catch (e) {}
     document.getElementById("snapUrl").textContent = "http://" + j.ip + ":" + j.port + "/snapshot";
 
     if(!cfgLoaded){
@@ -1356,6 +1373,9 @@ function refresh(){
       document.getElementById("cam").value =
           (j.source === "dvd") ? "dvd" : (j.source === "app" ? "app"
               : (j.source === "scene" ? "scene" : String(j.camera)));
+      if (SRC_SEL) {
+        try { document.getElementById("cam").value = "src:" + SRC_SEL; } catch (e) {}
+      }
       if (j.source === "app" && j.appfile) document.getElementById("dvdDir").value = j.dvddir || "";
       if (j.dvddir) document.getElementById("dvdDir").value = j.dvddir;
       document.getElementById("preset").value = j.preset;
@@ -1410,9 +1430,29 @@ function importManifest(file){
 /* 写操作每次都验本人：不因为本次会话已登录就免验 */
 /* 写操作靠登录令牌，不再每次另问口令 */
 function applyCfg(){
+  /* 选场景里的某一路信号：只是这台客户端看哪路，不需要登录，也不碰服务端配置 */
+  var v = document.getElementById("cam").value;
+  if (v && v.indexOf("src:") === 0) {
+    SRC_SEL = v.substring(4);
+    startPreview();
+    return;
+  }
   if (!CAM_TOKEN) { alert(T("needLogin")); ensurePass(); return; }
   applyCfgSend();
 }
+
+/* 设备下拉选中场景信号时立刻切预览，不用再点"应用" */
+(function bindSrcSel(){
+  var sel = document.getElementById("cam");
+  if (!sel) { setTimeout(bindSrcSel, 200); return; }
+  sel.addEventListener("change", function(){
+    var v = sel.value;
+    if (v && v.indexOf("src:") === 0) {
+      SRC_SEL = v.substring(4);
+      startPreview();
+    }
+  });
+})();
 
 /* 设置控制台登录密码（留空 = 清除）。要已授权才能改：网页 token / 配置口令都算。 */
 document.getElementById("setWpassBtn").onclick = function(){
@@ -1427,6 +1467,13 @@ document.getElementById("setWpassBtn").onclick = function(){
 
 function applyCfgSend(){
   var camSel = document.getElementById("cam").value;
+  if (camSel && camSel.indexOf("src:") === 0) {
+    /* 只看这一路，不改服务端输出 */
+    SRC_SEL = camSel.substring(4);
+    startPreview();
+    return;
+  }
+  SRC_SEL = "";
   var isDvd = camSel === "dvd";
   var isApp = camSel === "app";
   var isScene = camSel === "scene";

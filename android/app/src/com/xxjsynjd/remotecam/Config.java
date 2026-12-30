@@ -58,6 +58,29 @@ public class Config {
 
     public void setSource(String v) { sp.edit().putString("source", v == null ? "cam" : v.trim()).apply(); }
 
+    /** 场景里有多路视频源时，客户端默认看什么：
+     *  scene = 场景模式（按场景布局合成一张）；single = 单信号模式（默认只给一路，由客户端在设备下拉里挑） */
+    public String multiMode() {
+        String v = sp.getString("multimode", "scene");
+        return "single".equals(v) ? "single" : "scene";
+    }
+
+    public void setMultiMode(String v) {
+        sp.edit().putString("multimode", "single".equals(v) ? "single" : "scene").apply();
+    }
+
+    /** 歌曲信息直接烧进 /video 画面（不用再在 OBS 里加浏览器源）；关掉就退回零成本直转 */
+    public boolean npOnVideo() { return sp.getBoolean("npvideo", true); }
+    public void setNpOnVideo(boolean on) { sp.edit().putBoolean("npvideo", on).apply(); }
+
+    /** 叠加用的 JPEG 重编码质量；画质档位高时给高一点 */
+    public int npQuality() {
+        int q = sp.getInt("quality", 80);
+        if (q >= 90) return 92;
+        if (q <= 60) return 78;
+        return Math.max(72, Math.min(94, q + 4));
+    }
+
     /** DVD 视频来源的文件夹（默认 /sdcard/CamStream/videos） */
     public String dvdDir() {
         String d = sp.getString("dvddir", "");
@@ -179,12 +202,42 @@ public class Config {
         sp.edit().putString("playerdir", d == null ? "" : d.trim()).apply();
     }
 
+    /* 播放列表每行显示哪些东西：各自独立的开关，可以随便组合 */
+    public static final int PL_NAME  = 1;    /* 文件名 */
+    public static final int PL_META  = 2;    /* 技术参数：时长 / 码率 / 编码 / 采样率 / 声道 */
+    public static final int PL_SONG  = 4;    /* 歌曲信息：歌名 / 歌手 / 专辑 */
+    public static final int PL_COVER = 8;    /* 封面缩略图 */
+    /** 全开 */
+    public static final int PL_ALL = PL_NAME | PL_META | PL_SONG | PL_COVER;
+
     /**
-     * 播放列表每行显示什么：
-     * 0 = 只有文件名；1 = 文件名 + 元数据（第二行小字）；2 = 只有元数据。
+     * 播放列表每行显示什么（位掩码）。
+     * 老版本存的是一个三选一的整数（plshow），这里读不到新键就按老值折算：
+     * 0 = 只有文件名；1 = 文件名 + 技术参数；2 = 只有技术参数。
      */
-    public int plShow() { return sp.getInt("plshow", 0); }
-    public void setPlShow(int v) { sp.edit().putInt("plshow", Math.max(0, Math.min(2, v))).apply(); }
+    public int plFlags() {
+        int f = sp.getInt("plflags", -1);
+        if (f >= 0) return f;
+        int old = sp.getInt("plshow", 0);
+        if (old == 1) return PL_NAME | PL_META;
+        if (old == 2) return PL_META;
+        return PL_NAME | PL_SONG;
+    }
+
+    public void setPlFlags(int f) { sp.edit().putInt("plflags", f & PL_ALL).apply(); }
+
+    /** 兼容老读法：只保留"文件名 / 技术参数"的旧三档 */
+    public int plShow() {
+        int f = plFlags();
+        boolean n = (f & PL_NAME) != 0, m = (f & PL_META) != 0;
+        if (n && m) return 1;
+        if (m) return 2;
+        return 0;
+    }
+
+    public void setPlShow(int v) {
+        setPlFlags(v == 1 ? (PL_NAME | PL_META) : (v == 2 ? PL_META : PL_NAME));
+    }
 
     /** 自动切换播放列表集合：开关 + 间隔分钟（0 = 当前集合整轮播完再切） */
     public boolean autoRotate() { return sp.getBoolean("autorotate", false); }

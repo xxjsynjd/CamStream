@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CamStream · 正在播放</title>
+<style>
+  html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; }
+  body {
+    font: 14px/1.35 -apple-system, "Noto Sans SC", "Microsoft YaHei", sans-serif;
+    color: #fff;
+    display: flex; align-items: center; justify-content: center;
+    min-height: 100vh;
+  }
+  #card {
+    display: flex; align-items: center; gap: 14px;
+    padding: 12px 16px; border-radius: 12px; max-width: 560px;
+    background: rgba(18, 18, 22, .62);
+    box-shadow: 0 6px 24px rgba(0, 0, 0, .28);
+    opacity: 0; transition: opacity .25s ease;
+  }
+  #card.on { opacity: 1; }
+  #cover {
+    width: 64px; height: 64px; border-radius: 8px; object-fit: cover;
+    background: #2a2a30; display: none; flex: none;
+  }
+  #cover.on { display: block; }
+  #txt { min-width: 0; }
+  #title { font-weight: 600; font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #sub { opacity: .78; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+  #bar { height: 3px; border-radius: 2px; margin-top: 7px; background: rgba(255,255,255,.18); overflow: hidden; }
+  #fill { height: 100%; width: 0; background: #4da3ff; transition: width .35s linear; }
+  body.light { color: #111; }
+  body.light #card { background: rgba(255,255,255,.88); box-shadow: 0 6px 24px rgba(0,0,0,.16); }
+  body.light #bar { background: rgba(0,0,0,.12); }
+  body.light #cover { background: #e5e5ea; }
+</style>
+</head>
+<body>
+<div id="card">
+  <img id="cover" alt="">
+  <div id="txt">
+    <div id="title"></div>
+    <div id="sub"></div>
+    <div id="bar"><div id="fill"></div></div>
+  </div>
+</div>
+<script>
+/* OBS「浏览器源」直接加载这个页面即可：
+     http://设备IP:8080/nowplaying
+   可选参数：
+     ?cover=0        不显示封面
+     &size=1.25      整体放大 1.25 倍
+     &theme=light    浅色底（默认深色）
+   页面把背景做成透明的，OBS 里就是一块干净的浮层。 */
+(function () {
+  var q = new URLSearchParams(location.search);
+  var wantCover = q.get("cover") !== "0";
+  var scale = parseFloat(q.get("size") || "1");
+  if (q.get("theme") === "light") document.body.classList.add("light");
+
+  var card = document.getElementById("card");
+  var cover = document.getElementById("cover");
+  var title = document.getElementById("title");
+  var sub = document.getElementById("sub");
+  var fill = document.getElementById("fill");
+
+  if (scale && scale > 0 && scale !== 1) {
+    card.style.transform = "scale(" + scale + ")";
+    card.style.transformOrigin = "center center";
+  }
+
+  var lastCover = "";
+  function hms(ms) {
+    if (!(ms > 0)) return "";
+    var s = Math.floor(ms / 1000);
+    var m = Math.floor(s / 60);
+    s = s % 60;
+    return m + ":" + (s < 10 ? "0" : "") + s;
+  }
+
+  function tick() {
+    fetch("/api/now", { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (j) {
+      var name = j.title || j.file || "";
+      if (!name) { card.classList.remove("on"); return; }
+
+      title.textContent = name;
+      var line = "";
+      if (j.artist) line += j.artist;
+      if (j.album) line += (line ? " · " : "") + j.album;
+      if (j.dur > 0) line += (line ? "   " : "") + hms(j.pos) + " / " + hms(j.dur);
+      sub.textContent = line;
+      sub.style.display = line ? "" : "none";
+
+      if (wantCover && j.hasCover) {
+        var v = "/api/cover?v=" + encodeURIComponent(j.coverVer || "");
+        if (v !== lastCover) { cover.src = v; lastCover = v; }
+        cover.classList.add("on");
+      } else {
+        cover.classList.remove("on");
+        lastCover = "";
+      }
+
+      fill.style.width = (j.dur > 0 ? Math.min(100, 100 * j.pos / j.dur) : 0) + "%";
+      card.classList.add("on");
+    }).catch(function () { /* 断一下不用管，下一轮接着拉 */ });
+  }
+
+  tick();
+  setInterval(tick, 1000);
+})();
+</script>
+</body>
+</html>

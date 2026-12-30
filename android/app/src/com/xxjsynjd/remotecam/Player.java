@@ -683,6 +683,8 @@ public class Player {
     public long durMs() { return dur(); }
     public boolean isPlayingNow() { return playing; }
     public String nowName() { return trackName(idx); }
+    /** 当前这首的完整路径（给 OBS 元数据页用）；没在播就是空串 */
+    public String nowPath() { return trackPath(idx); }
 
     private static String json(String s) {
         if (s == null) return "";

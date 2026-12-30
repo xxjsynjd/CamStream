@@ -102,6 +102,30 @@ public class SceneMixer {
 
     public boolean running() { return run; }
 
+    /** 正在出帧的那几路（含摄像头）：给客户端设备下拉用。
+     *  staleMs 内有过帧才算"正在播放"，免得把挂在那儿没画面的源也列出来 */
+    public java.util.List<String> liveInsts(long staleMs) {
+        java.util.ArrayList<String> out = new java.util.ArrayList<String>();
+        long now = System.currentTimeMillis();
+        if (camWanted && camFrame != null && camAt > 0 && now - camAt < staleMs) out.add("cam");
+        for (Layer ly : layers) {
+            if (ly.frame == null || ly.frameAt <= 0) continue;
+            if (now - ly.frameAt > staleMs) continue;
+            if (!out.contains(ly.inst)) out.add(ly.inst);
+        }
+        return out;
+    }
+
+    /** 单信号：直接把这路源的原始帧给出去（不重编码、不套场景布局）。cam = 摄像头 */
+    public byte[] sourceFrame(String inst) {
+        if (inst == null || inst.length() == 0) return null;
+        if ("cam".equals(inst)) return camFrame;
+        for (Layer ly : layers) {
+            if (inst.equals(ly.inst)) return ly.frame;
+        }
+        return null;
+    }
+
     public long lastFrameAt() { return lastOutAt; }
 
     /** 摄像头帧（服务那边把相机回调转过来） */
