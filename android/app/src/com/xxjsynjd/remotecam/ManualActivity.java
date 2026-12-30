@@ -29,6 +29,9 @@ public class ManualActivity extends Activity {
         s.setBuiltInZoomControls(true);
         s.setDisplayZoomControls(false);
         s.setTextZoom(100);
+        /* 让 viewport meta 生效：手机按 device-width 排版，走单列与其自身的字号，
+           不再由 WebView 拿 980px 的桌面宽度整体缩小（那样字会小得像在缩放网页） */
+        s.setUseWideViewPort(true);
         s.setLoadWithOverviewMode(false);
         web.setBackgroundColor(0xFFF6F7F9);
         web.setWebViewClient(new WebViewClient());
