@@ -90,12 +90,12 @@ adb shell pm uninstall -k --user 999 com.xxjsynjd.remotecam
 3. 装新 APK；
 4. App 里「从文件导入配置」，选第 1 步那个文件。
 
-丢的是导出功能覆盖不到的东西：正在进行的录像、临时目录里的快照、以及 OBS 插件侧的配对记录（这版换了 `server.p12`，TLS 指纹本来就要重配，见下）。
+丢的是导出功能覆盖不到的东西：正在进行的录像、临时目录里的快照、以及 OBS 插件侧的配对记录（这版证书改成 App 本机生成，`files/tls/` 会随卸载清掉，TLS 指纹本来就要重配，见下）。
 
 ## 6. 装完之后
 
 - **别再换密钥**。这次之后的构建都复用同一把 `.keystore`（`android/camstream.keystore`，口令 `camstream`），换一次就要再卸载一次。把它拷到仓库之外的地方备份，别提交进 git。
-- **TLS 指纹会变**。`assets/server.p12` 是构建时现生成的自签证书，新包首次启动后指纹与旧包不同，OBS 插件 / 已配对的客户端要重新配对。指纹可以在 APP 主界面或 `/api/hello` 里看到。
+- **TLS 指纹会变**。证书现在由 App 首次启动本机生成（`CertGen.java` → `files/tls/srv.der` + `srv.pk8`），重装后私钥目录被清空、会重新签一张，指纹必然与重装前不同，OBS 插件 / 已配对的客户端要重新配对。旧版本（1.8.x 及更早）用的是 APK 内置证书，升级到新版同样会换一次。指纹可以在 APP 主界面、`/api/fingerprint` 或 `/api/hello` 里看到。
 - 想看旧目录到底留没留、占了多大：无 root 时 `adb shell du -s /data/data/com.xxjsynjd.remotecam` 可能被 SELinux 拒绝，属正常；系统若没复用，这个目录会变成孤儿，重启后由系统清理。
 
 ## 先别卸载：能不能重签

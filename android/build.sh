@@ -23,16 +23,9 @@ SAFE_VER=$(printf '%s' "$VER" | tr -cd '0-9.')
 rm -rf "$WORK" "$OUT"
 mkdir -p "$WORK/classes" "$WORK/dex" "$OUT"
 
-# TLS 自签证书：不进仓库，构建时按需生成（指纹会随构建变化，配对时会下发给客户端）
-if [ ! -f "$APP/assets/server.p12" ]; then
-  mkdir -p "$APP/assets"
-  openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 3650 \
-    -keyout "$WORK/server.key" -out "$WORK/server.crt" \
-    -subj "/CN=CamStream Lan Server/O=xxjsynjd" >/dev/null 2>&1
-  openssl pkcs12 -export -inkey "$WORK/server.key" -in "$WORK/server.crt" \
-    -out "$APP/assets/server.p12" -passout pass:camstream >/dev/null 2>&1
-  echo "    已生成自签证书 assets/server.p12"
-fi
+# TLS 证书：不再随包生成/打包。App 首次启动由 CertGen.java 在本机生成唯一密钥对 +
+# 自签证书，私钥只落 APP 私有目录 files/tls/srv.pk8。历史遗留的 server.p12 若还在，删掉。
+rm -f "$APP/assets/server.p12"
 
 # ===== 离线源码包：整个版本库（全历史 + 全 tag）打成 bundle 塞进 assets =====
 # 对方解压后 `git clone camstream-history.bundle camstream` 就是一个完整仓库，不用联网。
@@ -58,7 +51,11 @@ git rm -rq --cached --ignore-unmatch dist tools apk android/out \
     'installer/*.apk' 'installer/*.exe' \
     'obs-plugin/*.dll' 'obs-plugin/*.exe' \
     'obs-plugin/winbuild/*.dll' 'obs-plugin/winbuild/*.exe' \
-    'harmonyos/sign/*.p12'
+    'harmonyos/sign/*.p12' \
+    'harmonyos/entry/src/main/resources/rawfile/server.key' \
+    'harmonyos/entry/src/main/resources/rawfile/server.crt' \
+    'android/app/assets/server.p12' \
+    'android/camstream.keystore'
 EOS
     git clone -q --mirror "$SRC_REPO" "$T/h.git"
     FILTER_BRANCH_SQUELCH_WARNING=1 git -C "$T/h.git" filter-branch -f \

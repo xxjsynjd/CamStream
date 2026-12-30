@@ -138,7 +138,7 @@ curl.exe -s "http://192.168.1.20:8080/api/pair?app=remote-camera/pc&pair=123456"
 
 ## TLS 与证书指纹 pinning（1.6.38 起）
 
-服务端主端口默认就是 HTTPS，构建时生成自签证书（`android/app/assets/server.p12`，私钥不入库，缺失时 `build.sh` 用 openssl 现造），证书 SHA-256 在配对响应里以 `cert=` 下发，插件只认这一张——自签同样能挡住同网段的 ARP 欺骗与中间人。
+服务端主端口默认就是 HTTPS。证书**由 App 首次启动时在本机生成**（`CertGen.java`，RSA2048 + 自签，私钥只落 APP 私有目录 `files/tls/srv.pk8`），APK 里**不再夹带任何证书或私钥**——每台设备一张、互不相同，谁解包也拿不到能冒充服务端的私钥。证书 SHA-256 在配对响应里以 `cert=` 下发，插件只认这一张，自签同样能挡住同网段的 ARP 欺骗与中间人。
 
 ```bash
 # 拿服务端证书指纹（和配对响应里的 cert= 是同一个值）

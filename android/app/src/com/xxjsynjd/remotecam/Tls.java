@@ -6,10 +6,8 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
-import java.io.InputStream;
 import java.net.Socket;
 import java.security.KeyFactory;
-import java.security.KeyStore;
 import java.security.MessageDigest;
 import java.security.Principal;
 import java.security.PrivateKey;
@@ -34,13 +32,10 @@ import javax.net.ssl.X509ExtendedKeyManager;
  * （/data/data/<pkg>/files/tls/srv.pk8，未 root 读不到）。中间人没有这把私钥，
  * 伪造不出指纹一致的证书，pinning 才真正成立。
  *
- * APK 内置的 server.p12 降级为「生成失败时的兜底」，正常路径不再使用。
+ * APK 里不再夹带任何证书或私钥：生成失败就不起 HTTPS（回落明文端口），
+ * 绝不退回一张全网共用的固定证书。
  */
 public final class Tls {
-
-    /** 老兜底证书，仅在本机证书生成/读取失败时使用 */
-    private static final String ASSET = "server.p12";
-    private static final String PASS = "camstream";
 
     /** 指纹文件（APP 私有目录，供其它组件核对） */
     public static final String FINGERPRINT_NAME = "server.sha256";
@@ -59,14 +54,8 @@ public final class Tls {
     public static synchronized SSLContext context(Context c) throws Exception {
         if (ctx != null) return ctx;
 
-        CertGen.Cred cred;
-        try {
-            cred = ensure(c);
-        } catch (Throwable t) {
-            DiagLog.log("本机证书不可用，回退 APK 内置证书：" + t);
-            cred = fromAsset(c);
-            if (cred == null) throw new IllegalStateException("没有可用的服务端证书");
-        }
+        /* 本机证书拿不到就直接抛，由调用方回落明文端口；不再回退任何内置证书 */
+        CertGen.Cred cred = ensure(c);
 
         KeyManager[] km = new KeyManager[]{new KM("srv", cred.cert, cred.key)};
         SSLContext sc = SSLContext.getInstance("TLSv1.2");
@@ -79,14 +68,7 @@ public final class Tls {
     public static synchronized String fingerprint(Context c) {
         if (fp != null) return fp;
         try {
-            X509Certificate cert;
-            try {
-                cert = ensure(c).cert;
-            } catch (Throwable t) {
-                DiagLog.log("本机证书不可用，指纹退回内置证书：" + t);
-                CertGen.Cred a = fromAsset(c);
-                cert = a == null ? null : a.cert;
-            }
+            X509Certificate cert = ensure(c).cert;
             if (cert == null) return null;
 
             String hex = hex(cert);
@@ -116,13 +98,7 @@ public final class Tls {
      */
     public static synchronized String spkiBase64(Context c) {
         try {
-            X509Certificate cert;
-            try {
-                cert = ensure(c).cert;
-            } catch (Throwable t) {
-                CertGen.Cred a = fromAsset(c);
-                cert = a == null ? null : a.cert;
-            }
+            X509Certificate cert = ensure(c).cert;
             if (cert == null) return null;
             byte[] d = MessageDigest.getInstance("SHA-256")
                     .digest(cert.getPublicKey().getEncoded());
@@ -204,29 +180,6 @@ public final class Tls {
         c.cert = cert;
         c.key = key;
         return c;
-    }
-
-    /* ------------------------------------------------------- 兜底老证书 */
-
-    private static CertGen.Cred fromAsset(Context c) {
-        try {
-            KeyStore ks = KeyStore.getInstance("PKCS12");
-            InputStream in = c.getAssets().open(ASSET);
-            try {
-                ks.load(in, PASS.toCharArray());
-            } finally {
-                in.close();
-            }
-            String alias = ks.aliases().hasMoreElements() ? ks.aliases().nextElement() : null;
-            if (alias == null) return null;
-            X509Certificate cert = (X509Certificate) ks.getCertificate(alias);
-            PrivateKey key = (PrivateKey) ks.getKey(alias, PASS.toCharArray());
-            if (cert == null || key == null) return null;
-            return mk(cert, key);
-        } catch (Throwable t) {
-            DiagLog.log("读取内置证书失败：" + t);
-            return null;
-        }
     }
 
     /* ------------------------------------------------------------- 工具 */
