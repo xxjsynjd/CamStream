@@ -776,11 +776,53 @@ public class CameraServerService extends Service implements HttpServer.Host {
         stopForeground(true);
     }
 
+    /**
+     * 服务彻底停下时，把本应用发过的通知一次性收干净。
+     *
+     * stopForeground(true) 只撤掉前台那一条（NOTI_ID），权限失败提示(1002)、
+     * 锁屏验证(1003)、授权请求(acl 频道)、Termux 操作确认(Notify 的 0x5101/0x5102/0x5103)
+     * 都不会跟着走，会在通知栏留一片「残影」。所以停服务后统一 cancelAll。
+     *
+     * 只放在 onDestroy 里：reload 走的是 stopEverything→startEverything，服务不销毁，
+     * 不会误清正在用的通知。
+     */
+    private void clearAllNotifications() {
+        try {
+            NotificationManager nm =
+                    (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) {
+                nm.cancelAll();
+                DiagLog.log("服务停止：已清除全部通知");
+            }
+        } catch (Throwable t) {
+            DiagLog.log("清除通知失败：" + t);
+        }
+    }
+
+    /**
+     * 从最近任务里划掉 APP = 用户眼里「关了」。
+     *
+     * 以前服务返回 START_STICKY，被划掉后系统会把它拉回来接着推流，通知也就一直在，
+     * 看起来像「关不干净」。这里直接停彻底：断采集 → 撤保活层 → 清通知 → stopSelf，
+     * 系统不会再拉起，通知栏也不会留残影。
+     */
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        DiagLog.log("任务被移出后台：停止服务并清除通知");
+        if (overlay != null) overlay.stop();
+        stopEverything();
+        clearAllNotifications();
+        stopSelf();
+        super.onTaskRemoved(rootIntent);
+    }
+
     @Override
     public void onDestroy() {
         if (memH != null) memH.removeCallbacksAndMessages(null);
+        /* 保活层只允许在服务运行期存在，服务一停立刻撤掉，不留任何浮窗 */
         if (overlay != null) overlay.stop();
         stopEverything();
+        clearAllNotifications();
         try { camera.shutdown(); } catch (Exception ignored) {}
         try { camera2.shutdown(); } catch (Exception ignored) {}
         try { FrameStore.cleanup(); } catch (Exception ignored) {}
