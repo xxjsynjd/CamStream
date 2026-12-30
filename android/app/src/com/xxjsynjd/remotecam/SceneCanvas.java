@@ -55,8 +55,10 @@ public class SceneCanvas extends View {
     private final java.util.List<String> members = new java.util.ArrayList<>();
     private boolean followFrame = false;
     private boolean hasRel = false;
-    /** 这一轮走哪一支：内容本来全在框里 = 左上钉住只动右下；有内容本来就在外面 = 整框平移 */
-    private boolean insideMode = true;
+    /** 这一轮走哪一支：0=内容全在框里（左上钉住只动右下） 1=压着框边（框按框内像素的边走） 2=整块在外（框跟着它走） */
+    private int frameMode = 0;
+    /** 手指正按着图层（拖动/缩放中）。只有干活的时候框才跟着变，静止时不动，免得一进编辑器框就缩 */
+    private boolean touching = false;
     private OnFrame frameCb = null;
     private final android.graphics.Rect tmpI = new android.graphics.Rect();
     private final Paint camPlate = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -165,12 +167,28 @@ public class SceneCanvas extends View {
             out.set(frm);
             RectF m = new RectF();
             if (!hasRel || !curMemberBox(m)) return;
-            if (insideMode) {
+            if (frameMode == 0) {
+                /* 全在框里：左上钉死，右下跟着内容 */
                 out.set(frm.left, frm.top,
                         Math.max(frm.left + 0.02f, m.right),
                         Math.max(frm.top + 0.02f, m.bottom));
                 return;
             }
+            if (frameMode == 1) {
+                if (!touching) return;
+                /* 压着框边：框按"落在框里那部分像素"的上下左右边走。
+                   整块都已经出去了，就退回"框跟着它走"，别把框缩没 */
+                boolean apart = m.right <= frm.left || m.left >= frm.right
+                        || m.bottom <= frm.top || m.top >= frm.bottom;
+                if (apart) { followMembers(out); return; }
+                float l = Math.max(frm.left, m.left), t = Math.max(frm.top, m.top);
+                float r = Math.min(frm.right, m.right), b = Math.min(frm.bottom, m.bottom);
+                if (r - l < 0.02f) r = l + 0.02f;
+                if (b - t < 0.02f) b = t + 0.02f;
+                out.set(l, t, r, b);
+                return;
+            }
+            /* 整块在框外：框跟着它走，尺寸不变 */
             followMembers(out);
             return;
         }
@@ -214,12 +232,16 @@ public class SceneCanvas extends View {
         return true;
     }
 
-    /** 现在这批内容是不是整批都在框里 */
-    private boolean allInside() {
+    /** 现在这批内容相对框处在哪一支 */
+    private int frameBranch() {
         RectF m = new RectF();
-        if (!curMemberBox(m)) return true;
-        return m.left >= frm.left - 0.0001f && m.top >= frm.top - 0.0001f
+        if (!curMemberBox(m)) return 0;
+        boolean inside = m.left >= frm.left - 0.0001f && m.top >= frm.top - 0.0001f
                 && m.right <= frm.right + 0.0001f && m.bottom <= frm.bottom + 0.0001f;
+        if (inside) return 0;
+        boolean apart = m.right <= frm.left || m.left >= frm.right
+                || m.bottom <= frm.top || m.top >= frm.bottom;
+        return apart ? 2 : 1;
     }
 
     /** 重新认定成员：谁压在基准框里算谁 */
@@ -229,7 +251,7 @@ public class SceneCanvas extends View {
         RectF m = new RectF();
         if (curMemberBox(m)) frel.set(m); else frel.set(frm);
         hasRel = true;
-        insideMode = allInside();
+        frameMode = frameBranch();
     }
 
     /** 松手：把现在看到的框定下来，成员重认，并落盘 */
@@ -243,7 +265,7 @@ public class SceneCanvas extends View {
         else {
             RectF m = new RectF();
             if (curMemberBox(m)) frel.set(m); else frel.set(frm);
-            insideMode = allInside();
+            frameMode = frameBranch();
         }
         if (frameCb != null) frameCb.onFrame(frm.left, frm.top, frm.right, frm.bottom);
         invalidate();
@@ -599,7 +621,8 @@ public class SceneCanvas extends View {
                     if (cb != null) cb.onSelect(sel);
                 }
                 Layer ly = layers.get(sel);
-                if (!freeMove) insideMode = allInside();   /* 这一轮的分支此刻定下来，途中不再变 */
+                if (!freeMove) frameMode = frameBranch();   /* 这一轮的分支此刻定下来，途中不再变 */
+                touching = true;
                 rectOf(ly, tmp);
                 float s = handleOf(tmp);
                 float mi = handleOf(tmp);
@@ -677,6 +700,7 @@ public class SceneCanvas extends View {
             case MotionEvent.ACTION_POINTER_UP:
                 /* 手指数量一变就结束当前手势，下一次 DOWN 重新取基准 */
                 if (mode == 1 || mode == 2) commitFrame();
+                touching = false;
                 mode = 0;
                 keepVisible(px, py);
                 invalidate();
