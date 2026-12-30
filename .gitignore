@@ -4,7 +4,11 @@ harmonyos/entry/build/
 harmonyos/build/
 harmonyos/.hvigor/
 harmonyos/oh_modules/
+# 服务端私钥/证书一律不入库（鸿蒙与安卓都在运行时生成）
+harmonyos/entry/src/main/resources/rawfile/server.key
+harmonyos/entry/src/main/resources/rawfile/server.crt
 entry/src/main/resources/rawfile/server.key
+entry/src/main/resources/rawfile/server.crt
 
 # 构建中间产物
 android/build/

@@ -40,7 +40,7 @@ export class CertGen {
 
     const tbs: Uint8Array = CertGen.tbs(cn, spkiDer);
 
-    const signer: cryptoFramework.Signer = cryptoFramework.createSign('RSA2048|PKCS1|SHA256');
+    const signer: cryptoFramework.Sign = cryptoFramework.createSign('RSA2048|PKCS1|SHA256');
     await signer.init(kp.priKey);
     const input: cryptoFramework.DataBlob = { data: tbs };
     const sigBlob: cryptoFramework.DataBlob = await signer.sign(input);
@@ -101,7 +101,7 @@ export class CertGen {
 
   private static tbs(cn: string, spki: Uint8Array): Uint8Array {
     const alg: Uint8Array = CertGen.seq([CertGen.OID_SHA256_RSA, CertGen.NULL()]);
-    const name: Uint8Array = CertGen.name(cn, CertGen.ORG);
+    const nm: Uint8Array = CertGen.rdn(cn, CertGen.ORG);
 
     const now: number = Date.now();
     const nb: Uint8Array = CertGen.utc(new Date(now - 86400000));
@@ -117,9 +117,9 @@ export class CertGen {
       CertGen.tlv(0xA0, CertGen.integerSmall(2)),
       CertGen.integerSerial(),
       alg,
-      name,
+      nm,
       CertGen.seq([nb, na]),
-      name,
+      nm,
       spki,
       CertGen.tlv(0xA3, exts)
     ]);
@@ -136,7 +136,7 @@ export class CertGen {
     ]);
   }
 
-  private static name(cn: string, org: string): Uint8Array {
+  private static rdn(cn: string, org: string): Uint8Array {
     return CertGen.seq([
       CertGen.set([CertGen.seq([CertGen.OID_CN, CertGen.tlv(0x0C, CertGen.utf8(cn))])]),
       CertGen.set([CertGen.seq([CertGen.OID_O, CertGen.tlv(0x0C, CertGen.utf8(org))])])

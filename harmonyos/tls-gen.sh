@@ -1,18 +1,15 @@
 #!/usr/bin/env bash
-# 生成服务端 TLS 自签证书（RSA2048 / 10 年），落到 entry/src/main/resources/rawfile/
-# 证书只用于「客户端按指纹 pinning」，自签即可；指纹在运行时算，跟安卓 Tls.fingerprint 一致
+# 【已废弃】不再生成随包分发的固定证书。
+#
+# 旧做法：用本脚本生成 rawfile/server.key + server.crt 打进 HAP。
+# 问题：所有安装包共用同一把私钥，任何人解包拿到它就能冒充服务端，
+#      客户端按指纹 pinning 完全失去意义。
+#
+# 现状：证书在首次启动时由 App 本机生成（entry/src/main/ets/stream/CertGen.ets），
+#      私钥只落应用私有目录 files/tls/srv.key，永不进安装包。
+#      本脚本保留只为防止有人照着旧文档再跑一次，跑它不会有任何产出。
 set -e
-D="$(cd "$(dirname "$0")" && pwd)/entry/src/main/resources/rawfile"
-mkdir -p "$D"
-if [ -f "$D/server.crt" ] && [ -f "$D/server.key" ]; then
-  echo "已存在：$D/server.crt"
-  exit 0
-fi
-openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
-  -keyout "$D/server.key" -out "$D/server.crt" \
-  -subj "/C=CN/O=xxjsynjd/OU=CamStream/CN=CamStream" \
-  -addext "basicConstraints=critical,CA:FALSE" \
-  -addext "keyUsage=critical,digitalSignature,keyEncipherment" \
-  -addext "extendedKeyUsage=serverAuth" 2>/dev/null
-echo "已生成：$D/server.crt / server.key"
-openssl x509 -in "$D/server.crt" -noout -fingerprint -sha256 | sed 's/^/指纹 /'
+echo "【已废弃】鸿蒙端的自签证书改为 App 首次启动本机生成，无需预置。"
+echo "  实现见 entry/src/main/ets/stream/CertGen.ets / Tls.ets"
+echo "  私钥位置：应用私有目录 files/tls/srv.key（不会随包分发）"
+exit 0

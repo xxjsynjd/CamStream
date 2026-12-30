@@ -11,7 +11,8 @@ import { CertGen, GenCert } from './CertGen';
  *
  * 证书不再是 rawfile 里那张「所有安装包共用、私钥随包分发」的固定证书——
  * 那样谁解包拿到私钥都能冒充服务端，客户端 pinning 形同虚设。
- * 现在首次启动在本机生成唯一证书，私钥落应用私有目录；rawfile 只作兜底。
+ * 现在首次启动在本机生成唯一证书，私钥落应用私有目录；rawfile 兜底已删除，
+ * 生成失败就不起 TLS 端口（明文端口照常），绝不退回全网共用的固定私钥。
  */
 export class Tls {
   static readonly PORT: number = 12569;
@@ -22,6 +23,7 @@ export class Tls {
   private static spkiDer: Uint8Array = new Uint8Array(0);
   private static fp: string = '';
   private static spkiFp: string = '';
+  private static lastError: string = '';
 
   static async init(ctx: common.UIAbilityContext): Promise<void> {
     Tls.fp = '';
@@ -61,32 +63,31 @@ export class Tls {
       } catch (e) {
         fs.mkdirSync(dir, true);
       }
-      Tls.writeText(crt, g.certPem);
+      // 写盘顺序：私钥、spki 先落，证书最后落。srv.crt 在 = 这套证书写完整了，
+      // 中途被杀掉时下次启动只会看到「缺 crt」而重新生成，不会读到半套。
       Tls.writeText(key, g.keyPem);
       Tls.writeBytes(spki, g.spkiDer);
+      Tls.writeText(crt, g.certPem);
       Tls.certPem = g.certPem;
       Tls.keyPem = g.keyPem;
       Tls.certDer = g.certDer;
       Tls.spkiDer = g.spkiDer;
       return;
     } catch (e) {
-      // 生成失败，回退 rawfile
-    }
-
-    // 3) 兜底：打包进 rawfile 的老证书
-    try {
-      const k: Uint8Array = ctx.resourceManager.getRawFileContentSync('server.key');
-      Tls.keyPem = util.TextDecoder.create('utf-8').decodeToString(k);
-      const c: Uint8Array = ctx.resourceManager.getRawFileContentSync('server.crt');
-      Tls.certPem = util.TextDecoder.create('utf-8').decodeToString(c);
-      Tls.certDer = Tls.derFromPem(Tls.certPem);
-      Tls.spkiDer = new Uint8Array(0);
-    } catch (e) {
+      // 3) 生成失败：不再回退 rawfile 里那张随包分发的固定证书。
+      //    留着它就是留一把全网共用的私钥——谁解包谁能冒充服务端。
+      //    这里保持空值，TLS 端口（12569）不启动，明文端口照常工作。
       Tls.keyPem = '';
       Tls.certPem = '';
       Tls.certDer = new Uint8Array(0);
       Tls.spkiDer = new Uint8Array(0);
+      Tls.lastError = (e as Error).message;
     }
+  }
+
+  /** 最近一次 init 失败的原因，供控制台显示 */
+  static errorText(): string {
+    return Tls.lastError;
   }
 
   static available(): boolean {

@@ -158,7 +158,8 @@ export class HttpServer {
     try {
       const srv: socket.TLSSocketServer | null = await Tls.listen();
       if (srv === null) {
-        this.log('TLS：rawfile 里没有证书，跳过 12569');
+        const why: string = Tls.errorText();
+        this.log('TLS：本机证书不可用' + (why.length > 0 ? '（' + why + '）' : '') + '，跳过 12569，明文端口照常');
         return false;
       }
       srv.on('connect', (conn: socket.TLSSocketConnection) => {

@@ -71,10 +71,13 @@ bash ../build.sh .            # 或 /home/user/Doubao/chats/.../harmonyos/build.
 
 ### HTTPS 12569 + 指纹 pinning（`stream/Tls.ets`）
 
-- 证书走 `rawfile/server.key` + `server.crt`，由 `bash tls.sh`（即 `tls-gen.sh`）生成的自签 RSA2048，10 年。
+- 证书在**首次启动时本机生成**（`stream/CertGen.ets`，纯 ArkTS 手写 DER：RSA2048 + PKCS#1 v1.5 SHA-256 自签，10 年），私钥只落应用私有目录 `files/tls/srv.key`，
+  之后每次启动复用；**不再把 `rawfile/server.key` / `server.crt` 打进包里**，`tls-gen.sh` 已废弃。
+  这样每台设备证书唯一，没人能靠解包拿到通用私钥来冒充服务端。
 - 服务端 `socket.constructTLSSocketServerInstance()` 监听 12569，`protocols: TLSv1.2`。
-- 指纹算法与安卓 `Tls.fingerprint` 同口径：PEM → DER → **SHA-256 小写无冒号**。当前证书指纹
-  `5ade3096fecca0466713d1d5126a3f27e330a27963e7fa8fc87ce5f034bde19e`，`/api/tls` 与 `/api/pair` 的 `tlsfp` 都会给。
+- 指纹算法与安卓 `Tls.fingerprint` 同口径：PEM → DER → **SHA-256 小写无冒号**。指纹**每台设备不同、首次生成后固定**，
+  运行时取 `/api/tls` 与 `/api/pair` 返回的 `tlsfp`，不要写死。
+- 万一证书生成失败：TLS（12569）不启动、明文 12568 照常，控制台会打一行原因；不会再退回任何内置证书。
 - 明文 12568 与 TLS 12569 共用同一套路由与四道闸，客户端用哪个都行。
 
 ### 音频 `/api/audio`（`cam/Mic.ets`）
