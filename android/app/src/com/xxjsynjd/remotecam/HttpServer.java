@@ -333,8 +333,30 @@ public class HttpServer {
                 byte[] html = readAsset("index.html");
                 send(s, "text/html; charset=utf-8", html, false);
             } else if ("/manual".equals(route) || "/manual.html".equals(route)) {
-                /* 使用说明：离线单文件（图与演示视频都内嵌），网页控制台顶部有入口 */
+                /* 使用说明：正文与资源分开（图 27 张、演示视频 2 段各自成文件），
+                   浏览器按需加载，不会再因为一次性解码几十张大图把进程拖死；
+                   网页控制台顶部有入口 */
                 send(s, "text/html; charset=utf-8", readAsset("manual.html"), false);
+            } else if (route.startsWith("/manual-img/") || route.startsWith("/manual-media/")) {
+                /* 说明书附带资源：只允许读这个前缀，别的一律不放行 */
+                String rel = route.substring(1);
+                if (rel.contains("..") || rel.contains("\\")) {
+                    send(s, "text/plain; charset=utf-8", "bad path".getBytes("UTF-8"), true);
+                    return;
+                }
+                byte[] b;
+                try {
+                    b = readAsset(rel);
+                } catch (Exception e) {
+                    b = null;
+                }
+                if (b == null || b.length == 0) {
+                    send(s, "text/plain; charset=utf-8", "not found".getBytes("UTF-8"), true);
+                    return;
+                }
+                String mime = rel.endsWith(".mp4") ? "video/mp4"
+                        : (rel.endsWith(".png") ? "image/png" : "image/jpeg");
+                send(s, mime, b, false);
             } else if ("/nowplaying".equals(route) || "/nowplaying.html".equals(route)) {
                 /* 给 OBS 的「浏览器源」用：透明背景，只显示当前曲目的封面与文字 */
                 byte[] html = readAsset("nowplaying.html");
