@@ -478,6 +478,7 @@ public final class L {
         M.put("termuxMissing", new String[]{"没装 Termux。camctl config 已复制到剪贴板，装好 Termux 后粘进去执行","Termux is not installed. camctl config has been copied — paste it in Termux once installed",null,null,null,null,null,null});
         M.put("termuxNoPerm", new String[]{"缺「Termux 命令执行」授权。弹框里点允许；没弹框就去 设置 → 应用 → CamStream → 权限（小米在「其他权限」）里打开，再回来重试。camctl config 已复制到剪贴板","Missing the Termux command-execution grant. Allow it in the dialog; if no dialog appears, open Settings → Apps → CamStream → Permissions (on MIUI: Other permissions), enable it and retry. camctl config is already copied",null,null,null,null,null,null});
         M.put("privacyPolicy", new String[]{"隐私政策","Privacy Policy",null,null,null,null,null,null});
+        M.put("manual", new String[]{"使用说明","User Manual",null,null,null,null,null,null});
         M.put("srcExport", new String[]{"源代码（离线）","Source code (offline)",null,null,null,null,null,null});
         M.put("srcExportBtn", new String[]{"导出源代码（离线包）","Export source (offline)",null,null,null,null,null,null});
         M.put("srcExportDesc", new String[]{

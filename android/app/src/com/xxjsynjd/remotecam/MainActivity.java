@@ -181,18 +181,36 @@ public class MainActivity extends Activity {
         sub.setPadding(0, pad / 2, 0, pad);
         root.addView(sub);
 
-        /* 隐私政策入口放在最上面一行：渠道检查的是「APP 界面里有没有、能不能点」，
-           放在页面最底部要滚半天，审核和用户都可能翻不到 */
+        /* 隐私政策 + 使用说明并排放在最上面一行：渠道检查的是「APP 界面里有没有、能不能点」，
+           放在页面最底部要滚半天，审核和用户都可能翻不到。
+           说明是离线单文件（assets/manual.html），图与演示视频都内嵌，断网也能看 */
+        LinearLayout linkRow = new LinearLayout(this);
+        linkRow.setOrientation(LinearLayout.HORIZONTAL);
+        linkRow.setPadding(0, 0, 0, pad / 2);
+
         TextView privTop = new TextView(this);
         privTop.setText(L.t("privacyPolicy") + "  \u203A");
         privTop.setTextSize(12);
         privTop.setTextColor(Color.parseColor("#8FD8FF"));
-        privTop.setPadding(0, 0, 0, pad / 2);
         privTop.setClickable(true);
         privTop.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { Privacy.openUrl(MainActivity.this); }
         });
-        root.addView(privTop);
+        linkRow.addView(privTop);
+
+        TextView helpTop = new TextView(this);
+        helpTop.setText(L.t("manual") + "  \u203A");
+        helpTop.setTextSize(12);
+        helpTop.setTextColor(Color.parseColor("#8FD8FF"));
+        helpTop.setPadding((int) (getResources().getDisplayMetrics().density * 16), 0, 0, 0);
+        helpTop.setClickable(true);
+        helpTop.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                startActivity(new Intent(MainActivity.this, ManualActivity.class));
+            }
+        });
+        linkRow.addView(helpTop);
+        root.addView(linkRow);
 
         status = new TextView(this);
         status.setTextColor(Color.parseColor("#6EE7A8"));

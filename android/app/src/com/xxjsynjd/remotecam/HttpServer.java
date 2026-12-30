@@ -332,6 +332,9 @@ public class HttpServer {
                 /* 已合并进主页面，统一入口 */
                 byte[] html = readAsset("index.html");
                 send(s, "text/html; charset=utf-8", html, false);
+            } else if ("/manual".equals(route) || "/manual.html".equals(route)) {
+                /* 使用说明：离线单文件（图与演示视频都内嵌），网页控制台顶部有入口 */
+                send(s, "text/html; charset=utf-8", readAsset("manual.html"), false);
             } else if ("/nowplaying".equals(route) || "/nowplaying.html".equals(route)) {
                 /* 给 OBS 的「浏览器源」用：透明背景，只显示当前曲目的封面与文字 */
                 byte[] html = readAsset("nowplaying.html");
