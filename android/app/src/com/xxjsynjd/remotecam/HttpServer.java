@@ -1384,8 +1384,12 @@ public class HttpServer {
                 send(s, "text/plain; charset=utf-8",
                         "已把文件夹选择器调到平板上，请在设备上选目录".getBytes("UTF-8"), true);
             } else if ("/api/config".equals(route)) {
-                /* 账号模式：改配置必须带登录令牌；本机（APP 自己走回环 + 自带签名）放行。 */
-                if (cfgUser == null && !loopback) {
+                /* 改配置的凭据：账号令牌 / 本机回环 / 已配对且签名有效的客户端（OBS 插件这类）。
+                   最后一档必须有：账号令牌存在内存里，APP 进程一被系统杀掉就全失效，而插件只会
+                   揣着旧令牌继续重试，客服端看到的就是"控制完全失灵"。配对是手动扫码建立的信任，
+                   签名又覆盖 path，够得上改配置这一档权限。 */
+                if (cfgUser == null && !loopback
+                        && !operatorAuthorized(ip, webTok, camPass, appId, path, sigHeader)) {
                     DiagLog.log("改配置被拒（未登录）：" + ip);
                     send(s, "application/json; charset=utf-8",
                             "{\"error\":\"login required\"}".getBytes("UTF-8"), true);

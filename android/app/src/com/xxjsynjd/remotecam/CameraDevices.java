@@ -110,6 +110,17 @@ public class CameraDevices {
             d.put("maxH", 0);
             d.put("label", "DVD 视频（文件夹）");
             arr.put(d);
+
+            /* 场景合成：把场景里挂的多路视频源（player / player#2 / player#3…）合成一路，
+               以前只有 source=scene 才能用，下拉里没有入口，多轨等于看不见 */
+            JSONObject sc = new JSONObject();
+            sc.put("id", "scene");
+            sc.put("facing", "scene");
+            sc.put("orientation", 0);
+            sc.put("maxW", 0);
+            sc.put("maxH", 0);
+            sc.put("label", "场景合成（多路视频）");
+            arr.put(sc);
         } catch (Throwable ignored) {
         }
         return arr.toString();

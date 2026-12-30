@@ -422,6 +422,9 @@ public class CameraServerService extends Service implements HttpServer.Host {
     private SceneMixer mixer;
     /** 单信号模式默认推哪一路（源面板第一路，没媒体源就用摄像头） */
     private volatile String soloDefault = "cam";
+    /* 插件里点了「视频源 · Media player 3」这类条目时先记在这，
+       等场景合成器（重新）启动后由它认领，避免被"场景第一个媒体源"覆盖掉 */
+    private volatile String pendingSolo = null;
     private volatile long lastSceneAt;
 
     private void startCamera() {
@@ -615,6 +618,12 @@ public class CameraServerService extends Service implements HttpServer.Host {
             if (PlaylistStore.isMedia(one)) { first = one; break; }
         }
         soloDefault = first;
+        if (pendingSolo != null && !pendingSolo.isEmpty()) {
+            /* 用户在插件下拉里点名要看某一路，就以他选的为准 */
+            soloDefault = pendingSolo;
+            pendingSolo = null;
+            DiagLog.log("场景合成启动，按用户选择只看：" + soloDefault);
+        }
         m.start();
         DiagLog.log("场景合成启动：" + col + " / " + scene + " " + w + "x" + h);
     }
@@ -1015,6 +1024,21 @@ public class CameraServerService extends Service implements HttpServer.Host {
             java.util.List<String> live = null;
             SceneMixer mx = mixer;
             if (mx != null) live = mx.liveInsts(4000);
+            if (live == null || live.isEmpty()) {
+                /* 合成器还没跑（或那几路暂时没出帧）也要把场景里的轨道列出来，
+                   否则插件里永远选不到"我现在要看哪一路"——那正是这次要修的体验 */
+                java.util.ArrayList<String> fromScene = new java.util.ArrayList<String>();
+                try {
+                    PlaylistStore ps = PlaylistStore.get(this);
+                    PlaylistStore.Set st = ps.get(ps.currentName());
+                    if (st != null && st.scene() != null) {
+                        for (String one : st.scene().sources) {
+                            if (PlaylistStore.isMedia(one)) fromScene.add(one);
+                        }
+                    }
+                } catch (Throwable ignored) { }
+                if (!fromScene.isEmpty()) live = fromScene;
+            }
             if (live == null || live.isEmpty()) {
                 if (latest == null) return base;      /* 一路都没在出帧，就别列 */
                 live = new java.util.ArrayList<String>();
@@ -1433,17 +1457,41 @@ public class CameraServerService extends Service implements HttpServer.Host {
             needRestartCam = true;
         }
         if (cam != null && !cam.isEmpty()
-                && ("app".equals(cam.trim()) || "dvd".equals(cam.trim()))) {
-            /* 下拉里选的是「APP 播放输出 / DVD 文件夹」这类伪设备：当视频源处理 */
+                && ("app".equals(cam.trim()) || "dvd".equals(cam.trim())
+                    || "scene".equals(cam.trim()))) {
+            /* 下拉里选的是「APP 播放输出 / DVD 文件夹 / 场景合成」这类伪设备：当视频源处理 */
             String s2 = cam.trim();
             if (!s2.equals(cfg.source())) {
                 cfg.setSource(s2);
                 needRestartCam = true;
-                DiagLog.log("视频源切到 " + ("app".equals(s2) ? "APP 播放输出" : "DVD 文件夹"));
+                DiagLog.log("视频源切到 " + ("app".equals(s2) ? "APP 播放输出"
+                        : ("dvd".equals(s2) ? "DVD 文件夹" : "场景合成（多路视频）")));
+            }
+            if ("scene".equals(s2) && !"scene".equals(cfg.multiMode())) {
+                /* 选整场景时要把「单信号」拉开，否则还卡在上一次选的那一路 */
+                cfg.setMultiMode("scene");
+                DiagLog.log("多视频源输出回到「场景」，输出整场景合成");
             }
         } else if (cam != null && cam.trim().startsWith("src:")) {
-            /* 下拉里选的是场景里的某一路信号：只是这台客户端的观看选择，不是相机 id */
-            DiagLog.log("单信号选择：" + cam.trim() + "（不改服务端输出源）");
+            /* 下拉里选的是场景里的某一路信号：这就是"选择播放画面"——把观看切到这一路。
+               以前这里只打了行日志、没写 soloDefault，选了等于没选。 */
+            String inst = cam.trim().substring(4).trim();
+            if (!inst.isEmpty()) {
+                soloDefault = inst;
+                pendingSolo = inst;
+                DiagLog.log("观看切到这一路：" + inst);
+                if (!"single".equals(cfg.multiMode())) {
+                    cfg.setMultiMode("single");
+                    DiagLog.log("多视频源输出自动切到「单信号」，否则整场景合成会盖住这一路");
+                }
+                if (!"scene".equals(cfg.source())) {
+                    /* 想让某一轨单独出画面，必须先把场景合成器拉起来；
+                       pendingSolo 保证重启后仍是你点的那一路，而不是场景第一路 */
+                    cfg.setSource("scene");
+                    needRestartCam = true;
+                    DiagLog.log("视频源切到场景合成，只为出这一路：" + inst);
+                }
+            }
         } else if (cam != null && !cam.isEmpty()) {
             /* 选的是具体相机 id：不管当前是 app / dvd / scene 哪种伪源，都要把输出源拉回摄像头。
                原先这里要求 source 不是 dvd/app 才处理，结果一旦切到「APP 播放输出（DVD）」，
