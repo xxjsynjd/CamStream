@@ -1273,16 +1273,14 @@ public class HttpServer {
                         host.statusJson().getBytes("UTF-8"), true);
             } else if ("/cameras".equals(route) || "/api/cameras".equals(route)) {
                 // 设备下拉：内置前后摄 + USB 外接（LENS_FACING_EXTERNAL）
-                // 账号模式：远端必须先登录；本机 APP 与已配对签名客户端照旧
-                if (cfgUser == null && !loopback) {
-                    String cTag0 = AppId.tag(appId);
-                    int cSc0 = SigCheck.verify(cTag0, path, sigHeader);
-                    if (!PairStore.paired(cTag0) || cSc0 != SigCheck.OK) {
-                        DiagLog.log("取设备列表被拒（未登录）：" + ip);
-                        send(s, "application/json; charset=utf-8",
-                                "{\"error\":\"login required\"}".getBytes("UTF-8"), true);
-                        return;
-                    }
+                // 门槛与 /api/config 一致（回环/网页令牌/配置口令/配对签名 四选一）。
+                // 以前这里只认配对签名，于是"有口令能改配置、却拉不到列表"，
+                // 插件拉失败就退回内置的前后摄，轨道项怎么都不出现。
+                if (cfgUser == null && !operatorAuthorized(ip, webTok, camPass, appId,
+                        path, sigHeader)) {
+                    DiagLog.log("取设备列表被拒（无令牌/口令/签名）：" + ip);
+                    deny401(s, "token or signature required");
+                    return;
                 }
                 send(s, "application/json; charset=utf-8",
                         host.camerasJson().getBytes("UTF-8"), true);
