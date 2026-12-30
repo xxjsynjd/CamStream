@@ -1272,16 +1272,10 @@ public class HttpServer {
                 send(s, "application/json; charset=utf-8",
                         host.statusJson().getBytes("UTF-8"), true);
             } else if ("/cameras".equals(route) || "/api/cameras".equals(route)) {
-                // 设备下拉：内置前后摄 + USB 外接（LENS_FACING_EXTERNAL）
-                // 门槛与 /api/config 一致（回环/网页令牌/配置口令/配对签名 四选一）。
-                // 以前这里只认配对签名，于是"有口令能改配置、却拉不到列表"，
-                // 插件拉失败就退回内置的前后摄，轨道项怎么都不出现。
-                if (cfgUser == null && !operatorAuthorized(ip, webTok, camPass, appId,
-                        path, sigHeader)) {
-                    DiagLog.log("取设备列表被拒（无令牌/口令/签名）：" + ip);
-                    deny401(s, "token or signature required");
-                    return;
-                }
+                // 设备下拉：内置前后摄 + USB 外接（LENS_FACING_EXTERNAL）+ 场景里的各路轨道。
+                // 这是纯元数据（名字、朝向、最大分辨率），不含任何画面，与 /api/camcaps 同档，
+                // 不做鉴权：插件拿不到它就只能退回内置的前后摄，"选哪一路轨道"永远无从谈起。
+                // 真正的画面与写操作（/video、/api/config）各有关口，不受影响。
                 send(s, "application/json; charset=utf-8",
                         host.camerasJson().getBytes("UTF-8"), true);
             } else if ("/api/camcaps".equals(route)) {
