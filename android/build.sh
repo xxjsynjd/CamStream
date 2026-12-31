@@ -35,7 +35,10 @@ BND="$APP/assets/camstream-history.bundle"
 MAPF="$APP/assets/camstream-sha-map.txt"
 INFO="$APP/assets/camstream-build-info.txt"
 echo "==> 0/6 离线源码包"
-if [ -d "$SRC_REPO/.git" ]; then
+if [ -n "$CAMSTREAM_SKIP_SRCBUNDLE" ] && [ -f "$BND" ]; then
+  echo "    跳过重建，沿用已有源码包（$(du -h "$BND" | cut -f1)）"
+  HEAD_SHA="$(git -C "$SRC_REPO" rev-parse HEAD)"
+elif [ -d "$SRC_REPO/.git" ]; then
   HEAD_SHA="$(git -C "$SRC_REPO" rev-parse HEAD)"
   CACHE="${CAMSTREAM_SRCBUNDLE_CACHE:-$HOME/.cache/camstream-srcbundle}"
   mkdir -p "$CACHE"
@@ -92,6 +95,8 @@ EOS
     echo "bundle_sha256=$(sha256sum "$BND" | cut -d' ' -f1)"
     echo "built=$(date '+%Y-%m-%d %H:%M:%S')"
   } > "$INFO"
+elif [ -n "$SKIP_SRCBUNDLE" ]; then
+  echo "    跳过离线源码包（SKIP_SRCBUNDLE=1），沿用现有 assets"
 else
   echo "    ！不在 git 仓库里，本包不带源码包"
   rm -f "$BND" "$MAPF" "$INFO"

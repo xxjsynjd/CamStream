@@ -36,18 +36,18 @@ public final class NpLayout {
         NpLayout L = new NpLayout();
         if (fw <= 0 || fh <= 0) return L;
 
-        L.pad = Math.max(6, Math.round(fh * 0.022f));
-        L.radius = Math.max(4, Math.round(fh * 0.014f));
-        L.titleSize = Math.max(12, Math.round(fh * 0.042f));
-        L.subSize = Math.max(10, Math.round(fh * 0.030f));
-        L.cover = withCover ? Math.max(24, Math.round(fh * 0.16f)) : 0;
+        L.pad = Math.max(4, Math.round(fh * 0.011f));
+        L.radius = Math.max(3, Math.round(fh * 0.007f));
+        L.titleSize = Math.max(10, Math.round(fh * 0.021f));
+        L.subSize = Math.max(9, Math.round(fh * 0.014f));
+        L.cover = withCover ? Math.max(20, Math.round(fh * 0.080f)) : 0;
 
         String sub0 = sub == null ? "" : sub.trim();
         L.twoLine = sub0.length() > 0;
 
         int headW = L.cover > 0 ? L.cover + L.pad : 0;
         /* 整条最多占画面 55%，再宽就一味占屏了 */
-        int maxTextW = Math.round(fw * 0.55f) - headW - L.pad;
+        int maxTextW = Math.round(fw * 0.62f) - headW - L.pad;
         if (maxTextW < L.titleSize * 4) maxTextW = Math.round(fw * 0.86f) - headW - L.pad;
         if (maxTextW < 1) maxTextW = 1;
 

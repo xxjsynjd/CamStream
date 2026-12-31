@@ -322,6 +322,19 @@ public class Config {
     }
 
     public static int[] presetSize(String preset) {
+        /* 也接受直接的 "宽x高"（例如客户端把 OBS 画布尺寸 2160x1215 发过来）：
+           这样「出多大画面」完全由服务端裁好再发，客户端原样显示就是满画布。 */
+        if (preset != null) {
+            int x = preset.indexOf('x');
+            if (x > 0) {
+                try {
+                    int w = Integer.parseInt(preset.substring(0, x).trim());
+                    int h = Integer.parseInt(preset.substring(x + 1).trim());
+                    if (w >= 16 && h >= 16 && w <= 4096 && h <= 4096)
+                        return new int[]{w & ~1, h & ~1};
+                } catch (Throwable ignored) { }
+            }
+        }
         if ("1080p".equals(preset)) return new int[]{1920, 1080};
         if ("480p".equals(preset)) return new int[]{640, 480};
         if ("max".equals(preset)) return new int[]{4096, 2160};

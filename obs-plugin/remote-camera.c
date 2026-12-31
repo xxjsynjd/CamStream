@@ -182,8 +182,13 @@ struct rc_data {
 	/* 复用缓冲：每帧 malloc/free 1.5MB RGB + 2MB 帧只会把 CPU 送进墙里 */
 	uint8_t *rgb_buf;
 	size_t rgb_cap;
-	uint8_t *rgb_rot;      /* EXIF 方向旋转用的第二块缓冲 */
+	uint8_t *rgb_rot;      /* 方向旋转用的第二块缓冲 */
 	size_t rgb_rot_cap;
+	volatile int local_rot; /* 插件本地顺时针旋转角度 0/90/180/270，由 cfg_rot 决定 */
+	uint8_t *rgb_fit;      /* 按画布适配用的第三块缓冲 */
+	size_t rgb_fit_cap;
+	int fit_mode;          /* 0 = 等比留黑，1 = 铺满裁切 */
+	volatile int srv_mode_yuv; /* 服务端采集模式是 yuv：像素已在服务端转过，插件不要再转 */
 	struct obs_source_frame frame;
 	uint32_t frame_w, frame_h;
 
@@ -193,6 +198,24 @@ struct rc_data {
 };
 
 /* ---------------- JPEG 解码 ---------------- */
+
+/* cfg_rot（服务端：画面方向）→ 插件本地顺时针旋转角度。
+ *
+ * 为什么不再直接吃 JPEG 里的 EXIF：服务端（Camera2 HAL 的 JPEG_ORIENTATION）
+ * 通常已经把像素按用户选的角度转正了，却还会在 EXIF 里留一个方向标记。
+ * 插件早前照着 EXIF 再转一次，等于多转 90°，画面横躺；而真正改
+ * 「服务端：画面方向」时 EXIF 标记并不跟着变，于是「怎么选都一个样」。
+ * 现在只按用户选项转：auto/空 = 不转（信任服务端像素）。 */
+static int rc_cfg_rot_deg(const char *s)
+{
+	if (!s || !*s || strcmp(s, "auto") == 0)
+		return 0;
+	int v = atoi(s);
+	v = ((v % 360) + 360) % 360;
+	if (v == 90 || v == 180 || v == 270)
+		return v;
+	return 0;
+}
 
 /* ── 阻塞 socket 跟踪 ──
  * 取流/日志两个线程的 recv 都是阻塞调用（超时 5s / 30s）。OBS 退出时如果直接
@@ -218,6 +241,7 @@ static void rc_release(struct rc_data *ctx)
 		return;
 	free(ctx->rgb_buf);
 	free(ctx->rgb_rot);
+	free(ctx->rgb_fit);
 	obs_source_frame_free(&ctx->frame);
 	pthread_mutex_destroy(&ctx->sock_lock);
 	pthread_mutex_destroy(&ctx->ref_lock);
@@ -493,6 +517,70 @@ static int rc_exif_orient(struct jpeg_decompress_struct *c)
 	return 0;
 }
 
+/* 把 src（sw x sh，RGB24）按画布 dw x dh 适配后放进 dst，空处填黑。
+   目的：旋转只在像素内部发生，输出规格由插件一次性适配好 —— OBS 里的源框、
+   位置、缩放、其它源一概不动，就不会出现「整幅画面被拉扁/被缩小」的怪状。 */
+static void rc_fit_blit(uint8_t *dst, int dw, int dh, const uint8_t *src, int sw,
+			int sh, int crop)
+{
+	double sx = (double)dw / (double)sw;
+	double sy = (double)dh / (double)sh;
+	double s = crop ? (sx > sy ? sx : sy) : (sx < sy ? sx : sy);
+	int nw = (int)(sw * s + 0.5);
+	int nh = (int)(sh * s + 0.5);
+	int ox = (dw - nw) >> 1;
+	int oy = (dh - nh) >> 1;
+	int i, j, c;
+
+	if (nw < 1) nw = 1;
+	if (nh < 1) nh = 1;
+	memset(dst, 0, (size_t)dw * dh * 3);
+
+	for (j = 0; j < nh; j++) {
+		int dy = oy + j;
+		double fy = (double)j / s, wy;
+		int y0 = (int)fy;
+		const uint8_t *r0, *r1;
+		uint8_t *d;
+
+		if (dy < 0) continue;
+		if (dy >= dh) break;
+		if (y0 < 0) y0 = 0;
+		if (y0 > sh - 1) y0 = sh - 1;
+		wy = fy - y0;
+		r0 = src + (size_t)y0 * sw * 3;
+		r1 = (y0 + 1 < sh) ? r0 + (size_t)sw * 3 : NULL;
+		d = dst + (size_t)dy * dw * 3;
+
+		for (i = 0; i < nw; i++) {
+			int dx = ox + i;
+			double fx = (double)i / s, wx;
+			int x0 = (int)fx;
+			bool x1ok;
+
+			if (dx < 0) continue;
+			if (dx >= dw) break;
+			if (x0 < 0) x0 = 0;
+			if (x0 > sw - 1) x0 = sw - 1;
+			wx = fx - x0;
+			x1ok = (x0 + 1 < sw);
+
+			for (c = 0; c < 3; c++) {
+				double v00 = r0[(size_t)x0 * 3 + c];
+				double v01 = x1ok ? r0[(size_t)(x0 + 1) * 3 + c] : v00;
+				double v10 = r1 ? r1[(size_t)x0 * 3 + c] : v00;
+				double v11 = (r1 && x1ok) ? r1[(size_t)(x0 + 1) * 3 + c] : v10;
+				double top = v00 + (v01 - v00) * wx;
+				double bot = v10 + (v11 - v10) * wx;
+				double v = top + (bot - top) * wy;
+
+				d[(size_t)dx * 3 + c] =
+					(uint8_t)(v < 0 ? 0 : (v > 255 ? 255 : v));
+			}
+		}
+	}
+}
+
 /* 把一张 JPEG 解码并作为异步视频帧送进 OBS */
 static bool rc_push_jpeg(struct rc_data *ctx, const uint8_t *jpg, size_t len,
 			 int scale_denom)
@@ -538,7 +626,23 @@ static bool rc_push_jpeg(struct rc_data *ctx, const uint8_t *jpg, size_t len,
 	/* 留一份 APP1，后面读 EXIF 方向 */
 	jpeg_save_markers(&cinfo, JPEG_APP0 + 1, 0xFFFF);
 	jpeg_read_header(&cinfo, TRUE);
-	orient = rc_exif_orient(&cinfo);
+	{
+		/* 一根像素都不转：方向由服务端在采集阶段摆正（jpeg 通道现在会真转像素
+		   并互换宽高），而且服务端是在「转正之后」才把歌曲信息叠上去的 —— 所以
+		   左下角那行歌名、封面始终水平、始终在左下角。插件这边整幅一转，那行字
+		   就会跟着歪掉，因此这里必须保持原封不动。EXIF 只用来打一行诊断。 */
+		int exif_o = rc_exif_orient(&cinfo);
+		orient = 0;
+		{
+			static int last_o = -1;
+			if (exif_o != last_o) {
+				last_o = exif_o;
+				blog(LOG_INFO,
+				     "[remote-camera] JPEG EXIF 方向=%d（仅诊断），插件不转，方向与叠加层都由服务端处理",
+				     exif_o);
+			}
+		}
+	}
 	cinfo.out_color_space = JCS_RGB;
 
 	if (scale_denom == 2 || scale_denom == 4 || scale_denom == 8) {
@@ -625,6 +729,35 @@ static bool rc_push_jpeg(struct rc_data *ctx, const uint8_t *jpg, size_t len,
 					     "[remote-camera] 按 EXIF 方向 %d 旋转画面 → %dx%d",
 					     orient, w, h);
 				}
+			}
+		}
+	}
+
+	/* 画面和分辨率一起适配：把转好的视频等比/裁切摆进 OBS 画布，输出尺寸恒为
+	   画布尺寸。这样源框和场景里其它东西都不用动，也不会被拉扁。 */
+	{
+		struct obs_video_info ovi;
+		int cw = 0, ch = 0;
+
+		if (obs_get_video_info(&ovi)) {
+			cw = (int)ovi.base_width;
+			ch = (int)ovi.base_height;
+		}
+		if (ctx->fit_mode != 2 && cw > 0 && ch > 0 && (cw != w || ch != h)) {
+			size_t need3 = (size_t)cw * ch * 3;
+			if (ctx->rgb_fit_cap < need3) {
+				uint8_t *nb3 = (uint8_t *)realloc(ctx->rgb_fit, need3);
+				if (nb3) {
+					ctx->rgb_fit = nb3;
+					ctx->rgb_fit_cap = need3;
+				}
+			}
+			if (ctx->rgb_fit && ctx->rgb_fit_cap >= need3) {
+				rc_fit_blit(ctx->rgb_fit, cw, ch, rgb, w, h,
+					    ctx->fit_mode == 1);
+				rgb = ctx->rgb_fit;
+				w = cw;
+				h = ch;
 			}
 		}
 	}
@@ -1075,6 +1208,18 @@ static bool rc_on_cfg_modified(obs_properties_t *props, obs_property_t *p,
 
 	const char *name = obs_property_name(p);
 	const char *val = obs_data_get_string(settings, name);
+	char vbuf[32];
+
+	/* 「跟随 OBS 画布」：把画布尺寸（如 2160x1215）直接发给服务端，
+	   由服务端按这个尺寸裁剪填满并出帧 —— 客户端一行像素都不动。 */
+	if (val && strcmp(name, "cfg_preset") == 0 && strcmp(val, "auto") == 0) {
+		struct obs_video_info ovi;
+		if (obs_get_video_info(&ovi) && ovi.base_width && ovi.base_height) {
+			snprintf(vbuf, sizeof(vbuf), "%ux%u", ovi.base_width,
+				 ovi.base_height);
+			val = vbuf;
+		}
+	}
 	blog(LOG_INFO, "[remote-camera][UI] cfg_modified 进 %s=%s", name, val ? val : "(null)");
 	if (!val || val[0] == '\0')
 		return false;
@@ -3005,7 +3150,7 @@ static void rc_login_async(struct rc_data *ctx, const char *why);
 
 static void *rc_create(obs_data_t *settings, obs_source_t *source)
 {
-	blog(LOG_INFO, "[remote-camera][UI] create 进 (build=1.8.21-pair-plain)");
+	blog(LOG_INFO, "[remote-camera][UI] create 进 (build=1.8.31-full-decode)");
 	struct rc_data *ctx = (struct rc_data *)bzalloc(sizeof(*ctx));
 	ctx->source = source;
 	pthread_mutex_init(&ctx->lock, NULL);
@@ -3022,7 +3167,7 @@ static void *rc_create(obs_data_t *settings, obs_source_t *source)
 		if (g > 0.0)
 			ctx->audio_gain = g;
 	}
-	ctx->scale_denom = 2;
+	ctx->scale_denom = 1;
 	ctx->timeout_s = 5;
 
 	/* 先把磁盘上的凭据/令牌捞回内存，再把设置里的账号密码落一遍 */
@@ -3047,6 +3192,14 @@ static void *rc_create(obs_data_t *settings, obs_source_t *source)
 	}
 	/* create 阶段 update 是空转的，开关必须在这里先读一次 */
 	ctx->log_err_only = obs_data_get_bool(settings, "log_err_only");
+	ctx->local_rot = rc_cfg_rot_deg(obs_data_get_string(settings, "cfg_rot"));
+	ctx->srv_mode_yuv =
+		strcmp(obs_data_get_string(settings, "cfg_mode"), "yuv") == 0;
+	{
+		const char *fm = obs_data_get_string(settings, "cfg_fit");
+		ctx->fit_mode = (fm && strcmp(fm, "crop") == 0) ? 1
+				 : ((fm && strcmp(fm, "raw") == 0) ? 2 : 0);
+	}
 	snprintf(ctx->cfg_pass, sizeof(ctx->cfg_pass), "%s",
 		 obs_data_get_string(settings, "cfg_pass"));
 	rc_pass_store(ctx->cfg_pass);
@@ -3204,14 +3357,10 @@ static void rc_update(void *data, obs_data_t *settings)
 	ctx->timeout_s = timeout_s > 0 ? timeout_s : 5;
 	if (strcmp(old_url, ctx->url) != 0)
 		ctx->gen++;   /* 线程看到代数变化会重连 */
-	if (!scale || strcmp(scale, "1") == 0)
-		ctx->scale_denom = 1;
-	else if (strcmp(scale, "4") == 0)
-		ctx->scale_denom = 4;
-	else if (strcmp(scale, "8") == 0)
-		ctx->scale_denom = 8;
-	else
-		ctx->scale_denom = 2;
+	/* 一律按原始像素解码。以前默认 1/2 解码，服务端送 1920x1080 到这儿就只剩
+	   960x540 —— OBS 里源尺寸跟着缩一半，画面又小又糊，还会被框拉变形。 */
+	UNUSED_PARAMETER(scale);
+	ctx->scale_denom = 1;
 	snprintf(new_url, sizeof(new_url), "%s", ctx->url);
 	pthread_mutex_unlock(&ctx->lock);
 
@@ -3234,6 +3383,15 @@ static void rc_update(void *data, obs_data_t *settings)
 	rc_creds_apply(ctx, settings);
 
 	ctx->log_err_only = obs_data_get_bool(settings, "log_err_only");
+	/* 方向：属性页点了确定就立刻按新角度转，不用重连服务端 */
+	ctx->local_rot = rc_cfg_rot_deg(obs_data_get_string(settings, "cfg_rot"));
+	ctx->srv_mode_yuv =
+		strcmp(obs_data_get_string(settings, "cfg_mode"), "yuv") == 0;
+	{
+		const char *fm = obs_data_get_string(settings, "cfg_fit");
+		ctx->fit_mode = (fm && strcmp(fm, "crop") == 0) ? 1
+				 : ((fm && strcmp(fm, "raw") == 0) ? 2 : 0);
+	}
 
 	{
 		const char *au = obs_data_get_string(settings, "audio_url");
@@ -3329,7 +3487,7 @@ static void rc_save(void *data, obs_data_t *settings)
 static void rc_get_defaults(obs_data_t *settings)
 {
 	obs_data_set_default_string(settings, "url", "http://192.168.1.100:8080/video");
-	obs_data_set_default_string(settings, "scale", "2");
+	obs_data_set_default_string(settings, "scale", "1");
 	obs_data_set_default_int(settings, "timeout", 5);
 	obs_data_set_default_string(settings, "cfg_cam", "");
 	obs_data_set_default_string(settings, "cfg_preset", "");
@@ -3337,6 +3495,7 @@ static void rc_get_defaults(obs_data_t *settings)
 	obs_data_set_default_string(settings, "cfg_mode", "");
 	obs_data_set_default_string(settings, "cfg_fps", "");
 	obs_data_set_default_string(settings, "cfg_rot", "");
+	obs_data_set_default_string(settings, "cfg_fit", "raw");
 	obs_data_set_default_string(settings, "cfg_dual", "");
 	obs_data_set_default_string(settings, "cfg_pass", "");
 	obs_data_set_default_string(settings, "cfg_user", "");
@@ -3462,14 +3621,7 @@ static obs_properties_t *rc_get_properties(void *data)
 		props, "audio_gain",
 		rc_tr("音频增益（1.0 原音量，0.0 静音）"), 0.0, 4.0, 0.05);
 
-	obs_property_t *scale = obs_properties_add_list(
-		props, "scale", rc_tr("解码缩放"),
-		OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
-	obs_property_list_add_string(scale,
-				     rc_tr("1/1（原尺寸，最清晰也最吃 CPU）"), "1");
-	obs_property_list_add_string(scale, rc_tr("1/2（推荐）"), "2");
-	obs_property_list_add_string(scale, rc_tr("1/4（省 CPU）"), "4");
-	obs_property_list_add_string(scale, rc_tr("1/8（最省）"), "8");
+	/* 解码缩放不做成选项：源尺寸必须原样交给 OBS，否则画面会被缩掉一半 */
 
 	obs_properties_add_int(props, "timeout", rc_tr("读超时（秒）"), 1, 30, 1);
 
@@ -3491,7 +3643,8 @@ static obs_properties_t *rc_get_properties(void *data)
 				  rc_on_refresh_cam);
 
 	obs_property_t *preset = rc_add_cfg_list(
-		props, "cfg_preset", rc_tr("服务端：分辨率"));
+		props, "cfg_preset", rc_tr("服务端：输出尺寸（服务端按此裁剪出图）"));
+	obs_property_list_add_string(preset, rc_tr("跟随 OBS 画布（推荐，无黑边）"), "auto");
 	obs_property_list_add_string(preset, "480p", "480p");
 	obs_property_list_add_string(preset, "720p", "720p");
 	obs_property_list_add_string(preset, "1080p", "1080p");
@@ -3526,6 +3679,12 @@ static obs_properties_t *rc_get_properties(void *data)
 	obs_property_list_add_string(rot, rc_tr("90° 顺时针"), "90");
 	obs_property_list_add_string(rot, "180°", "180");
 	obs_property_list_add_string(rot, rc_tr("270° 顺时针"), "270");
+
+	obs_property_t *fit = rc_add_cfg_list(
+		props, "cfg_fit", rc_tr("画面适配（转完怎么放进画布）"));
+	obs_property_list_add_string(fit, rc_tr("原始尺寸（分辨率跟视频一起变）"), "raw");
+	obs_property_list_add_string(fit, rc_tr("铺满裁切（填满画布）"), "crop");
+	obs_property_list_add_string(fit, rc_tr("等比留黑（不裁，留黑边）"), "fit");
 
 	obs_property_t *dual = rc_add_cfg_list(props, "cfg_dual",
 					       rc_tr("服务端：双采集（前后同开）"));

@@ -1,7 +1,12 @@
 package com.xxjsynjd.remotecam;
 
 import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
 import android.graphics.ImageFormat;
+import android.graphics.Matrix;
+import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.YuvImage;
 import android.hardware.camera2.CameraCaptureSession;
@@ -215,6 +220,9 @@ public class CameraCore {
         try {
             Config cc = new Config(ctx);
             outPreset = cc.outPreset();
+            /* 只有客户端明确点名要某个输出尺寸（如 "2160x1215"）时才缩放；
+               留空 / src 一律按采集到的原始尺寸出图，不裁不缩 —— 用户要的是
+               「视频不被裁剪，源画布随方向一起转」，尺寸由采集分辨率决定。 */
             vFilter = cc.vFilter();
             dynRate = cc.dynRate();
         } catch (Throwable ignored) { }
@@ -524,12 +532,8 @@ public class CameraCore {
             if (rotation % 180 != 0) { ow = h; oh = w; }
         }
 
-        int[] tgt = Config.fitSize(outPreset, ow, oh);
-        if (tgt[0] != ow || tgt[1] != oh) {
-            nv21 = scaleNV21(nv21, ow, oh, tgt[0], tgt[1], vFilter);
-            ow = tgt[0];
-            oh = tgt[1];
-        }
+        /* 不裁不缩：旋转后按原始尺寸直接编码。以前这里按 outPreset 等比缩放，
+           缩完多出来的地方补黑 —— 就是画面上下那两条黑边的来源。 */
 
         YuvImage yuv = new YuvImage(nv21, ImageFormat.NV21, ow, oh, null);
         ByteArrayOutputStream bos = new ByteArrayOutputStream(ow * oh / 4);
@@ -737,11 +741,130 @@ public class CameraCore {
     /** 当前实际在用的 JPEG 质量（动态码率开启时是它，否则就是设置里的画质） */
     public int qualityNow() { return dynRate ? dynQ : jpegQuality; }
 
+
+    /** 把画面四周的纯黑边框裁掉。
+     *
+     * 为什么需要：不少机型在 Camera2 下请求 16:9 尺寸时，HAL 不裁传感器 4:3 的有效区，
+     * 而是两侧（或上下）补黑 —— 于是帧里自带黑边，客户端怎么转都躲不掉。
+     * 这里按「整行/整列最大亮度都极低」判定为黑边，四边各最多裁 45%，裁完还需保留一半以上面积。
+     */
+    private static Bitmap cropBlack(Bitmap b) {
+        if (b == null) return b;
+        int w = b.getWidth(), h = b.getHeight();
+        if (w < 96 || h < 96) return b;
+        int[] px;
+        try {
+            px = new int[w * h];
+            b.getPixels(px, 0, w, 0, 0, w, h);
+        } catch (Throwable t) {
+            return b;
+        }
+        int maxY = (int) (h * 0.45f), maxX = (int) (w * 0.45f);
+        int top = 0, bot = 0, left = 0, right = 0;
+        while (top < maxY && rowDark(px, w, h, top)) top++;
+        while (bot < maxY && rowDark(px, w, h, h - 1 - bot)) bot++;
+        while (left < maxX && colDark(px, w, h, left)) left++;
+        while (right < maxX && colDark(px, w, h, w - 1 - right)) right++;
+        if (top + bot + left + right == 0) return b;
+        int nw = w - left - right, nh = h - top - bot;
+        if (nw < 96 || nh < 96) return b;
+        if ((long) nw * nh * 2 < (long) w * h) return b;   /* 裁得太多，宁可不裁 */
+        try {
+            return Bitmap.createBitmap(b, left, top, nw, nh);
+        } catch (Throwable t) {
+            return b;
+        }
+    }
+
+    /** 该行是否整行都是黑的（每 8 像素取一点，最亮的也低于阈值才算） */
+    private static boolean rowDark(int[] px, int w, int h, int y) {
+        int base = y * w;
+        for (int x = 0; x < w; x += 8) {
+            int c = px[base + x];
+            int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, bl = c & 0xFF;
+            if ((r + g + bl) / 3 > 14) return false;
+        }
+        return true;
+    }
+
+    /** 该列是否整列都是黑的 */
+    private static boolean colDark(int[] px, int w, int h, int x) {
+        for (int y = 0; y < h; y += 8) {
+            int c = px[y * w + x];
+            int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, bl = c & 0xFF;
+            if ((r + g + bl) / 3 > 14) return false;
+        }
+        return true;
+    }
+
     private byte[] jpegDirect(Image img) {
         ByteBuffer buf = img.getPlanes()[0].getBuffer();
         byte[] data = new byte[buf.remaining()];
         buf.get(data);
-        return data;
+
+        boolean rot = rotation != 0;
+        String p = outPreset;
+        boolean srcPreset = (p == null || p.length() == 0 || "src".equals(p));
+        if (!rot && srcPreset) return data;   /* 一路不转、也不指定输出尺寸：原样直出 */
+
+        /* 不指定输出尺寸时：只把像素转过去，输出宽高随之互换（如 1920x1080 → 1080x1920），
+           一像素都不裁、不缩、不补黑边。源画布尺寸因此跟着方向一起转。 */
+
+        Bitmap bm = null, rb = null, out = null;
+        try {
+            bm = BitmapFactory.decodeByteArray(data, 0, data.length);
+            if (bm == null) return data;
+
+            int sw = bm.getWidth(), sh = bm.getHeight();
+            /* 1) 先把像素真的转过来（本机 HAL 只写 EXIF 不转像素，rot 怎么选都是同一张横帧） */
+            Matrix m = new Matrix();
+            if (rot) m.postRotate(rotation);
+            rb = Bitmap.createBitmap(bm, 0, 0, sw, sh, m, true);
+            if (rb == null) return data;
+            int rw = rb.getWidth(), rh = rb.getHeight();
+
+            /* 2) 再按输出尺寸把画面居中裁好、缩放到位 —— 这一步也在服务端做完，
+                 客户端拿到的就是可以直接铺满画布的成品帧 */
+            if (srcPreset) {
+                /* 纯旋转：转好的整幅帧先裁掉相机 HAL 补的纯黑边框，再按旋转后的原始尺寸编码。
+                   —— 黑边是帧里自带的，不裁掉的话客户端怎么转都看得见。 */
+                Bitmap cb = cropBlack(rb);
+                ByteArrayOutputStream bo0 = new ByteArrayOutputStream(data.length + 4096);
+                cb.compress(Bitmap.CompressFormat.JPEG, qualityNow(), bo0);
+                if (cb != rb && cb != bm && cb != null) { try { cb.recycle(); } catch (Throwable ignored) { } }
+                byte[] r0 = bo0.toByteArray();
+                return r0.length == 0 ? data : r0;
+            }
+            int[] t = Config.presetSize(p);
+            int tw = t[0], th = t[1];
+            if (tw <= 0 || th <= 0) return data;
+
+            float k = Math.max((float) tw / rw, (float) th / rh);
+            int cw = Math.max(1, Math.round(tw / k));
+            int chh = Math.max(1, Math.round(th / k));
+            if (cw > rw) cw = rw;
+            if (chh > rh) chh = rh;
+            int cx = (rw - cw) / 2, cy = (rh - chh) / 2;
+
+            out = Bitmap.createBitmap(tw, th, Bitmap.Config.ARGB_8888);
+            Canvas cv = new Canvas(out);
+            Rect srcR = new Rect(cx, cy, cx + cw, cy + chh);
+            Rect dstR = new Rect(0, 0, tw, th);
+            Paint pt = new Paint(Paint.FILTER_BITMAP_FLAG);
+            cv.drawBitmap(rb, srcR, dstR, pt);
+
+            ByteArrayOutputStream bo = new ByteArrayOutputStream(tw * th / 4);
+            out.compress(Bitmap.CompressFormat.JPEG, qualityNow(), bo);
+            byte[] res = bo.toByteArray();
+            return res.length == 0 ? data : res;
+        } catch (Throwable t) {
+            reportError("jpeg 通道旋转/裁剪失败（已退回原帧）: " + t);
+            return data;
+        } finally {
+            if (out != null && out != rb && out != bm) out.recycle();
+            if (rb != null && rb != bm) rb.recycle();
+            if (bm != null) bm.recycle();
+        }
     }
 
     /** 当前会话的目标面：取帧 Surface，录像时再加编码器 Surface */
@@ -764,7 +887,9 @@ public class CameraCore {
         b.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON);
         if (!MODE_YUV.equals(mode)) {
             b.set(CaptureRequest.JPEG_QUALITY, (byte) jpegQuality);
-            b.set(CaptureRequest.JPEG_ORIENTATION, rotation);
+            /* 方向由服务端自己转像素（jpegDirect），这里传 0：
+               HAL 别再写 EXIF，客户端也不会照着再转一遍而横躺。 */
+            b.set(CaptureRequest.JPEG_ORIENTATION, 0);
         }
         Rect area = activeArea;
         float z = zoom;
