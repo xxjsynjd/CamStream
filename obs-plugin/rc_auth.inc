@@ -192,23 +192,29 @@ static int rc_b64_decode(const char *s, unsigned char *out, int cap)
 
 /* ---------------- 配对文件 ---------------- */
 
-/* 64 位 hex 转 32 字节密钥；不是 hex 就按 base64 解 */
+/* 64 位 hex 转 32 字节密钥；不是 hex 就按 base64 解
+ * 先把空白全部剔掉再判断，避免「hex 里被折行/夹杂空格」和「前后有多余字符」误判。 */
 static int rc_key_from_text(const char *t, unsigned char key[32])
 {
-	int i, n = 0;
-	for (i = 0; t[i]; i++) if (!isspace((unsigned char)t[i])) n++;
+	char tidy[192];
+	size_t n = 0, i;
+	for (i = 0; t[i] && n + 1 < sizeof tidy; i++)
+		if (!isspace((unsigned char)t[i])) tidy[n++] = t[i];
+	tidy[n] = 0;
+
 	if (n == 64) {
-		for (i = 0; i < 32; i++) {
+		int j;
+		for (j = 0; j < 32; j++) {
 			unsigned hi, lo;
-			char a = t[i * 2], b = t[i * 2 + 1];
+			char a = tidy[j * 2], b = tidy[j * 2 + 1];
 			if (!isxdigit((unsigned char)a) || !isxdigit((unsigned char)b)) return -1;
-			hi = (unsigned)(isdigit((unsigned char)a) ? a - '0' : (tolower(a) - 'a' + 10));
-			lo = (unsigned)(isdigit((unsigned char)b) ? b - '0' : (tolower(b) - 'a' + 10));
-			key[i] = (unsigned char)((hi << 4) | lo);
+			hi = (unsigned)(isdigit((unsigned char)a) ? a - '0' : (tolower((unsigned char)a) - 'a' + 10));
+			lo = (unsigned)(isdigit((unsigned char)b) ? b - '0' : (tolower((unsigned char)b) - 'a' + 10));
+			key[j] = (unsigned char)((hi << 4) | lo);
 		}
 		return 32;
 	}
-	int got = rc_b64_decode(t, key, 32);
+	int got = rc_b64_decode(tidy, key, 32);
 	return got == 32 ? 32 : -1;
 }
 
@@ -248,10 +254,19 @@ static bool rc_pair_load(char *app, size_t app_sz, unsigned char key[32])
 	app[o] = 0;
 	if (o == 0) return false;
 
+	/* key 只取本行：配对文件是 app= / key= / cert= 三行，
+	 * 原先把 "key=" 之后的整段（含下一行 cert=）都丢给解析器，
+	 * 密钥永远校验不过 → 配对等于白做。 */
 	k += 4;
 	while (*k == ' ' || *k == '\t') k++;
-	if (rc_key_from_text(k, key) != 32) {
-		blog(LOG_WARNING, "[remote-camera] apppair.txt 里的 key 不是 32 字节");
+	char kbuf[256];
+	size_t ko = 0;
+	while (*k && *k != '\n' && *k != '\r' && ko + 1 < sizeof kbuf) kbuf[ko++] = *k++;
+	while (ko > 0 && (kbuf[ko - 1] == ' ' || kbuf[ko - 1] == '\t')) ko--;
+	kbuf[ko] = 0;
+	if (ko == 0 || rc_key_from_text(kbuf, key) != 32) {
+		blog(LOG_WARNING, "[remote-camera] apppair.txt 里的 key 不是 32 字节（读到的 key 长度 %d）",
+		     (int)ko);
 		return false;
 	}
 	blog(LOG_INFO, "[remote-camera] 已加载配对身份：%s", app);
