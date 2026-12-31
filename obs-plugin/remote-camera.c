@@ -2825,6 +2825,12 @@ static void rc_audio_push(struct rc_data *ctx, uint8_t *p, int bytes)
 		rc_aud_tick_ns = now;
 	if (now - rc_aud_tick_ns >= 1000000000ULL) {
 		rc_aud_tick_ns = now;
+		/* 每秒对一次表：按帧数算出的时间与真实时钟差过 500 ms 就重设基准。
+		   这样即使中途卡顿、丢帧，时间轴也不会慢慢漂到 OBS 的丢弃线之外。 */
+		uint64_t span = (uint64_t)(rc_aud_frames * 1000000000ULL / 48000ULL);
+		int64_t drift = (int64_t)(now - (rc_aud_base + span));
+		if (drift > 500000000LL || drift < -500000000LL)
+			rc_aud_base = (now > span) ? now - span : 0;
 		blog(LOG_INFO,
 		     "[remote-camera] 音频喂入：本秒 %d 块，累计 %.2f MB / %llu 帧，mixers=0x%x",
 		     rc_aud_psh, (double)rc_aud_bytes / 1048576.0,
@@ -2869,6 +2875,13 @@ static void *rc_audio_thread(void *param)
 			continue;
 		}
 		rc_track_audio(ctx, fd);
+		/* 新连接：音频时间戳从头对齐。
+		   这两个是全局静态量，跨重连不清零的话，App 重启造成的空档
+		   不会被补进时间轴，累计时间越落越后，OBS 输出端会把这些音频
+		   当作「过期」整块丢掉 —— 而监听那条路不校验时间戳，照样能听见，
+		   于是就成了「监听有声音、录制没声音」。 */
+		rc_aud_base = 0;
+		rc_aud_frames = 0;
 		if (tls && !rc_tls_attach(fd, host)) {
 			rc_untrack_audio(ctx, fd);
 			RC_CLOSE(fd);

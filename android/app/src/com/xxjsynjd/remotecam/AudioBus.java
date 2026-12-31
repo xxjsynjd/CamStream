@@ -571,7 +571,7 @@ public final class AudioBus {
         int total = 0;
         for (int s = 0; s < SRC_COUNT; s++) {
             if (!outOn[s] || muted[s]) continue;
-            int got = outRing[s].read(mixTmp, (need / CH), 0);
+            int got = outRing[s].readUpTo(mixTmp, (need / CH), 0);
             if (got <= 0) continue;
             total += got;
             int n = Math.min(got, need);
@@ -743,6 +743,32 @@ public final class AudioBus {
             for (int i = 0; i < need; i++) dst[i] = buf[(int) ((r + i) % buf.length)];
             r += need;
             return need;
+        }
+
+        /**
+         * 尽量读：能凑多少给多少，不像 read() 那样必须一次凑满整块。
+         * 推流那头是 50ms 一块（2400 帧），而手机解码是 10~20ms 一小段写进来，
+         * 用 read() 永远凑不满一块，于是每块都被判欠载、整块填静音 ——
+         * 表现就是推流速率正常了、电平却不动，录下来是 -91dB 的死静音。
+         */
+        synchronized int readUpTo(short[] dst, int frames, int delaySamples) {
+            int need = frames * CH;
+            delay = delaySamples;
+            if (fresh) {
+                r = w + delay;
+                fresh = false;
+            }
+            if (r < 0) r = Math.max(0, w - delay - need);
+            if (r > w) return 0;
+            int avail = (int) Math.min(need, w - r);
+            if (avail <= 0) {
+                r = Math.max(r, w - need);
+                if (r < 0) r = 0;
+                return 0;
+            }
+            for (int i = 0; i < avail; i++) dst[i] = buf[(int) ((r + i) % buf.length)];
+            r += avail;
+            return avail;
         }
 
         /**
