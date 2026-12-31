@@ -3330,6 +3330,8 @@ public class MainActivity extends Activity {
         runOnUiThread(new Runnable() {
             @Override public void run() {
                 hideBusyNow();
+                /* 等待框出来之前先把屏上的 Toast 撤掉，别让提示压在进度框上面 */
+                Toaster.killNow();
                 try {
                     android.app.ProgressDialog d = new android.app.ProgressDialog(MainActivity.this);
                     d.setMessage(msg);
@@ -3372,11 +3374,13 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         hideBusyNow();     /* 否则 Activity 走了、拖盘还在，会 window leaked */
+        Toaster.killNow(); /* 页面走了，别把提示留在别的界面顶上 */
         super.onDestroy();
     }
 
     /** 设置页「清理装过留下的安装包」：子线程删，前台圆圈进度 */
     private void doSweepPkgs() {
+        Toaster.kill();          /* 点了清理，先撤掉屏上还挂着的旧提示 */
         showBusy(L.t("cleanDeleting"));
         new Thread(new Runnable() {
             @Override public void run() {
@@ -3387,9 +3391,8 @@ public class MainActivity extends Activity {
                     hideBusy();
                     runOnUiThread(new Runnable() {
                         @Override public void run() {
-                            Toast.makeText(MainActivity.this,
-                                    String.format(L.t("cleanFailed"), String.valueOf(t)),
-                                    Toast.LENGTH_LONG).show();
+                            Toaster.show(MainActivity.this,
+                                    String.format(L.t("cleanFailed"), String.valueOf(t)), true);
                         }
                     });
                     return;
@@ -3398,9 +3401,8 @@ public class MainActivity extends Activity {
                 runOnUiThread(new Runnable() {
                     @Override public void run() {
                         String mb = String.format(java.util.Locale.US, "%.1f", r[1] / 1048576.0);
-                        Toast.makeText(MainActivity.this,
-                                L.t("cleanDone") + " " + r[0] + " 个 / " + mb + " MB",
-                                Toast.LENGTH_LONG).show();
+                        Toaster.show(MainActivity.this,
+                                L.t("cleanDone") + " " + r[0] + " 个 / " + mb + " MB", true);
                     }
                 });
             }
@@ -3409,6 +3411,7 @@ public class MainActivity extends Activity {
 
     /** 清理已安装过的 APK 残留：先扫、列清单确认、再删。扫描和删除都在子线程 */
     private void doCleanupApks() {
+        Toaster.kill();
         showBusy(L.t("cleanScanning"));
         new Thread(new Runnable() {
             @Override public void run() {
@@ -3431,7 +3434,7 @@ public class MainActivity extends Activity {
     /** 扫描结果：列清单给用户确认 */
     private void showCleanupList(final java.util.List<ApkCleanup.Item> items) {
         if (items.isEmpty()) {
-            Toast.makeText(this, L.t("cleanupApkNone"), Toast.LENGTH_SHORT).show();
+            Toaster.show(this, L.t("cleanupApkNone"));
             return;
         }
         long total = 0;
@@ -3464,6 +3467,7 @@ public class MainActivity extends Activity {
 
     /** 确认后真删：子线程逐个删，圆圈进度上顺手报「第几个/共几个」 */
     private void deleteApks(final java.util.List<ApkCleanup.Item> items) {
+        Toaster.kill();
         showBusy(L.t("cleanDeleting"));
         new Thread(new Runnable() {
             @Override public void run() {
@@ -3483,7 +3487,7 @@ public class MainActivity extends Activity {
                         String msg = r[2] > 0
                                 ? String.format(L.t("cleanupApkSome"), r[0], mb, r[2])
                                 : String.format(L.t("cleanupApkDone"), r[0], mb);
-                        Toast.makeText(MainActivity.this, msg, Toast.LENGTH_LONG).show();
+                        Toaster.show(MainActivity.this, msg, true);
                     }
                 });
             }

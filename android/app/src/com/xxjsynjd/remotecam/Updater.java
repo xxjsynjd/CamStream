@@ -119,7 +119,9 @@ public final class Updater {
     /** silent=true：启动时自动检查用，没新版/查不到都不打扰，只有真有新版才弹 */
     public static void check(final Activity act, final boolean silent) {
         final Handler ui = new Handler(Looper.getMainLooper());
-        if (!silent) Toast.makeText(act, L.t("checking"), Toast.LENGTH_SHORT).show();
+        /* 手动检查时先把屏上残留的旧提示撤掉，免得新旧两条叠在一起 */
+        if (!silent) Toaster.kill();
+        if (!silent) Toaster.show(act, L.t("checking"), false);
 
         new Thread(new Runnable() {
             public void run() {
@@ -219,16 +221,14 @@ public final class Updater {
                     public void run() {
                         if (fe != null || fb == null) {
                             if (!silent) {
-                                Toast.makeText(act, fe == null ? L.t("noRelease") : fe,
-                                        Toast.LENGTH_LONG).show();
+                                Toaster.show(act, fe == null ? L.t("noRelease") : fe, true);
                             }
                             return;
                         }
                         String cur = currentVersion(act);
                         if (cmp(cur, fb.tag) >= 0) {
                             if (!silent) {
-                                Toast.makeText(act, L.t("upToDatePrefix") + cur,
-                                        Toast.LENGTH_SHORT).show();
+                                Toaster.show(act, L.t("upToDatePrefix") + cur, false);
                             }
                             return;
                         }
@@ -549,8 +549,7 @@ public final class Updater {
                                 }
                             }
                             if (!own)
-                                Toast.makeText(act, L.t("mirrorFallback"),
-                                        Toast.LENGTH_LONG).show();
+                                Toaster.show(act, L.t("mirrorFallback"), true);
                             download(act, u[0], u[1]);
                         }
                     });
@@ -702,10 +701,10 @@ public final class Updater {
                 ui.post(new Runnable() {
                     public void run() {
                         if (canc) {
-                            Toast.makeText(act, L.t("cancel"), Toast.LENGTH_SHORT).show();
+                            Toaster.show(act, L.t("cancel"), false);
                         } else {
                             notifyFail(act, msg(fe));
-                            Toast.makeText(act, L.t("dlFailPrefix") + msg(fe), Toast.LENGTH_LONG).show();
+                            Toaster.show(act, L.t("dlFailPrefix") + msg(fe), true);
                         }
                     }
                 });
@@ -927,7 +926,7 @@ public final class Updater {
                 PENDING = apk;
                 addShzListener();
                 rikka.shizuku.Shizuku.requestPermission(REQ_SHZ);
-                Toast.makeText(act, L.t("shzNeedPerm"), Toast.LENGTH_LONG).show();
+                Toaster.show(act, L.t("shzNeedPerm"), true);
                 return true;
             }
             return shzInstall(act, apk);
@@ -962,7 +961,7 @@ public final class Updater {
                 PENDING = null;
                 DiagLog.log("Shizuku：等 binder 超时（装着呢，但服务没连上）");
                 if (f != null && f.exists()) {
-                    Toast.makeText(a, L.t("shzNoBinder"), Toast.LENGTH_LONG).show();
+                    Toaster.show(a, L.t("shzNoBinder"), true);
                     openInstaller(a, f);
                 }
             }
@@ -990,7 +989,7 @@ public final class Updater {
             return false;
         }
         ui.postDelayed(timeout, 6000);
-        Toast.makeText(act, L.t("shzConnecting"), Toast.LENGTH_SHORT).show();
+        Toaster.show(act, L.t("shzConnecting"), false);
         return true;
     }
 
@@ -1009,7 +1008,7 @@ public final class Updater {
                             if (grantResult == android.content.pm.PackageManager.PERMISSION_GRANTED) {
                                 install(a, f);
                             } else {
-                                Toast.makeText(a, L.t("shzDenied"), Toast.LENGTH_LONG).show();
+                                Toaster.show(a, L.t("shzDenied"), true);
                                 openInstaller(a, f);
                             }
                         }
@@ -1025,7 +1024,7 @@ public final class Updater {
      * 这样完全不碰 /sdcard，不需要任何存储权限（用公共 Download 是会写不进去的）。
      */
     private static boolean shzInstall(final Activity act, final File apk) {
-        Toast.makeText(act, L.t("shzInstalling"), Toast.LENGTH_SHORT).show();
+        Toaster.show(act, L.t("shzInstalling"), false);
         final Handler ui = new Handler(Looper.getMainLooper());
         final Activity a = act;
         new Thread(new Runnable() {
@@ -1083,9 +1082,9 @@ public final class Updater {
                 ui.post(new Runnable() {
                     public void run() {
                         if (ok) {
-                            Toast.makeText(a, L.t("shzDone"), Toast.LENGTH_LONG).show();
+                            Toaster.show(a, L.t("shzDone"), true);
                         } else {
-                            Toast.makeText(a, L.t("shzFail"), Toast.LENGTH_LONG).show();
+                            Toaster.show(a, L.t("shzFail"), true);
                             openInstaller(a, apk);
                         }
                     }
@@ -1119,7 +1118,7 @@ public final class Updater {
         if (android.os.Build.VERSION.SDK_INT >= 26
                 && !act.getPackageManager().canRequestPackageInstalls()) {
             PENDING = apk;
-            Toast.makeText(act, L.t("needInstallPerm"), Toast.LENGTH_LONG).show();
+            Toaster.show(act, L.t("needInstallPerm"), true);
             try {
                 act.startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                         Uri.parse("package:" + act.getPackageName())));
@@ -1140,7 +1139,7 @@ public final class Updater {
             i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
             act.startActivity(i);
         } catch (Exception e) {
-            Toast.makeText(act, L.t("dlFailPrefix") + msg(e), Toast.LENGTH_LONG).show();
+            Toaster.show(act, L.t("dlFailPrefix") + msg(e), true);
         }
     }
 
@@ -1151,8 +1150,7 @@ public final class Updater {
                 && !act.getPackageManager().canRequestPackageInstalls()) {
             File f = PENDING;
             PENDING = null;
-            Toast.makeText(act, String.format(L.t("installPermDenied"), f.getName()),
-                    Toast.LENGTH_LONG).show();
+            Toaster.show(act, String.format(L.t("installPermDenied"), f.getName()), true);
             return;
         }
         install(act, PENDING);
