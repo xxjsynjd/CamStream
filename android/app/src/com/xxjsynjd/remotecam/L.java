@@ -459,6 +459,10 @@ public final class L {
         M.put("termuxUpdateDone", new String[]{"已在 Termux 新会话里执行更新 —— 看到 CAMCTL_OK 就是成功","Update started in a new Termux session — CAMCTL_OK means it worked",null,null,null,null,null,null});
         M.put("cleanPkgs", new String[]{"清理装过留下的安装包","Clean up leftover installers",null,null,null,null,null,null});
         M.put("cleanDone", new String[]{"已清理安装包","Installers cleaned",null,null,null,null,null,null});
+        M.put("cleanScanning", new String[]{"正在扫描安装包","Scanning for installers",null,null,null,null,null,null});
+        M.put("cleanDeleting", new String[]{"正在删除安装包","Deleting installers",null,null,null,null,null,null});
+        M.put("cleanDeletingN", new String[]{"正在删除安装包 %1$d/%2$d","Deleting installers %1$d/%2$d",null,null,null,null,null,null});
+        M.put("cleanFailed", new String[]{"清理没做完：%1$s","Cleanup did not finish: %1$s",null,null,null,null,null,null});
         M.put("termuxSetupDone", new String[]{"已在 Termux 新会话里初始化 —— 看到 ENV_DONE 就是成功","Init started in a new Termux session — ENV_DONE means it worked",null,null,null,null,null,null});
         M.put("termuxFailed", new String[]{"操作没成功","Operation failed",null,null,null,null,null,null});
         M.put("termuxNeedTermux", new String[]{"没检测到 Termux：adb 安装命令已复制到剪贴板，同时打开官方下载页","Termux not found: the adb install command is on the clipboard and the official download page is opening",null,null,null,null,null,null});

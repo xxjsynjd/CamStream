@@ -95,16 +95,31 @@ public final class ApkCleanup {
         }
     }
 
+    /** 进度回调：删每一条就报一次（在调用线程回调，UI 自己转主线程） */
+    public interface Prog {
+        void on(int done, int total);
+    }
+
     /** 删掉 scan() 给出的那些，返回 {删掉的个数, 释放字节, 没删掉的个数} */
     public static long[] delete(List<Item> items) {
+        return delete(items, null);
+    }
+
+    /** 同上，顺便按条回报进度。调用方负责放到子线程跑，别在主线程做文件 IO */
+    public static long[] delete(List<Item> items, Prog p) {
         long n = 0, bytes = 0, fail = 0;
-        for (Item it : items) {
+        int total = items == null ? 0 : items.size();
+        for (int i = 0; i < total; i++) {
+            Item it = items.get(i);
             try {
                 long len = it.file.length();
                 if (it.file.delete()) { n++; bytes += len; }
                 else fail++;
             } catch (Throwable t) {
                 fail++;
+            }
+            if (p != null) {
+                try { p.on(i + 1, total); } catch (Throwable ignored) {}
             }
         }
         return new long[]{n, bytes, fail};

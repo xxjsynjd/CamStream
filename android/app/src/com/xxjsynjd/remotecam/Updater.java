@@ -1074,13 +1074,16 @@ public final class Updater {
                 final int fc = code;
                 final boolean ok = fc == 0 && (out.length() == 0 || out.contains("Success")
                         || out.contains("CAMSTREAM_INSTALL_OK"));
+                if (ok) {
+                    /* 装完就把下载的包删掉，别每次更新都在存储里留一份。
+                       这一句留在当前子线程，不塞进 ui.post —— 文件删除不占主线程 */
+                    try { if (apk.delete()) DiagLog.log("更新包已删除：" + apk.getName()); }
+                    catch (Throwable ignored) { }
+                }
                 ui.post(new Runnable() {
                     public void run() {
                         if (ok) {
                             Toast.makeText(a, L.t("shzDone"), Toast.LENGTH_LONG).show();
-                            /* 装完就把下载的包删掉，别每次更新都在存储里留一份 */
-                            try { if (apk.delete()) DiagLog.log("更新包已删除：" + apk.getName()); }
-                            catch (Throwable ignored) { }
                         } else {
                             Toast.makeText(a, L.t("shzFail"), Toast.LENGTH_LONG).show();
                             openInstaller(a, apk);

@@ -944,10 +944,9 @@ public class MainActivity extends Activity {
         cleanBtn.setText(L.t("cleanPkgs"));
         cleanBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
-                final long[] r = PkgClean.sweep(MainActivity.this);
-                String mb = String.format(java.util.Locale.US, "%.1f", r[1] / 1048576.0);
-                Toast.makeText(MainActivity.this,
-                        L.t("cleanDone") + " " + r[0] + " 个 / " + mb + " MB", Toast.LENGTH_LONG).show();
+                /* 删文件是纯 IO：一次能刷几十个包，同步跑在主线程会让界面卡住、还容易被判 ANR。
+                   所以挪到子线程，前台只留一个圆圈进度框 */
+                doSweepPkgs();
             }
         });
         root.addView(cleanBtn);
@@ -3324,9 +3323,113 @@ public class MainActivity extends Activity {
         then.run();
     }
 
-    /** 清理已安装过的 APK 残留：先扫、列清单确认、再删 */
+    /** 圆圈式等待框：耗时 IO 期间占住界面，别让主线程干这些活 */
+    private android.app.ProgressDialog busyDlg;
+
+    private void showBusy(final String msg) {
+        runOnUiThread(new Runnable() {
+            @Override public void run() {
+                hideBusyNow();
+                try {
+                    android.app.ProgressDialog d = new android.app.ProgressDialog(MainActivity.this);
+                    d.setMessage(msg);
+                    d.setIndeterminate(true);
+                    d.setProgressStyle(android.app.ProgressDialog.STYLE_SPINNER);
+                    d.setCancelable(false);
+                    d.setCanceledOnTouchOutside(false);
+                    d.show();
+                    busyDlg = d;
+                } catch (Throwable t) {
+                    DiagLog.log("等待框打不开：" + t);
+                }
+            }
+        });
+    }
+
+    private void setBusy(final String msg) {
+        runOnUiThread(new Runnable() {
+            @Override public void run() {
+                if (busyDlg == null) return;
+                try { busyDlg.setMessage(msg); } catch (Throwable ignored) {}
+            }
+        });
+    }
+
+    /** 收起等待框；子线程也可以直接调（内部转主线程） */
+    private void hideBusy() {
+        runOnUiThread(new Runnable() {
+            @Override public void run() { hideBusyNow(); }
+        });
+    }
+
+    private void hideBusyNow() {
+        if (busyDlg != null) {
+            try { if (busyDlg.isShowing()) busyDlg.dismiss(); } catch (Throwable ignored) {}
+            busyDlg = null;
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        hideBusyNow();     /* 否则 Activity 走了、拖盘还在，会 window leaked */
+        super.onDestroy();
+    }
+
+    /** 设置页「清理装过留下的安装包」：子线程删，前台圆圈进度 */
+    private void doSweepPkgs() {
+        showBusy(L.t("cleanDeleting"));
+        new Thread(new Runnable() {
+            @Override public void run() {
+                final long[] r;
+                try {
+                    r = PkgClean.sweep(MainActivity.this);
+                } catch (Throwable t) {
+                    hideBusy();
+                    runOnUiThread(new Runnable() {
+                        @Override public void run() {
+                            Toast.makeText(MainActivity.this,
+                                    String.format(L.t("cleanFailed"), String.valueOf(t)),
+                                    Toast.LENGTH_LONG).show();
+                        }
+                    });
+                    return;
+                }
+                hideBusy();
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        String mb = String.format(java.util.Locale.US, "%.1f", r[1] / 1048576.0);
+                        Toast.makeText(MainActivity.this,
+                                L.t("cleanDone") + " " + r[0] + " 个 / " + mb + " MB",
+                                Toast.LENGTH_LONG).show();
+                    }
+                });
+            }
+        }, "pkg-clean").start();
+    }
+
+    /** 清理已安装过的 APK 残留：先扫、列清单确认、再删。扫描和删除都在子线程 */
     private void doCleanupApks() {
-        final java.util.List<ApkCleanup.Item> items = ApkCleanup.scan(this);
+        showBusy(L.t("cleanScanning"));
+        new Thread(new Runnable() {
+            @Override public void run() {
+                final java.util.List<ApkCleanup.Item> items;
+                try {
+                    items = ApkCleanup.scan(MainActivity.this);
+                } catch (Throwable t) {
+                    hideBusy();
+                    DiagLog.log("清理安装包：扫描失败 " + t);
+                    return;
+                }
+                hideBusy();
+                runOnUiThread(new Runnable() {
+                    @Override public void run() { showCleanupList(items); }
+                });
+            }
+        }, "apk-scan").start();
+    }
+
+    /** 扫描结果：列清单给用户确认 */
+    private void showCleanupList(final java.util.List<ApkCleanup.Item> items) {
         if (items.isEmpty()) {
             Toast.makeText(this, L.t("cleanupApkNone"), Toast.LENGTH_SHORT).show();
             return;
@@ -3352,25 +3455,39 @@ public class MainActivity extends Activity {
                 .setMessage(String.format(L.t("cleanupApkAsk"), items.size(), size, list))
                 .setPositiveButton(L.t("ok"), new android.content.DialogInterface.OnClickListener() {
                     @Override public void onClick(android.content.DialogInterface d, int w) {
-                        new Thread(new Runnable() {
-                            @Override public void run() {
-                                final long[] r = ApkCleanup.delete(items);
-                                DiagLog.log("清理安装包：删除 " + r[0] + " 个，释放 " + r[1] + " 字节，失败 " + r[2]);
-                                runOnUiThread(new Runnable() {
-                                    @Override public void run() {
-                                        String mb = String.format(java.util.Locale.US, "%.1f MB", r[1] / 1048576.0);
-                                        String msg = r[2] > 0
-                                                ? String.format(L.t("cleanupApkSome"), r[0], mb, r[2])
-                                                : String.format(L.t("cleanupApkDone"), r[0], mb);
-                                        Toast.makeText(MainActivity.this, msg, Toast.LENGTH_LONG).show();
-                                    }
-                                });
-                            }
-                        }, "apk-clean").start();
+                        deleteApks(items);
                     }
                 })
                 .setNegativeButton(L.t("cancel"), null)
                 .show();
+    }
+
+    /** 确认后真删：子线程逐个删，圆圈进度上顺手报「第几个/共几个」 */
+    private void deleteApks(final java.util.List<ApkCleanup.Item> items) {
+        showBusy(L.t("cleanDeleting"));
+        new Thread(new Runnable() {
+            @Override public void run() {
+                final long[] r = ApkCleanup.delete(items, new ApkCleanup.Prog() {
+                    @Override public void on(int done, int total) {
+                        /* 每删 5 个刷一次就够，免得刷得比删得还忙 */
+                        if (done == total || done % 5 == 0) {
+                            setBusy(String.format(L.t("cleanDeletingN"), done, total));
+                        }
+                    }
+                });
+                DiagLog.log("清理安装包：删除 " + r[0] + " 个，释放 " + r[1] + " 字节，失败 " + r[2]);
+                hideBusy();
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        String mb = String.format(java.util.Locale.US, "%.1f MB", r[1] / 1048576.0);
+                        String msg = r[2] > 0
+                                ? String.format(L.t("cleanupApkSome"), r[0], mb, r[2])
+                                : String.format(L.t("cleanupApkDone"), r[0], mb);
+                        Toast.makeText(MainActivity.this, msg, Toast.LENGTH_LONG).show();
+                    }
+                });
+            }
+        }, "apk-clean").start();
     }
 
     private void copyText(String s) {
@@ -3498,7 +3615,10 @@ public class MainActivity extends Activity {
             TermuxInstall.ensure(this, new TermuxInstall.Cb() {
                 @Override public void done(final boolean ok, final String how) {
                     if (!ok) return;
-                    PkgClean.sweepTermux(MainActivity.this);
+                    /* 装完收 Termux 安装包：纯文件 IO，放后台，回调线程不一定是子线程 */
+                    new Thread(new Runnable() {
+                        @Override public void run() { PkgClean.sweepTermux(MainActivity.this); }
+                    }, "termux-pkg-clean").start();
                     runOnUiThread(new Runnable() {
                         @Override public void run() {
                             Toast.makeText(MainActivity.this, L.t("termuxWorking"), Toast.LENGTH_SHORT).show();
