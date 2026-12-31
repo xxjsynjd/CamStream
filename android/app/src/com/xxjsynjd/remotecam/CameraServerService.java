@@ -426,6 +426,8 @@ public class CameraServerService extends Service implements HttpServer.Host {
        等场景合成器（重新）启动后由它认领，避免被"场景第一个媒体源"覆盖掉 */
     private volatile String pendingSolo = null;
     private volatile long lastSceneAt;
+    /** 单信号取不到帧时的日志限流（5 秒一条，别把日志刷爆） */
+    private volatile long lastSoloMissAt;
 
     private void startCamera() {
         if ("dvd".equals(cfg.source())) { stopSceneMixer(); stopCamerasQuiet(); startDvd(); return; }
@@ -856,6 +858,13 @@ public class CameraServerService extends Service implements HttpServer.Host {
         if ("scene".equals(cfg.source()) && "single".equals(cfg.multiMode())) {
             byte[] one = sceneSourceFrame(soloDefault);
             if (one != null) return one;
+            /* 这一路这会儿没帧：回落整场景/上一帧，画面看着像「切了没反应」。
+               日志里说清楚是哪一路缺帧，别让人猜。5 秒一条，别刷屏。 */
+            long now = System.currentTimeMillis();
+            if (now - lastSoloMissAt > 5000) {
+                lastSoloMissAt = now;
+                DiagLog.log("单信号（" + soloDefault + "）暂时没有画面，先回落整场景输出");
+            }
         }
         if (frozen) {
             byte[] f = frozenFrame;
@@ -1021,28 +1030,30 @@ public class CameraServerService extends Service implements HttpServer.Host {
         /* 正在播放的那几路视频源，直接当成"设备"追加到下拉里：
            插件和网页在设备列表里就能看到它们，选哪一路就只看哪一路 */
         try {
-            java.util.List<String> live = null;
+            java.util.ArrayList<String> live = new java.util.ArrayList<String>();
             SceneMixer mx = mixer;
-            if (mx != null) live = mx.liveInsts(4000);
-            if (live == null || live.isEmpty()) {
-                /* 合成器还没跑（或那几路暂时没出帧）也要把场景里的轨道列出来，
-                   否则插件里永远选不到"我现在要看哪一路"——那正是这次要修的体验 */
-                java.util.ArrayList<String> fromScene = new java.util.ArrayList<String>();
-                try {
-                    PlaylistStore ps = PlaylistStore.get(this);
-                    PlaylistStore.Set st = ps.get(ps.currentName());
-                    if (st != null && st.scene() != null) {
-                        for (String one : st.scene().sources) {
-                            if (PlaylistStore.isMedia(one)) fromScene.add(one);
-                        }
-                    }
-                } catch (Throwable ignored) { }
-                if (!fromScene.isEmpty()) live = fromScene;
+            /* 第一档：场景合成器里排着的每一路，不看此刻有没有帧 */
+            if (mx != null) {
+                for (String one : mx.srcInsts()) {
+                    if (one != null && one.length() > 0 && !live.contains(one)) live.add(one);
+                }
             }
-            if (live == null || live.isEmpty()) {
-                if (latest == null) return base;      /* 一路都没在出帧，就别列 */
-                live = new java.util.ArrayList<String>();
-                live.add("cam");                       /* 单路输出：当前这一路就是"摄像头/当前画面" */
+            /* 第二档：合成器还没跑（当前输出是摄像头/APP/DVD），就从「所有列表、
+               所有场景」里找排过的源——原来只读 currentName() 的当前场景，
+               列表名或场景一对不上，下拉里就只剩前后摄，用户就切不到视频那一路 */
+            if (live.isEmpty()) {
+                try {
+                    java.util.List<String> all = PlaylistStore.get(this).allMediaInsts();
+                    if (all != null) for (String one : all) if (!live.contains(one)) live.add(one);
+                } catch (Throwable ignored) { }
+            }
+            /* 第三档：正在出帧的（含摄像头这一路）补在后面 */
+            if (mx != null) {
+                for (String one : mx.liveInsts(4000)) if (!live.contains(one)) live.add(one);
+            }
+            if (live.isEmpty()) {
+                if (latest == null) return base;      /* 一路都没有，就别列 */
+                live.add("cam");                      /* 单路输出：当前这一路就是"摄像头/当前画面" */
             }
             org.json.JSONArray all = new org.json.JSONArray(base);
             for (String inst : live) {
@@ -1484,12 +1495,15 @@ public class CameraServerService extends Service implements HttpServer.Host {
                     cfg.setMultiMode("single");
                     DiagLog.log("多视频源输出自动切到「单信号」，否则整场景合成会盖住这一路");
                 }
-                if (!"scene".equals(cfg.source())) {
+                if (!"scene".equals(cfg.source()) || mixer == null) {
                     /* 想让某一轨单独出画面，必须先把场景合成器拉起来；
-                       pendingSolo 保证重启后仍是你点的那一路，而不是场景第一路 */
+                       pendingSolo 保证重启后仍是你点的那一路，而不是场景第一路。
+                       mixer 为 null 时哪怕 source 已经是 scene（起播失败、被系统
+                       回收过一次）也要再拉一次，否则这一次选择等于白选。 */
                     cfg.setSource("scene");
                     needRestartCam = true;
-                    DiagLog.log("视频源切到场景合成，只为出这一路：" + inst);
+                    DiagLog.log("视频源切到场景合成，只为出这一路：" + inst
+                            + (mixer == null ? "（合成器没在跑，这次一并拉起）" : ""));
                 }
             }
         } else if (cam != null && !cam.isEmpty()) {

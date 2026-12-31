@@ -116,6 +116,18 @@ public class SceneMixer {
         return out;
     }
 
+    /** 场景里排着的每一路源（不看此刻有没有帧）。
+     *  设备下拉要用这个：某一路暂时没出帧（刚起播、卡了一下）不该从下拉里消失，
+     *  否则用户想切过去都切不到，只能看到前后摄。 */
+    public java.util.List<String> srcInsts() {
+        java.util.ArrayList<String> out = new java.util.ArrayList<String>();
+        for (Layer ly : layers) {
+            if (ly.inst != null && ly.inst.length() > 0 && !out.contains(ly.inst))
+                out.add(ly.inst);
+        }
+        return out;
+    }
+
     /** 单信号：直接把这路源的原始帧给出去（不重编码、不套场景布局）。cam = 摄像头 */
     public byte[] sourceFrame(String inst) {
         if (inst == null || inst.length() == 0) return null;

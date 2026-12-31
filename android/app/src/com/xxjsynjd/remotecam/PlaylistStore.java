@@ -596,6 +596,26 @@ public final class PlaylistStore {
         return "player";
     }
 
+    /**
+     * 所有列表、所有场景里排过的视频源实例（去重，按出现顺序）。
+     * 给 OBS 插件 / 网页的设备下拉用：不依赖「当前列表名对不对、当前场景是哪
+     * 一个、这一路此刻有没有在出帧」——只要场景里排过它，用户就该能在下拉里
+     * 选到它。之前只读 currentName() 的当前场景，一旦列表名或场景对不上，
+     * 下拉里就只剩前后摄，表现成「切视频画面切不了、只有摄像头能切」。
+     */
+    public synchronized List<String> allMediaInsts() {
+        load();
+        List<String> out = new ArrayList<String>();
+        for (Set st : sets) {
+            for (Scene sc : st.scenes) {
+                for (String id : sc.sources) {
+                    if (isMedia(id) && !out.contains(id)) out.add(id);
+                }
+            }
+        }
+        return out;
+    }
+
     /** 往指定场景的播放列表尾部追加：返回真正加进去的条数（已存在的算重复，看 allowDup） */
     public synchronized int appendTracks(String col, String scene, List<String> paths,
                                         boolean allowDup) {
