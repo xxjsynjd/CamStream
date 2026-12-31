@@ -36,7 +36,7 @@
 
 #include "page_html.h"   /* unsigned char page_html[]; unsigned int page_html_len; */
 
-#define VERSION "1.7.167"
+#define VERSION "1.7.168"
 
 static int g_app_port = 12569;
 /* 本机 camctl 要连的那台设备：默认本机回环，可用 config --local 指到另一台手机/平板 */
@@ -3743,6 +3743,7 @@ static const char *CMD_HELP =
 "  plugin update --fetch       拉源码 → 编译 → 安装\n"
 "  obs status|start|stop|restart  OBS 进程控制\n"
 "  doctor                      环境体检\n"
+"  clean-package [-n] [-a -y]  清理装过留下的安装包（只认自己下的；-n 只看不删）\n"
 "  web [-p 12570]              起网页控制端（只监听 127.0.0.1）\n"
 "\n"
 "  全局：camctl -P 12569 status   指定服务端端口\n";
@@ -3804,7 +3805,7 @@ static int run_cmd(int argc, char **argv);
 static const char *ALLOW[] = {
 	"status", "config", "pair", "passwd", "password", "reset", "network", "net", "remote", "log", "snap", "url", "update-app", "plugin", "obs", "fingerpoint", "trust", "webpass", "loginpass", "wpass", "ident", "device", "devname",
 	"startservice", "stopservice", "restartservice",
-	"doctor", "help", "?", "-h", "--help",
+	"doctor", "clean-package", "cleanpkg", "help", "?", "-h", "--help",
 	"scene", "add", "cwd", "cd", "ls", "gnu", NULL
 };
 
@@ -4824,6 +4825,144 @@ static int cmd_player(int argc, char **argv)
 	return dead ? 1 : 0;
 }
 
+/* ------------------------------------------------------------------ 清理安装包 */
+/* 与 APP 里「清理装过留下的安装包」同一口径：只认自己下过的东西，按文件名严格匹配，
+ * 用户自己放进来的包一个都不碰。纯本地文件操作，不需要服务在跑、不需要口令。 */
+
+static int pkg_endswith(const char *s, const char *suf)
+{
+	size_t a = strlen(s), b = strlen(suf);
+	return a >= b && strcmp(s + a - b, suf) == 0;
+}
+
+static int pkg_is_ours(const char *n)
+{
+	if (!n) return 0;
+	if (!strncmp(n, "CameraStreamingService", 22)
+	    && (pkg_endswith(n, ".apk") || pkg_endswith(n, ".apk.part")))
+		return 1;
+	if (!strncmp(n, "termux-app_", 11) && pkg_endswith(n, ".apk"))
+		return 1;
+	if (!strncmp(n, "LanCast-", 8)
+	    && (pkg_endswith(n, ".apk") || pkg_endswith(n, ".apk.part")))
+		return 1;
+	if (!strcmp(n, "camctl-aarch64.new") || !strcmp(n, "camctl-aarch64.new.part"))
+		return 1;
+	return 0;
+}
+
+struct pkgcl_st {
+	int dry, all, yes;
+	int hits, gone, fail;
+	unsigned long long bytes;
+};
+
+static void pkgcl_walk(const char *dir, int depth, int maxd, struct pkgcl_st *st)
+{
+	DIR *d = opendir(dir);
+	if (!d) return;
+	struct dirent *e;
+	char p[512];
+	while ((e = readdir(d)) != NULL) {
+		if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+		snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
+		struct stat sb;
+		if (lstat(p, &sb) != 0) continue;
+		if (S_ISDIR(sb.st_mode)) {
+			if (depth < maxd) pkgcl_walk(p, depth + 1, maxd, st);
+			continue;
+		}
+		if (!S_ISREG(sb.st_mode) || sb.st_size <= 0) continue;
+		int ours = pkg_is_ours(e->d_name);
+		if (!ours && !(st->all && pkg_endswith(e->d_name, ".apk"))) continue;
+		if (!ours && !st->yes) {
+			of("  %s %-44s %.1f MB\n", WNC("先不动"),
+			   e->d_name, sb.st_size / 1048576.0);
+			continue;
+		}
+		st->hits++;
+		if (st->dry) {
+			of("  %s %-44s %.1f MB\n", DMC("可删"), e->d_name, sb.st_size / 1048576.0);
+			st->bytes += (unsigned long long) sb.st_size;
+			continue;
+		}
+		if (unlink(p) == 0) {
+			st->gone++;
+			st->bytes += (unsigned long long) sb.st_size;
+			of("  %s %-44s %.1f MB\n", OKC("已删"), e->d_name, sb.st_size / 1048576.0);
+		} else {
+			st->fail++;
+			of("  %s %-44s %s\n", ERC("删不掉"), e->d_name, strerror(errno));
+		}
+	}
+	closedir(d);
+}
+
+static int cmd_clean_package(int argc, char **argv)
+{
+	struct pkgcl_st st;
+	memset(&st, 0, sizeof st);
+	for (int i = 1; i < argc; i++) {
+		const char *a = argv[i];
+		if (!strcmp(a, "-n") || !strcmp(a, "--dry") || !strcmp(a, "--dry-run"))
+			st.dry = 1;
+		else if (!strcmp(a, "-a") || !strcmp(a, "--all"))
+			st.all = 1;
+		else if (!strcmp(a, "-y") || !strcmp(a, "--yes"))
+			st.yes = 1;
+		else if (!strcmp(a, "-h") || !strcmp(a, "--help")) {
+			of("用法：camctl clean-package [-n] [-a [-y]]\n"
+			   "  不带参数  删掉自己下过的安装包残留\n"
+			   "            CameraStreamingService-*.apk / termux-app_*.apk / LanCast-*.apk / camctl-aarch64.new\n"
+			   "  -n        只看会删哪些，不动手\n"
+			   "  -a        连别的 .apk 一起看（不加 -y 只列不删，加了 -y 才删）\n"
+			   "  -y        确认 -a 模式真的删\n"
+			   "  扫这些地方：/sdcard/Download（含子目录 2 层）、/sdcard/CamStream、~/storage/downloads、~ 顶层\n");
+			return 0;
+		} else {
+			of("%s\n", ERC("用法：camctl clean-package [-n] [-a [-y]]"));
+			return 2;
+		}
+	}
+
+	char h1[512] = "", h2[512] = "";
+	const char *hm = home_dir();
+	if (hm && *hm) {
+		snprintf(h1, sizeof h1, "%s", hm);
+		snprintf(h2, sizeof h2, "%s/storage/downloads", hm);
+	}
+
+	const char *dirs[4];
+	int maxd[4];
+	int nd = 0;
+	dirs[nd] = "/sdcard/Download";   maxd[nd++] = 2;
+	dirs[nd] = "/sdcard/CamStream";  maxd[nd++] = 1;
+	if (h2[0] && file_exists(h2)) { dirs[nd] = h2; maxd[nd++] = 1; }
+	if (h1[0]) { dirs[nd] = h1; maxd[nd++] = 0; }
+
+	of("%s\n", DMC(st.dry ? "只列不删（-n）：" : "开始清理安装包"));
+	for (int i = 0; i < nd; i++) pkgcl_walk(dirs[i], 0, maxd[i], &st);
+
+	double mb = st.bytes / 1048576.0;
+	if (!st.hits && !st.fail) {
+		if (st.all && !st.yes)
+			of("%s\n", WNC("上面那些要加 -y 才会删"));
+		else
+			of("%s\n", OKC("没有可清理的安装包"));
+		return 0;
+	}
+	if (st.dry)
+		of("%s %d 个，共 %.1f MB —— 去掉 -n 才真删\n", OKC("可清："), st.hits, mb);
+	else
+		of("%s %d 个，释放 %.1f MB\n", OKC("已清理"), st.gone, mb);
+	if (st.fail) {
+		of("%s%d 个删不掉（在别的应用沙盒里，或存储权限没给）\n",
+		   WNC("注意："), st.fail);
+		return 1;
+	}
+	return 0;
+}
+
 /* ------------------------------------------------------------------ 分发 */
 static int run_cmd(int argc, char **argv)
 {
@@ -4847,6 +4986,8 @@ static int run_cmd(int argc, char **argv)
 	if (!strcmp(c, "plugin")) return cmd_plugin(argc, argv);
 	if (!strcmp(c, "obs")) return cmd_obs(argc, argv);
 	if (!strcmp(c, "doctor")) return cmd_doctor(argc, argv);
+	if (!strcmp(c, "clean-package") || !strcmp(c, "cleanpkg") || !strcmp(c, "clean"))
+		return cmd_clean_package(argc, argv);
 	if (!strcmp(c, "binlist")) return cmd_binlist(argc, argv);
 	if (!strcmp(c, "freeze")) return cmd_ctl("freeze", NULL);
 	if (!strcmp(c, "unfreeze")) return cmd_ctl("unfreeze", NULL);
