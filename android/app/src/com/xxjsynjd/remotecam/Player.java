@@ -562,18 +562,24 @@ public class Player {
         final int frames = Pcm.RATE / 20;                  /* 50 ms 一块 */
         short[] buf = new short[frames * Pcm.CH];
         boolean started = false;
+        /* 一块音频对应的真实时长。没有它，没样本时只能毫秒级空转补静音，
+         * 一秒能灌进几百倍的静音块，OBS 侧缓冲被冲爆 → 电平表在跳、耳朵没声音 */
+        final long blockNs = 1_000_000_000L * frames / Math.max(1, outRate);
+        long due = System.nanoTime();
         while (true) {
             Pcm ext = extPcm;
             if (ext != null) {
                 short[] chunk = ext.take(frames, 120);
                 if (chunk == null) {
                     if (ext.eof()) { sleepQuiet(60); continue; }
+                    sleepQuiet(1);
                     continue;
                 }
                 if (!bus.shapeOut(AudioBus.PLAYER, chunk, chunk.length))
                     java.util.Arrays.fill(chunk, (short) 0);
                 short[] conv = cv.convert(chunk, chunk.length);
                 if (conv != null && conv.length > 0 && !writePcm(out, conv)) return;
+                due = pace(due, blockNs);
                 started = true;
                 continue;
             }
@@ -589,8 +595,23 @@ public class Player {
             }
             short[] conv2 = cv.convert(buf, buf.length);
             if (conv2 != null && conv2.length > 0 && !writePcm(out, conv2)) return;
+            due = pace(due, blockNs);
             started = true;
         }
+    }
+
+    /**
+     * 按 50 ms 一格的实时节奏走。
+     * 落后超过 4 格（对端刚连上、或客户端卡过）就重新对齐，
+     * 宁可慢一格也不要追帧狂灌——追帧就是把 OBS 的音频缓冲冲爆。
+     */
+    private static long pace(long due, long blockNs) {
+        due += blockNs;
+        long now = System.nanoTime();
+        if (due < now - blockNs * 4) due = now;
+        long wait = due - System.nanoTime();
+        if (wait > 1_000_000L) sleepQuiet(wait / 1_000_000L);
+        return due;
     }
 
     /** DVD/视频文件夹播放时挂进来的外部音轨，优先直通 */
