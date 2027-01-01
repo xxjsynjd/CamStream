@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="20dp" android:height="20dp"
+    android:viewportWidth="16" android:viewportHeight="16">
+    <!-- 从头开始：竖条 + 两个左指三角（比「上一曲」多一个三角，一眼分得开） -->
+    <path android:fillColor="#FEFEFE" android:strokeColor="#FEFEFE"
+        android:strokeWidth="1.6" android:strokeLineJoin="round"
+        android:strokeLineCap="round"
+        android:pathData="M3.8,3.8 L4.6,3.8 L4.6,12.2 L3.8,12.2 Z" />
+    <path android:fillColor="#FEFEFE" android:strokeColor="#FEFEFE"
+        android:strokeWidth="1.6" android:strokeLineJoin="round"
+        android:strokeLineCap="round"
+        android:pathData="M9.4,4.6 L5.8,8 L9.4,11.4 Z" />
+    <path android:fillColor="#FEFEFE" android:strokeColor="#FEFEFE"
+        android:strokeWidth="1.6" android:strokeLineJoin="round"
+        android:strokeLineCap="round"
+        android:pathData="M13.2,4.6 L9.6,8 L13.2,11.4 Z" />
+</vector>

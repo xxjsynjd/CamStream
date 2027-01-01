@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="20dp" android:height="20dp"
+    android:viewportWidth="16" android:viewportHeight="16">
+    <!-- 停止：圆角实心方块（同 OBS 停止键），描边取圆角 -->
+    <path android:fillColor="#FEFEFE" android:strokeColor="#FEFEFE"
+        android:strokeWidth="1.6" android:strokeLineJoin="round"
+        android:strokeLineCap="round"
+        android:pathData="M5.6,5.6 L10.4,5.6 L10.4,10.4 L5.6,10.4 Z" />
+</vector>

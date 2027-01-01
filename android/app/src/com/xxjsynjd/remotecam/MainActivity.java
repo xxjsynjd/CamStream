@@ -919,6 +919,52 @@ public class MainActivity extends Activity {
         plRow.addView(abBtn, new LinearLayout.LayoutParams(0, (int) (tdp * 44), 1f));
         root.addView(plRow);
 
+        /* 第二行：停止 / 从头。
+           「停止」是真停（释放解码器，回到未播放），跟「暂停」不是一回事——
+           暂停是为了待会儿接着听，停止是这首歌我不听了，得让位给下一件事。 */
+        LinearLayout plRow2 = new LinearLayout(this);
+        plRow2.setOrientation(LinearLayout.HORIZONTAL);
+
+        android.widget.ImageView stopBtn = libIconBtn(R.drawable.ic_obs_stop, L.t("stopPlay"),
+                new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        Player cp = cur();
+                        cp.stop();
+                        playerPlaying = false;
+                        playerHasTrack = false;
+                        seekHoldMs = -1;
+                        if (posBar != null) posBar.setProgress(0);
+                        applyPlayIcon();
+                        ticker.removeCallbacks(tick);
+                        ticker.post(tick);
+                    }
+                }, tdp);
+        plRow2.addView(stopBtn, new LinearLayout.LayoutParams(0, (int) (tdp * 44), 1f));
+
+        android.widget.ImageView restartBtn = libIconBtn(R.drawable.ic_obs_restart, L.t("restart"),
+                new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        Player cp = cur();
+                        if (cp.durMs() > 0 || cp.isPlayingNow()) {
+                            /* 有载入的曲目：跳回 0；要是刚才按了暂停，顺手续播 */
+                            cp.seek(0);
+                            seekHoldMs = 0;
+                            seekHoldAt = android.os.SystemClock.uptimeMillis();
+                            if (!cp.isPlayingNow()) cp.resume();
+                        } else {
+                            /* 已经停止过、解码器也放掉了：把当前这首重新起一遍 */
+                            cp.play(-1);
+                        }
+                        playerPlaying = true;
+                        playerHasTrack = true;
+                        applyPlayIcon();
+                        ticker.removeCallbacks(tick);
+                        ticker.post(tick);
+                    }
+                }, tdp);
+        plRow2.addView(restartBtn, new LinearLayout.LayoutParams(0, (int) (tdp * 44), 1f));
+        root.addView(plRow2);
+
         /* 顶部那根全局音量滑块已经拿掉了：音量现在归每个音源自己的推子（见 audioColumn），
            推子和「高级混音器」里那个增益滑块写的是同一个 AudioBus.gainDb，天然联动。
            播放器内核音量固定满档，音量只由 AudioBus 那一路增益决定，避免两个旋钮叠着调。 */

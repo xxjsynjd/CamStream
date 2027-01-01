@@ -232,6 +232,8 @@ public final class L {
         M.put("pause", new String[]{"暂停","Pause","Пауза","Pause","一時停止","Pause","Pausa","Pausar"});
         M.put("prev", new String[]{"上一曲","Previous","Предыдущий","Précédent","前の曲","Vorheriger","Anterior","Anterior"});
         M.put("next", new String[]{"下一曲","Next","Следующий","Suivant","次の曲","Nächster","Siguiente","Próxima"});
+        M.put("stopPlay", new String[]{"停止","Stop","Стоп","Arrêter","停止","Stopp","Detener","Parar"});
+        M.put("restart", new String[]{"从头","From start","С начала","Depuis le début","最初から","Von vorn","Desde el inicio","Do início"});
         M.put("volume", new String[]{"音量","Volume","Громкость","Volume","音量","Lautstärke","Volumen","Volume"});
         M.put("audioBus", new String[]{"音频（每路音源的输出 / 监听）","Audio (output / monitor per source)","Звук (выход / монитор для каждого источника)","Audio (sortie / écoute par source)","オーディオ（音源ごとの出力 / モニター）","Audio (Ausgabe / Monitor je Quelle)","Audio (salida / monitor por fuente)","Áudio (saída / monitor por fonte)"});
         M.put("srcMic", new String[]{"麦克风","Microphone","Микрофон","Microphone","マイク","Mikrofon","Micrófono","Microfone"});
