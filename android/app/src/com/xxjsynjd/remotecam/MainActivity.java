@@ -128,6 +128,17 @@ public class MainActivity extends Activity {
         L.setLang(cfg.lang());          /* 设置页里手动选过的语言，界面重建时套上 */
         DiagLog.init(this);
         DiagLog.log("界面打开 / ui open");
+        /* 界面被重建（切完设置页回来、系统回收内存）时，「当前编辑/控制的是哪一路」
+           得接着上次：字段默认值 "player" 在本场景里可能根本没挂，控制条就绑到一路
+           空实例上——时间 00:00 / 00:00、播放键 ▶，可声音在 player#2 上响；
+           这时点播放就是在另一路上从头另起一路。 */
+        try {
+            PlaylistStore psR = PlaylistStore.get(this);
+            String colR0 = psR.currentName();
+            String e0 = psR.editInst(colR0, psR.curSceneName(colR0));
+            if (e0 != null && e0.length() > 0) curInst = e0;
+            DiagLog.log("界面重建，编辑源恢复为：" + curInst);
+        } catch (Throwable ignored) { }
 
         /* 首次使用必须设配置口令：没有口令时同网段任何设备都能读能控（equals 无锁）。
            没过这一关就不建主界面，服务也不让它跑，从源头消掉「无口令态」 */
@@ -1396,6 +1407,15 @@ public class MainActivity extends Activity {
     private final Runnable tick = new Runnable() {
         @Override public void run() {
             try {
+                /* 控制条得对着真正在出声的那一路：切监听设备、重进设置页之后，
+                   编辑源可能落回另一路播放器，界面上就成了「00:00 / 00:00、播放键 ▶，
+                   可歌明明还在响」，这时点播放就会在另一路上从头另起一路 */
+                if (followPlayingSource()) postSyncViews();
+                /* 先看一眼「用户还想不想放」：切监听设备、重建 AudioTrack 之后
+                   解码链路可能有一下没接上，这里当场从原位置续回来，
+                   不让播放键退回 ▶、也不让进度条归零 */
+                Player gd = cur();
+                if (gd != null) gd.guard();
                 long pos = playerPos();
                 if (seekHoldMs >= 0) {
                     if (android.os.SystemClock.uptimeMillis() - seekHoldAt < 900)
@@ -1454,6 +1474,33 @@ public class MainActivity extends Activity {
     private Player cur() {
         Player p = playerFor(curInst);
         return p == null ? player : p;
+    }
+
+    /**
+     * 控制条跟随真正在出声的那一路。场景里能同时挂两路播放器（Media player、
+     * Media player 2），编辑源一旦落回没在放的那一路，界面就是
+     * 「时长 00:00、进度 0、播放键 ▶，可声音还在响」，再点播放就在另一路上从头另起一路。
+     * 只在当前这一路既没声也没进度时才跟，用户手动选定的那一路不抢。
+     */
+    private boolean followPlayingSource() {
+        Player now = cur();
+        if (now != null && (now.isPlayingNow() || now.posMs() > 0 || now.durMs() > 0)) return false;
+        PlaylistStore ps = PlaylistStore.get(this);
+        String col = ps.currentName();
+        String sce = ps.curSceneName(col);
+        String here = curInst == null ? "player" : curInst;
+        for (String id : ps.sourcesOf(col, sce)) {
+            if (!PlaylistStore.isMedia(id) || id.equals(here)) continue;
+            Player p;
+            try { p = Player.byBus(PlaylistStore.busOf(id)); } catch (Throwable t) { continue; }
+            if (p != null && p.isPlayingNow()) {
+                curInst = id;
+                try { ps.setEditInst(col, sce, id); } catch (Throwable ignored) { }
+                DiagLog.log("控制条跟到正在播的那一路：" + id + "（原 " + here + " 空着）");
+                return true;
+            }
+        }
+        return false;
     }
 
     private long playerPos() { Player p = cur(); return p == null ? 0 : p.posMs(); }
@@ -2575,35 +2622,53 @@ public class MainActivity extends Activity {
                     }
                 }));
 
-        /* 监听设备（OBS 的 Monitoring Device）：监听走哪个输出 */
-        final java.util.List<android.media.AudioDeviceInfo> outs = AudioDevs.outputs(this);
+        /* 监听设备（OBS 的 Monitoring Device）：监听走哪个输出。
+           这里把手机当前挂着的输出设备全列出来——内置扬声器/听筒、AUX 耳机、USB-C 声卡、
+           蓝牙耳机都算。前面加个类别标签只是方便认，不按类别过滤，插着几个就列几个。 */
+        java.util.List<android.media.AudioDeviceInfo> outs = AudioDevs.outputs(this);
         String[] monLabels = new String[outs.size() + 2];
         final String[] monVals = new String[outs.size() + 2];
+        int monN = outs.size();
         monLabels[0] = L.t("aDevOff");
         monVals[0] = AudioDevs.OFF;
         monLabels[1] = L.t("aDevDefault");
         monVals[1] = AudioDevs.DEFAULT;
-        for (int i = 0; i < outs.size(); i++) {
-            monLabels[i + 2] = AudioDevs.label(outs.get(i));
-            monVals[i + 2] = AudioDevs.token(outs.get(i));
+        for (int mi = 0; mi < outs.size(); mi++) {
+            android.media.AudioDeviceInfo d = outs.get(mi);
+            String tag = AudioDevs.shortTag(d.getType());
+            monLabels[mi + 2] = (tag.length() > 0 ? tag + " · " : "") + AudioDevs.label(d);
+            monVals[mi + 2] = AudioDevs.token(d);
         }
         String monCur = acfg.monDev().length() == 0 ? AudioDevs.OFF : acfg.monDev();
         box.addView(comboRow(L.t("aMonDev"), monLabels, devIndex(monVals, monCur),
                 new Combo.OnPick() {
                     @Override public void onPick(int i) {
                         new Config(MainActivity.this).setMonDev(monVals[i]);
-                        if (i == 0) {
-                            for (int sidx = 0; sidx < AudioBus.SRC_COUNT; sidx++) {
-                                AudioBus.get().setMonitor(sidx, false);
-                            }
-                            DiagLog.log("监听设备：已禁用（全部监听关闭）");
-                        } else {
-                            AudioBus.get().reloadMonitor();
-                            DiagLog.log("监听设备：" + monVals[i]);
-                        }
+                        /* 统一交给总线判断：选「已禁用」只停混音，各轨监听开关原样保留；
+                           选具体设备就按现有开关重建 AudioTrack。以前这里在「已禁用」时
+                           把每路监听硬清成 false，切回设备就全灭、再点播放还多出一路 */
+                        AudioBus.get().reloadMonitor();
+                        DiagLog.log("监听设备：" + monVals[i]);
+                        Toast.makeText(MainActivity.this,
+                                i == 0 ? L.t("monDevOffKept")
+                                       : L.t("monDevSwitched") + " " + monLabels[i],
+                                Toast.LENGTH_SHORT).show();
                         fillSettingsCat(4);
                     }
                 }));
+
+        if (monN == 0) {
+            TextView monNone = new TextView(this);
+            monNone.setText(L.t("monDevNone"));
+            monNone.setTextColor(Color.parseColor("#9AA0A6"));
+            monNone.setTextSize(12);
+            monNone.setLineSpacing(3, 1);
+            monNone.setPadding(0, 0, 0, (int) (dp * 4));
+            box.addView(monNone);
+        }
+
+        /* 音频设备是即插即用的：插上耳机、连上蓝牙后重进一次这一页就能看到新项，
+           所以那行提示直接写清楚，不用用户去猜为什么列表是空的 */
 
         TextView monHint = new TextView(this);
         monHint.setText(L.t("aMonHint"));
@@ -6673,7 +6738,12 @@ public class MainActivity extends Activity {
         /* 队列跟库里对不上（数量不等）：以库为准重灌，别让界面显示成 0 首或者少几首 */
         if (!stored.isEmpty() && p.count() != stored.size()) {
             long now = android.os.SystemClock.uptimeMillis();
-            if (now - plRebuildAt > 1500) {
+            /* 正在放的时候先不动队列：setQueue 会把解码链路拆掉，界面就成了
+               「歌还在响、控制条却 00:00 并暂停」。界面这一轮照样按库显示，队列等它停了再对 */
+            if (p.isPlayingNow()) {
+                DiagLog.log("列表与库不一致但正在播，队列先不动（库 " + stored.size()
+                        + " 首 / 队列 " + p.count() + " 首）");
+            } else if (now - plRebuildAt > 1500) {
                 plRebuildAt = now;
                 java.util.List<java.io.File> all = new java.util.ArrayList<java.io.File>();
                 for (String s : stored) all.add(new java.io.File(s));

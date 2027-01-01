@@ -166,7 +166,8 @@ public final class AudioBus {
         save(src);
         if (on) {
             monRing[src].clear();   /* 别把刚开之前攒的旧音频倒出来 */
-            startMonitor();
+            /* 设备选了「已禁用」时只记开关、不起混音，免得白占一根 AudioTrack */
+            if (!monDisabled()) startMonitor();
         } else if (!anyMonitorOn()) {
             stopMonitor();
         }
@@ -473,6 +474,10 @@ public final class AudioBus {
 
     private synchronized void startMonitor() {
         if (track != null) return;
+        /* 监听设备选的是「已禁用」：不出声，也就不占 AudioTrack 和混音线程。
+           各轨的监听开关照样留着，换回具体设备时 reloadMonitor 一下就能出声，
+           别把「设备没选」当成「把每路的监听都关掉」 */
+        if (monDisabled()) return;
         try {
             int min = AudioTrack.getMinBufferSize(RATE,
                     AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT);
@@ -502,6 +507,10 @@ public final class AudioBus {
                 DiagLog.log("监听：指定输出设备失败 " + t);
             }
             track.play();
+            /* 混音线程只认它启动时拿到的这一根 AudioTrack：切监听设备会先 stop 再 start，
+               若线程每轮都去读字段，旧线程可能在新 track 建好之后把它捡走，
+               变成两条线程往同一根 track 里写——听感就是「同一个轨道上又起了一路」 */
+            final AudioTrack myTrack = track;
             mixRun = true;
             mixThread = new Thread(new Runnable() {
                 @Override public void run() {
@@ -510,7 +519,7 @@ public final class AudioBus {
                         android.os.Process.setThreadPriority(
                                 android.os.Process.THREAD_PRIORITY_URGENT_AUDIO);
                     } catch (Throwable ignored) { }
-                    mixLoop();
+                    mixLoop(myTrack);
                 }
             }, "cam-monitor");
             mixThread.setDaemon(true);
@@ -526,11 +535,26 @@ public final class AudioBus {
     /** 设置页切换监听设备后调：有源在监听就重建 AudioTrack，让新设备马上生效 */
     public synchronized void reloadMonitor() {
         try {
+            /* 选「已禁用」：只把混音停掉，不动各轨的监听开关 */
+            if (monDisabled()) {
+                stopMonitor();
+                DiagLog.log("监听：设备已禁用，混音停止（各轨监听开关保留）");
+                return;
+            }
             if (!anyMonitorOn()) return;
             stopMonitor();
             startMonitor();
         } catch (Throwable t) {
             DiagLog.log("监听：重启失败 " + t);
+        }
+    }
+
+    /** 监听设备是不是选了「已禁用」（Config 里 mondev 为空串） */
+    public boolean monDisabled() {
+        try {
+            return appCtx != null && AudioDevs.OFF.equals(new Config(appCtx).monDev());
+        } catch (Throwable t) {
+            return false;
         }
     }
 
@@ -605,7 +629,9 @@ public final class AudioBus {
             try { t.release(); } catch (Throwable ignored) { }
         }
         if (th != null && th != Thread.currentThread()) {
-            try { th.join(200); } catch (Throwable ignored) { }
+            /* 等它真退出：200 ms 常常不够（线程可能正卡在 write 里），
+               等不到就退出去建新 track，旧线程会把新 track 捡走再写一遍 */
+            try { th.join(400); } catch (Throwable ignored) { }
         }
         DiagLog.log("监听：已关闭");
     }
@@ -625,14 +651,14 @@ public final class AudioBus {
         if (silent) lastSrc[src] = null;
     }
 
-    private void mixLoop() {
+    private void mixLoop(final AudioTrack myTrack) {
         final int frames = 960;                    /* 20 ms 一块，与生产端颗粒对齐 */
         short[] mix = new short[frames * CH];
         short[] tmp = new short[frames * CH];
         long lastLog = System.currentTimeMillis();
         final int[] got4 = new int[SRC_COUNT];
         while (mixRun) {
-            AudioTrack t = track;
+            AudioTrack t = myTrack;
             if (t == null) break;
             java.util.Arrays.fill(mix, (short) 0);
             java.util.Arrays.fill(got4, 0);

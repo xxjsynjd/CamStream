@@ -391,6 +391,9 @@ public final class L {
         M.put("aMicDev", new String[]{"麦克风","Microphone / Aux",null,null,null,null,null,null});
         M.put("aAudioDev", new String[]{"播放器音频","Desktop audio (in-app player)",null,null,null,null,null,null});
         M.put("aMonDev", new String[]{"监听设备","Monitoring device",null,null,null,null,null,null});
+        M.put("monDevSwitched", new String[]{"监听已切到","Monitoring switched to",null,null,null,null,null,null});
+        M.put("monDevOffKept", new String[]{"监听已关（各轨道的监听开关保留）","Monitoring off (per-track switches kept)",null,null,null,null,null,null});
+        M.put("monDevNone", new String[]{"这一页没枚举到任何输出设备（系统偶尔会这样）。退出重进一次，或者插上耳机 / 连上蓝牙再看。","No output device was enumerated on this page (the system does this now and then). Leave and reopen it, or plug in a headset / connect Bluetooth.",null,null,null,null,null,null});
         M.put("aDevOff", new String[]{"已禁用","Disabled",null,null,null,null,null,null});
         M.put("aDevDefault", new String[]{"默认设备","Default device",null,null,null,null,null,null});
         M.put("aMonHint", new String[]{"监听把采到的声音播到你选的输出上；用扬声器监听得离远点，不然会啸叫。","Monitoring plays captured audio to the output you pick; keep your distance from the speakers or it will howl.",null,null,null,null,null,null});

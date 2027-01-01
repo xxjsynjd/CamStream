@@ -55,8 +55,42 @@ public final class AudioDevs {
         return out;
     }
 
-    public static String typeName(int type) {
-        switch (type) {
+    /** 走 3.5mm / AUX 口的有线输出：耳麦、耳机、模拟 Line、AUX line */
+    public static boolean isAuxOut(int type) {
+        return type == 3   /* WIRED_HEADSET */
+                || type == 4  /* WIRED_HEADPHONES */
+                || type == 5  /* LINE_ANALOG */
+                || type == 19 /* AUX_LINE */;
+    }
+
+    /** USB 声卡 / USB-C 耳机这类外接数字音频，同样算「插了线的」 */
+    public static boolean isUsbOut(int type) {
+        return type == 11  /* USB_DEVICE */
+                || type == 12 /* USB_ACCESSORY */
+                || type == 13 /* DOCK */
+                || type == 22 /* USB_HEADSET */;
+    }
+
+    /** 蓝牙输出：A2DP 音乐、SCO 通话、BLE、助听器 */
+    public static boolean isBtOut(int type) {
+        return type == 7   /* BLUETOOTH_SCO */
+                || type == 8  /* BLUETOOTH_A2DP */
+                || type == 23 /* HEARING_AID */
+                || type == 26 /* BLE_HEADSET */
+                || type == 27 /* BLE_SPEAKER */
+                || type == 30 /* BLE_BROADCAST */;
+    }
+
+    /** 下拉里给设备加的类别标签：内置 / AUX / USB / 蓝牙 / 其他（只是标个类，不做筛选） */
+    public static String shortTag(int type) {
+        if (type == 1 || type == 2 || type == 25) return "内置";
+        if (isAuxOut(type)) return "AUX";
+        if (isUsbOut(type)) return "USB";
+        if (isBtOut(type)) return "蓝牙";
+        return "其他";
+    }
+
+    public static String typeName(int type) {        switch (type) {
             case 1: return "Built-in earpiece";
             case 2: return "Built-in speaker";
             case 3: return "Wired headset";

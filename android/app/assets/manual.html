@@ -112,6 +112,9 @@
     <a href="#s21">21 · 打开文件浏览器</a>
     <a href="#s22">22 · 在手机存储选文件</a>
     <a href="#s23">23 · 添加完成</a>
+    <a href="#s24">24 · 停止与从头</a>
+    <a href="#s25">25 · 监听走哪个设备</a>
+    <a href="#s26">26 · 切设备不断歌</a>
     <b>附录</b>
     <a href="#before">0 · 开始之前（新手先看）</a>
     <a href="#apx">A · 设备下拉九项对照</a>
@@ -121,6 +124,8 @@
     <a href="#data">E · 数据与权限</a>
     <a href="#safe">F · 安全使用边界</a>
     <a href="#legal">G · 免责与许可</a>
+    <a href="#export">H · 设置里能导出什么</a>
+    <a href="#sets">I · 播放列表与集合</a>
   </nav>
 
   <article>
@@ -300,6 +305,38 @@
     <div class="ok">走到这里，多轨的完整链路就通了：手机端有多路播放列表 → OBS 侧有多个媒体源 → 设备下拉里每一路都能单独选中观看。</div>
   </section>
 
+  <section id="s24">
+    <h2><span class="n">24</span>播放控制栏：停止与从头</h2>
+    <p>播放键左右是上一曲 / 下一曲，播放键下方一排左边是 <b>■ 停止</b>、右边是 <b>⟲ 从头</b>。这两个是后加的：</p>
+    <ul>
+      <li><b>停止</b>：立刻停并释放解码链路，进度归零、时长归零，播放键回到 ▶。想彻底放掉这一路（比如腾出 CPU 给摄像头）就用它。</li>
+      <li><b>从头</b>：不清队列，只把这一首跳回 00:00 重新放。同一首反复听、或者放乱了想重来，点它比拖进度条准。</li>
+    </ul>
+    <figure><img src="manual-img/s25a.jpg" alt="播放控制栏的停止与从头"><figcaption><span class="pill">第24张</span>播放中 03:27 / 04:06，播放键是 ⏸，下排左边 ■ 停止、右边 ⟲ 从头</figcaption></figure>
+    <p>注意播放键的两种样子：⏸ 表示正在放，▶ 表示停着或暂停。旁边的时间是「当前位置 / 总时长」，拖动进度条可以直接跳。</p>
+  </section>
+
+  <section id="s25">
+    <h2><span class="n">25</span>监听走哪个设备（设置 → 音频）</h2>
+    <p>监听（Monitoring）就是「你耳朵听到的那一份」，跟推给 OBS 的那一路是分开的。入口在 <b>设置 → Audio → Monitoring device</b>，不在主界面。</p>
+    <p>这一项会把手机当前挂着的输出设备全列出来，前面带类别标签：<code>内置</code>、<code>AUX</code>、<code>USB</code>、<code>蓝牙</code>，插着几个就列几个；最上面两项固定是 <code>已禁用</code> 和 <code>默认设备</code>。</p>
+    <figure><img src="manual-img/s25b.jpg" alt="音频设置里的监听设备"><figcaption><span class="pill">第25张</span>选「已禁用」后的提示：监听已关，但各轨道的监听开关原样保留</figcaption></figure>
+    <div class="ok">选 <b>已禁用</b> 只是把混音停掉，<b>每一路轨道的监听开关不会被清掉</b>。所以再从「已禁用」切回某个设备，之前开着的轨道照样出声，不用重新一个个点。</div>
+    <div class="warn">设备是即插即用的，但这一页不会自己刷新：插上耳机、连上蓝牙之后，退出这一页再进一次就能看到新项。</div>
+  </section>
+
+  <section id="s26">
+    <h2><span class="n">26</span>切监听设备不会打断正在放的歌</h2>
+    <p>以前在播放中切监听设备，会出现「歌还在响，控制条却回到 00:00 / 00:00、播放键变成 ▶」，再点播放就在同一路上又起一路。现在这条链路是护住的：</p>
+    <ul>
+      <li>切设备只重建监听的 AudioTrack，不动播放的解码链路；</li>
+      <li>万一链路被系统回收，会自动从原来的位置接着放，不会从头再来；</li>
+      <li>控制条永远跟着「真正在出声的那一路」，场景里挂了两路播放器也不会绑错。</li>
+    </ul>
+    <figure><img src="manual-img/s25c.jpg" alt="切到默认设备后播放继续"><figcaption><span class="pill">第26张</span>提示「监听已切到 默认设备」，同时进度仍是 03:44 / 04:06、播放键仍是 ⏸</figcaption></figure>
+    <div class="ok">判断有没有出问题只看一处：切完设备，<b>时间接着原来的走、播放键仍是 ⏸</b>，就是对的。</div>
+  </section>
+
   <section id="apx">
     <h2><span class="n">A</span>设备下拉九项对照</h2>
     <table>
@@ -316,11 +353,13 @@
 
   <section id="video">
     <h2><span class="n">B</span>演示视频</h2>
-    <p>两段真机录制的演示，都内嵌在本文件里，断网也能播。</p>
+    <p>三段真机录制的演示，都内嵌在本文件里，断网也能播。</p>
     <figure><video controls preload="none" src="manual-media/demo_out.mp4"></video>
         <figcaption>出画演示：把源拖到画幅之外的效果</figcaption></figure>
     <figure><video controls preload="none" src="manual-media/demo_record.mp4"></video>
         <figcaption>录制演示：从开始录制到停止的完整操作</figcaption></figure>
+    <figure><video controls preload="none" playsinline src="manual-media/demo_setup.mp4"></video>
+        <figcaption>音频设置演示（原始录屏，未转码）：播放中进设置切监听设备 → 切回具体设备，控制条时间接着走</figcaption></figure>
   </section>
 
   <section id="before">
@@ -482,6 +521,34 @@
 
     <h3>发现问题的正确姿势</h3>
     <p>有 bug、有安全问题，走仓库的 Issues，或者直接找作者。比追责更管用的是把它修掉——这个项目本身就是这么一版一版改过来的。</p>
+  </section>
+
+  <section id="export">
+    <h2><span class="n">H</span>设置里能导出的东西</h2>
+    <p>APP 里带「导出」的入口一共五处，都是写成本地文件，不经过任何服务器。重装、换机、或者想把配置搬去另一台设备，用得上这一节。</p>
+    <table>
+      <tr><th>入口</th><th>导出的是什么</th><th>拿到的东西</th></tr>
+      <tr><td>主界面右上角 <b>⋮</b> → 导出配置</td><td>整套设置：端口、口令、画面与音频参数、场景/集合结构、各路播放列表的曲目引用</td><td>一个配置文件；换机后用同一菜单的「导入配置」还原</td></tr>
+      <tr><td>播放列表工具栏 → <b>导出</b>图标</td><td>当前这一路的曲目与顺序（M3U8）</td><td><code>.m3u8</code>，普通播放器也能认；旁边的导入图标反向读回</td></tr>
+      <tr><td><b>Set manager</b> → 导出当前集合为 M3U8</td><td>整个集合：多个场景、每个场景里挂的源</td><td>一个 <code>.m3u8</code>，适合把一整套场景结构留档</td></tr>
+      <tr><td>设置 → <b>关于</b> → 导出源代码（离线包）</td><td>源码 git bundle + SHA 对照 + 构建信息 + 说明</td><td>一个 zip，断网也能 <code>git clone</code> 出完整历史</td></tr>
+      <tr><td>规则页右上角 <b>⋮</b> → 导出规则</td><td>访问规则（谁可以看、谁可以控）</td><td>文本文件，方便备份与比对</td></tr>
+    </table>
+    <div class="note">命令行也能导：<code>camctl</code> 的配置导出/导入与 APP 里那套是同一份口令、同一套视图权限。</div>
+    <div class="warn">导出的配置里含口令和端口，别随手发群里。</div>
+  </section>
+
+  <section id="sets">
+    <h2><span class="n">I</span>播放列表与集合</h2>
+    <p>四层关系，从大到小：<b>集合（Set）</b> → <b>场景（Scene）</b> → <b>源（Source）</b> → <b>曲目（Track）</b>。</p>
+    <ul>
+      <li><b>集合</b>是顶上下拉里的那个编号（截图里是 <code>019</code>），一套直播/拍摄的整体组合。</li>
+      <li>右边 <b>Set manager</b> 管集合：新建、改名、复制、删除。</li>
+      <li>页签三兄弟：<b>Playlist</b> 是当前这一路源的曲目；<b>Playlist set scenes</b> 是集合里的场景；<b>Sources</b> 是当前场景挂的源清单。</li>
+      <li>一个场景可以挂好几路播放器（Media player、Media player 2……），<b>每一路有自己的队列</b>，互不覆盖。列表上方的 <code>Editing Media player 2</code> 就是在说「现在编辑的是哪一路」。</li>
+    </ul>
+    <div class="ok">切集合、切场景都不会把队列弄丢：每一路的曲目都按「集合 / 场景 / 这一路」分开存，回来还是原样。</div>
+    <div class="note">同一批歌想搬到另一路：先把目标那一路加进场景，再用播放列表的「导出 M3U8」存一份、「导入 M3U8」读进去，比一条条加省事。</div>
   </section>
 
   </article>

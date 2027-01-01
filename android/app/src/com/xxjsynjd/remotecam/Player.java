@@ -28,6 +28,10 @@ public class Player {
 
     public static synchronized Player get(Context ctx) {
         if (inst == null) {
+            /* 主总线可能已经被别的路先建出来了（比如场景先给 player#2 建的同一条总线），
+               那样就沿用它，别再建第二个空实例盖上去 */
+            Player old = BY_BUS.get(AudioBus.PLAYER);
+            if (old != null) { inst = old; return inst; }
             inst = new Player(ctx.getApplicationContext(), AudioBus.PLAYER);
             BY_BUS.put(AudioBus.PLAYER, inst);
         }
@@ -36,9 +40,18 @@ public class Player {
 
     /** 同一个场景里再添加的播放器实例：各自一条解码链路、各自一路音频总线 */
     public static Player create(Context ctx, int busSrc) {
-        Player p = new Player(ctx.getApplicationContext(), busSrc);
-        synchronized (Player.class) { BY_BUS.put(busSrc, p); }
-        return p;
+        synchronized (Player.class) {
+            /* 这条总线上已经有一个实例了就直接拿回来：界面重建（切完设置页回来、
+               系统回收）会把 MainActivity 里那张 id→实例的表清空，再按 id 建一次
+               就会「另起一个新对象」，而旧对象还在解码——新对象 pcm 是空的，
+               界面上于是「时间 00:00 / 00:00、播放键 ▶，可声音还在响」，
+               再点播放就是两条链路同时往同一条总线上写（听感：同一轨道另起一路） */
+            Player old = BY_BUS.get(busSrc);
+            if (old != null) return old;
+            Player p = new Player(ctx.getApplicationContext(), busSrc);
+            BY_BUS.put(busSrc, p);
+            return p;
+        }
     }
 
     /** 取某条总线上的实例；没有就建一个（服务侧合成场景时用，别让画面等界面先建） */
@@ -69,6 +82,13 @@ public class Player {
     private volatile int vol = 100;
     private volatile boolean playing;
     private volatile String dir = "";
+    /** 用户意图：true = 用户希望它在放。切监听设备、重建 AudioTrack、系统回收
+        这类「外部动作」不该把播放状态带走，tick 里靠 guard() 兜一次 */
+    private volatile boolean wantPlay;
+    /** 解码链路没了之后还能报出来的位置/时长：否则只要 pcm 一被置空，
+        进度条就跳回 0、播放键退回 ▶，看着像「切个设备把歌重置了」 */
+    private volatile long markPos;
+    private volatile long markDur;
 
     /* 循环模式：OBS 的媒体源只有「循环」一个勾，只有开/关两档，
        放到底要么停要么回头。这里扩成四档，播放条上一个按钮点一下换一档 */
@@ -274,6 +294,20 @@ public class Player {
                          final String dirLabel) {
         ui.post(new Runnable() {
             @Override public void run() {
+                /* 队列内容一模一样、而且这条链路还热着，就别动它：
+                   从设置页返回、界面重建、刷新列表都会把同一批歌再 setQueue 一次，
+                   以前无条件 release，正在解码的那条链路当场被拆——听感上是
+                   「歌还在响（另一路），控制条回到 00:00 + ▶」或者干脆从头另起一路 */
+                boolean keep;
+                synchronized (Player.this) {
+                    keep = pcm != null && list != null && tracks.equals(list)
+                            && (start < 0 || start == idx);
+                }
+                if (keep) {
+                    if (dirLabel != null) dir = dirLabel;
+                    DiagLog.log("队列内容没变（" + count() + " 首），保留正在放的链路不重载");
+                    return;
+                }
                 release();
                 int idx0;
                 synchronized (Player.this) {
@@ -373,13 +407,61 @@ public class Player {
 
     private void release() {
         Pcm p = pcm;
+        /* 关掉之前先把位置和时长记下来：链路被外部动作断一下，
+           进度条不该跟着归零，guard() 也靠这两个值接着放 */
+        if (p != null) {
+            long v = p.posMs();
+            if (v > 0) markPos = v;
+            long d = p.durMs();
+            if (d > 0) markDur = d;
+        }
         pcm = null;
         playing = false;
+        DiagLog.log("释放解码链路（有pcm=" + (p != null) + "，来自 " + caller() + "）");
         if (p != null) p.close();
+    }
+
+    /** 谁把这条链路拆了：日志里带上调用点，省得每次都靠猜 */
+    private static String caller() {
+        try {
+            StackTraceElement[] st = new Throwable().getStackTrace();
+            for (int i = 2; i < st.length && i < 8; i++) {
+                String cn = st[i].getClassName();
+                int dot = cn.lastIndexOf('.');
+                if (dot >= 0) cn = cn.substring(dot + 1);
+                if (cn.endsWith("Player") || cn.endsWith("Pcm")) continue;
+                return cn + ":" + st[i].getLineNumber();
+            }
+        } catch (Throwable ignored) { }
+        return "?";
+    }
+
+    /**
+     * 播放守护：用户想放、但解码链路已经不在了，就从上次的位置续上。
+     * 切监听设备 / 重建 AudioTrack / 系统把 MediaCodec 回收掉之后出现的就是这个局面——
+     * 界面上表现为「歌曲还在，播放键变回 ▶、进度条归零，再点播放又从头并一路」。
+     */
+    public void guard() {
+        if (!wantPlay || pcm != null) return;
+        if (count() <= 0) return;
+        long at = markPos;
+        int i = idx < 0 ? 0 : idx;
+        playAt(i, at);
+        DiagLog.log("播放守护：链路没了，从 " + (at / 1000) + "s 续上（" + trackName(i) + "）");
     }
 
     /** 起一首：i<0 表示保持当前曲目 */
     public void play(final int index) {
+        playAt(index, -1);
+    }
+
+    /**
+     * 起一首并从 at 毫秒接着放。起播和跳转放在同一条消息里做完，
+     * 免得「先起播、400ms 后再 seek」中间被别的动作插进来 ——
+     * 那种时候 seek 撞上刚被拆掉的链路，就会变成反复重载（日志里连着好几条
+     * 释放解码链路、每条 pcm=false）。
+     */
+    public void playAt(final int index, final long at) {
         ui.post(new Runnable() {
             @Override public void run() {
                 ensure();
@@ -389,6 +471,9 @@ public class Player {
                 /* A-B 是对着某一首定的，换歌就作废；单曲循环重播同一首不算换歌 */
                 if (i != idx) clearAB();
                 release();
+                /* 换歌才把「上次位置」清掉；同一首重建链路必须留着，不然续不上 */
+                if (i != idx) { markPos = 0; markDur = 0; }
+                wantPlay = true;
                 idx = i;
                 final Pcm[] ref = new Pcm[1];
                 final Pcm p = new Pcm(tracks.get(i), new Runnable() {
@@ -412,6 +497,7 @@ public class Player {
                                 }
                                 if (m == MODE_SEQ && idx >= tracks.size() - 1) {
                                     /* 顺序模式：放到最后一首就停在这儿，别偷偷绕回第一首 */
+                                    wantPlay = false;      /* 这是真放完了，守护别再把它拉起来 */
                                     release();
                                     DiagLog.log("播放列表到底了（顺序模式），已停止");
                                     return;
@@ -427,6 +513,9 @@ public class Player {
                 pcm = p;
                 playing = true;
                 p.start();
+                if (at > 1500) {
+                    try { p.seek(at); } catch (Throwable ignored) { }
+                }
                 DiagLog.log("播放：" + trackName(i) + "（" + (i + 1) + "/" + tracks.size() + "）");
             }
         });
@@ -460,6 +549,7 @@ public class Player {
     public void pause() {
         ui.post(new Runnable() {
             @Override public void run() {
+                wantPlay = false;
                 Pcm p = pcm;
                 if (p != null) p.pause(true);
                 playing = false;
@@ -470,8 +560,14 @@ public class Player {
     public void resume() {
         ui.post(new Runnable() {
             @Override public void run() {
+                wantPlay = true;
                 Pcm p = pcm;
-                if (p == null) { play(-1); return; }
+                if (p == null) {
+                    /* 链路没了但用户按了播放：接着上次的位置放，不要从头再来一遍
+                       （从头 = 听感上「同一轨道又起了一路」，进度也跟着归零） */
+                    playAt(-1, markPos);
+                    return;
+                }
                 p.pause(false);
                 playing = true;
             }
@@ -480,7 +576,13 @@ public class Player {
 
     public void stop() {
         ui.post(new Runnable() {
-            @Override public void run() { release(); }
+            @Override public void run() {
+                wantPlay = false;
+                release();
+                /* 手动停止就是回零：位置标记也一起清，别让进度条还挂在半路 */
+                markPos = 0;
+                markDur = 0;
+            }
         });
     }
 
@@ -641,12 +743,18 @@ public class Player {
 
     private long pos() {
         Pcm p = pcm;
-        return p == null ? 0 : p.posMs();
+        if (p == null) return markPos;
+        long v = p.posMs();
+        if (v > 0) markPos = v;
+        return v;
     }
 
     private long dur() {
         Pcm p = pcm;
-        return p == null ? 0 : p.durMs();
+        if (p == null) return markDur;
+        long v = p.durMs();
+        if (v > 0) markDur = v;
+        return v;
     }
 
     public String statusJson() {
