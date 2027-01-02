@@ -36,7 +36,7 @@
 
 #include "page_html.h"   /* unsigned char page_html[]; unsigned int page_html_len; */
 
-#define VERSION "1.7.170"
+#define VERSION "1.7.175"
 
 static int g_app_port = 12569;
 /* 本机 camctl 要连的那台设备：默认本机回环，可用 config --local 指到另一台手机/平板 */
@@ -628,6 +628,7 @@ static void urlenc(const char *in, char *out, size_t cap);
 
 
 static int json_str(const char *json, const char *key, char *out, size_t n);
+static int json_arr_strings(const char *json, const char *key, char out[][64], int max);
 static int json_bool(const char *j, const char *key, int dflt);
 
 
@@ -1792,7 +1793,8 @@ static int http_req_https(const char *method, const char *path, const char *body
 	 * --pinnedpubkey 才是真正的守门人：公钥对不上，curl 直接 exit 90。
 	 * 两者同时用是有效的，已在 curl 7.81/OpenSSL 3 上实测。 */
 	snprintf(cmd, sizeof cmd,
-		 "curl -s -k --pinnedpubkey '%s' -m %d -X %s%s -o '%s' -w '%%{http_code}'%s "
+		 /* --noproxy '*'：本机/局域网地址绝不能交给 http_proxy 转一圈（设过代理的机器会直接卡死） */
+		 "curl -s -k --noproxy '*' --pinnedpubkey '%s' -m %d -X %s%s -o '%s' -w '%%{http_code}'%s "
 		 "'https://%s:%d%s' 2>/dev/null",
 		 g_pin,
 		 timeout_ms / 1000 > 0 ? timeout_ms / 1000 : 2,
@@ -2038,6 +2040,29 @@ static int json_str(const char *j, const char *key, char *out, size_t n)
 	}
 	out[i] = 0;
 	return 1;
+}
+
+/* 读字符串数组：["player","player#2"] —— 实例 id 都很短，够用 */
+static int json_arr_strings(const char *j, const char *key, char out[][64], int max)
+{
+	const char *p = json_find(j, key);
+	if (!p || *p != '[') return 0;
+	p++;
+	int n = 0;
+	while (*p && n < max) {
+		while (*p && *p != '"' && *p != ']') p++;
+		if (*p != '"') break;
+		p++;
+		int i = 0;
+		while (*p && *p != '"' && i < 63) {
+			if (*p == '\\' && p[1]) p++;
+			out[n][i++] = *p++;
+		}
+		out[n][i] = 0;
+		n++;
+		if (*p == '"') p++;
+	}
+	return n;
 }
 
 /* ------------------------------------------------------------------ status */
@@ -3768,6 +3793,8 @@ static const char *CMD_HELP =
 "  doctor                      环境体检\n"
 "  clean-package [-n] [-a -y]  清理装过留下的安装包（只认自己下的；-n 只看不删）\n"
 "  web [-p 12570]              起网页控制端（只监听 127.0.0.1）\n"
+"  completion bash|zsh|fish    输出 Tab 补全脚本（命令、子命令、选项都能补）\n"
+"  completion install [sh]     装进 shell 自己读的补全目录（bash-completion / zsh site-functions / fish vendor），不动 rc\n"
 "\n"
 "  全局：camctl -P 12569 status   指定服务端端口\n";
 
@@ -3822,6 +3849,615 @@ static void resp_str(int fd, int code, const char *ctype, const char *s)
 	resp(fd, code, ctype, s, strlen(s));
 }
 
+/* ---------------- shell 补全：bash / zsh / fish 按 Tab 出命令与参数 ----------------
+   脚本很薄，候选统一由 `camctl __comp <已输入的词...>` 吐出来，
+   补全表只有一份、放在 C 里，以后加命令不用同步改几份脚本。 */
+
+typedef struct {
+	const char *name;      /* 命令 */
+	const char *desc;      /* 一句话说明，Tab 列表里跟在名字后面的那个 */
+	const char *sub;       /* 子命令，空格分隔 */
+	const char *subdesc;   /* 子命令说明，跟 sub 一一对应，同样空格分隔（不许带空格） */
+	const char *opt;       /* 选项 */
+} comp_spec;
+
+#define OPT_ORG "--bind-scene --scene -s --bind-scenes-collection --bind-scene-collection --collection --col -c --type -t --slot -n -h --help"
+
+static const comp_spec COMP_SPEC[] = {
+	{"status", "看运行状态", "", "", ""},
+	{"media", "曲库：列曲目/选曲", "play dir next prev pause resume stop scan status", "播放第几首 换曲库目录 下一首 上一首 暂停 继续 停 重扫 状态", ""},
+	{"player", "播放控制台", "", "", ""},
+	{"scene", "集合/场景/源：看与切换", "set inst", "切场景 选源", "--collection --col -c -h --help"},
+	{"create", "建集合/场景/源", "track scene collection source", "源 场景 集合 源的别名", OPT_ORG},
+	{"delete", "删集合/场景/源", "track scene collection source", "源 场景 集合 源的别名", OPT_ORG},
+	{"add", "按后缀批量加曲", "", "", "-d -h --help"},
+	{"cd", "换当前目录", "", "", ""},
+	{"cwd", "看当前目录", "", "", ""},
+	{"ls", "列目录", "", "", ""},
+	{"gnu", "随包 GNU find", "", "", ""},
+	{"url", "打印 OBS/网页地址", "", "", ""},
+	{"startservice", "无头拉起服务", "", "", ""},
+	{"stopservice", "停止服务", "", "", ""},
+	{"restartservice", "先停再起", "", "", ""},
+	{"config", "改参数/进配置台", "network export import", "看网络 导出 导入", "-c -p -q -m -f -r -P --local -h --help"},
+	{"webpass", "设/清控制台密码", "clear", "清掉密码", "-h --help"},
+	{"ident", "改设备名称", "name show reset", "改名 看 复原", ""},
+	{"pair", "与 APP 配对", "", "", ""},
+	{"trust", "信任服务端证书", "", "", "--yes -h --help"},
+	{"passwd", "设配置口令", "clear", "清掉口令", "--clear -h --help"},
+	{"reset", "重置配置口令", "password", "走系统锁屏", ""},
+	{"network", "网络入站/出站规则", "list add del enable disable clear history", "列出 加 删 开 关 清空 历史", ""},
+	{"remote", "远程配置模式", "https ssh off", "浏览器 专用客户端 关", ""},
+	{"save", "保存配置快照", "config", "存一份", ""},
+	{"reload", "重启服务", "", "", ""},
+	{"log", "看日志", "", "", "-f -h --help"},
+	{"snap", "抓图到 ~/snaps", "", "", "-n -h --help"},
+	{"freeze", "冻结画面", "", "", ""},
+	{"unfreeze", "解冻画面", "", "", ""},
+	{"zoom", "设变焦倍数", "", "", ""},
+	{"zoomin", "加变焦", "", "", ""},
+	{"zoomout", "减变焦", "", "", ""},
+	{"shot", "拍一张到相册", "", "", ""},
+	{"record", "开始/停止录像", "start stop", "开始 停止", ""},
+	{"update-app", "检查/更新 APP", "", "", "--check -h --help"},
+	{"plugin", "OBS 插件", "check fetch build install update", "看状态 拉源码 只编译 安装 一条龙", "--fetch -h --help"},
+	{"obs", "OBS 进程控制", "status start stop restart", "看 起 停 重启", ""},
+	{"doctor", "环境体检", "", "", ""},
+	{"clean-package", "清理装过留下的安装包", "", "", "-n -a -y -h --help"},
+	{"web", "起网页控制端", "", "", "-p -h --help"},
+	{"binlist", "内置二进制清单", "", "", ""},
+	{"help", "看这份说明", "", "", ""},
+	{"completion", "Tab 补全脚本", "bash zsh fish sh dash install", "bash zsh fish 说明 说明 装到自动目录", ""},
+	{NULL, NULL, NULL, NULL, NULL}
+};
+
+/* 别名归一到表里的主名：补全跟执行走同一套叫法 */
+static const char *norm_cmd(const char *c)
+{
+	if (!c) return "";
+	if (!strcmp(c, "new")) return "create";
+	if (!strcmp(c, "del") || !strcmp(c, "rm")) return "delete";
+	if (!strcmp(c, "net")) return "network";
+	if (!strcmp(c, "pwd")) return "cwd";
+	if (!strcmp(c, "ll")) return "ls";
+	if (!strcmp(c, "password")) return "passwd";
+	if (!strcmp(c, "cleanpkg") || !strcmp(c, "clean")) return "clean-package";
+	if (!strcmp(c, "devname") || !strcmp(c, "device")) return "ident";
+	if (!strcmp(c, "loginpass") || !strcmp(c, "wpass")) return "webpass";
+	if (!strcmp(c, "restart")) return "reload";
+	if (!strcmp(c, "play")) return "player";
+	if (!strcmp(c, "songs") || !strcmp(c, "tracks")) return "media";
+	if (!strcmp(c, "complete") || !strcmp(c, "comp")) return "completion";
+	return c;
+}
+
+static const comp_spec *comp_find(const char *c)
+{
+	const char *n = norm_cmd(c);
+	for (int i = 0; COMP_SPEC[i].name; i++)
+		if (!strcmp(COMP_SPEC[i].name, n)) return &COMP_SPEC[i];
+	return NULL;
+}
+
+/* 去重：同一个候选（-h / --help 这种几个命令都有的）只吐一次 */
+static char g_comp_seen[8192] = "\n";
+static int g_desc;                        /* --desc：输出「候选<TAB>说明」给 zsh/fish */
+
+static int comp_seen(const char *tok, size_t n)
+{
+	char pat[256];
+	if (n + 3 >= sizeof pat) return 0;
+	snprintf(pat, sizeof pat, "\n%.*s\n", (int)n, tok);
+	if (strstr(g_comp_seen, pat)) return 1;
+	if (strlen(g_comp_seen) + n + 1 < sizeof g_comp_seen) {
+		strncat(g_comp_seen, tok, n);
+		strcat(g_comp_seen, "\n");
+	}
+	return 0;
+}
+
+static void comp_emit(const char *tok, size_t n, const char *desc, size_t dn)
+{
+	if (comp_seen(tok, n)) return;
+	if (g_desc && dn) of("%.*s\t%.*s\n", (int)n, tok, (int)dn, desc);
+	else if (g_desc) of("%.*s\t\n", (int)n, tok);
+	else of("%.*s\n", (int)n, tok);
+}
+
+/* 空格切一份词表，只吐以 pfx 开头的 */
+static void comp_words(const char *list, const char *pfx)
+{
+	if (!list || !*list) return;
+	size_t k = strlen(pfx);
+	const char *p = list;
+	while (*p) {
+		while (*p == ' ') p++;
+		if (!*p) break;
+		const char *s = p;
+		while (*p && *p != ' ') p++;
+		size_t n = (size_t)(p - s);
+		if (k && (n < k || strncmp(s, pfx, k))) continue;
+		comp_emit(s, n, "", 0);
+	}
+}
+
+/* 词表 + 说明表，空格分隔且一一对应；说明里不许有空格 */
+static void comp_pairs(const char *list, const char *descs, const char *pfx)
+{
+	if (!list || !*list) return;
+	size_t k = strlen(pfx);
+	const char *p = list, *d = descs ? descs : "";
+	while (*p) {
+		while (*p == ' ') p++;
+		if (!*p) break;
+		const char *s = p;
+		while (*p && *p != ' ') p++;
+		size_t n = (size_t)(p - s);
+
+		while (*d == ' ') d++;
+		const char *ds = d;
+		while (*d && *d != ' ') d++;
+		size_t dn = (size_t)(d - ds);
+
+		if (k && (n < k || strncmp(s, pfx, k))) continue;
+		comp_emit(s, n, ds, dn);
+	}
+}
+
+static int is_org(const char *c);   /* 下面 opt_val_type 要用 */
+
+/* labels 这种 {"player#2":"05"} 的对象：键值都取出来 */
+static int json_obj_strings(const char *j, const char *key,
+                            char kk[][64], char vv[][64], int max)
+{
+	const char *p = json_find(j, key);
+	if (!p || *p != '{') return 0;
+	p++;
+	int n = 0;
+	while (*p && n < max) {
+		while (*p && *p != '"' && *p != '}') p++;
+		if (*p != '"') break;
+		p++;
+		int i = 0;
+		while (*p && *p != '"' && i < 63) { if (*p == '\\' && p[1]) p++; kk[n][i++] = *p++; }
+		kk[n][i] = 0;
+		if (*p == '"') p++;
+		while (*p && *p != '"' && *p != '}') p++;
+		if (*p != '"') break;
+		p++;
+		i = 0;
+		while (*p && *p != '"' && i < 63) { if (*p == '\\' && p[1]) p++; vv[n][i++] = *p++; }
+		vv[n][i] = 0;
+		if (*p == '"') p++;
+		n++;
+	}
+	return n;
+}
+
+/* 动态参数：集合名 / 场景名 / 源名，从 APP 现取。
+   400ms 超时，连不上就什么也不给（补全不该为了一行提示卡住）。 */
+static void comp_dyn(int which, const char *pfx)
+{
+	char *b = NULL;
+	size_t n = 0;
+	if (http_req("GET", "/api/scene", NULL, &b, &n, 400) != 200) { free(b); return; }
+	char arr[40][64];
+	if (which == 0 || which == 1) {
+		const char *key = which == 0 ? "cols" : "scenes";
+		const char *lab = which == 0 ? "集合" : "场景";
+		int k = json_arr_strings(b, key, arr, 40);
+		for (int i = 0; i < k; i++)
+			comp_emit(arr[i], strlen(arr[i]), lab, strlen(lab));
+	} else if (which == 3) {
+		int k = json_arr_strings(b, "insts", arr, 40);
+		for (int i = 0; i < k; i++)
+			comp_emit(arr[i], strlen(arr[i]), "源", strlen("源"));
+	} else {
+		/* 源名：有自定义名的给名字（说明里带实例 id），没名字的直接给实例 id */
+		static char kk[40][64], vv[40][64];
+		int kn = json_obj_strings(b, "labels", kk, vv, 40);
+		int k = json_arr_strings(b, "insts", arr, 40);
+		for (int i = 0; i < k; i++) {
+			const char *nm = NULL;
+			for (int j = 0; j < kn; j++)
+				if (!strcmp(kk[j], arr[i]) && vv[j][0]) { nm = vv[j]; break; }
+			if (nm) comp_emit(nm, strlen(nm), arr[i], strlen(arr[i]));
+			else comp_emit(arr[i], strlen(arr[i]), "源", strlen("源"));
+		}
+	}
+	free(b);
+}
+
+/* 选项后面该跟什么：按命令区分（-c 在 config 里是摄像头，在 create 里是集合） */
+static const char *opt_val_type(const char *c, const char *opt)
+{
+	if (is_org(c)) {
+		if (!strcmp(opt, "--bind-scene") || !strcmp(opt, "--scene") || !strcmp(opt, "-s")) return "scene";
+		if (!strcmp(opt, "--bind-scenes-collection") || !strcmp(opt, "--bind-scene-collection") ||
+		    !strcmp(opt, "--collection") || !strcmp(opt, "--col") || !strcmp(opt, "-c")) return "collection";
+		if (!strcmp(opt, "--type") || !strcmp(opt, "-t")) return "srctype";
+		if (!strcmp(opt, "--slot") || !strcmp(opt, "-n")) return "slot";
+		return NULL;
+	}
+	if (!strcmp(c, "scene"))
+		return (!strcmp(opt, "--collection") || !strcmp(opt, "--col") || !strcmp(opt, "-c")) ? "collection" : NULL;
+	if (!strcmp(c, "add")) return !strcmp(opt, "-d") ? "num" : NULL;
+	if (!strcmp(c, "snap")) return !strcmp(opt, "-n") ? "num" : NULL;
+	if (!strcmp(c, "web")) return !strcmp(opt, "-p") ? "num" : NULL;
+	if (!strcmp(c, "config")) {
+		if (!strcmp(opt, "-c")) return "cam";
+		if (!strcmp(opt, "-p")) return "preset";
+		if (!strcmp(opt, "-m")) return "mode";
+		if (!strcmp(opt, "-r")) return "rot";
+		if (!strcmp(opt, "-q") || !strcmp(opt, "-f") || !strcmp(opt, "-P")) return "num";
+		if (!strcmp(opt, "--local")) return "configlocal";
+		return NULL;
+	}
+	return NULL;
+}
+
+/* 一类参数的候选：静态表 or 动态取 */
+static void comp_type(const char *type, const char *pfx)
+{
+	if (!type) return;
+	if (!strcmp(type, "kind")) comp_pairs("track scene collection source", "源 场景 集合 源的别名", pfx);
+	else if (!strcmp(type, "srctype")) comp_pairs("player mic audio", "媒体播放器 录音设备 同mic", pfx);
+	else if (!strcmp(type, "suffix"))
+		comp_pairs("mp3 m4a flac wav aac ogg opus mp4 mkv ts", "音频 音频 音频 音频 音频 音频 音频 视频 视频 视频", pfx);
+	else if (!strcmp(type, "slot")) comp_pairs("1 2 3 4 5 6 7", "第1路 第2路 第3路 第4路 第5路 第6路 第7路", pfx);
+	else if (!strcmp(type, "cam")) comp_pairs("0 1", "后摄 前摄", pfx);
+	else if (!strcmp(type, "preset")) comp_pairs("480p 720p 1080p", "480p 720p 1080p", pfx);
+	else if (!strcmp(type, "mode")) comp_pairs("jpeg raw", "jpeg raw", pfx);
+	else if (!strcmp(type, "rot")) comp_pairs("0 90 180 270", "0度 90度 180度 270度", pfx);
+	else if (!strcmp(type, "configlocal")) comp_pairs("address port show clear", "地址 端口 看 改回本机", pfx);
+	else if (!strcmp(type, "configsub")) comp_pairs("network export import", "看网络 导出 导入", pfx);
+	else if (!strcmp(type, "netsub")) comp_pairs("list add del enable disable clear history", "列出 加 删 开 关 清空 历史", pfx);
+	else if (!strcmp(type, "inout")) comp_pairs("in out", "入站 出站", pfx);
+	else if (!strcmp(type, "inoutall")) comp_pairs("in out all", "入站 出站 全部", pfx);
+	else if (!strcmp(type, "remote")) comp_pairs("https ssh off", "浏览器 专用客户端 关", pfx);
+	else if (!strcmp(type, "rec")) comp_pairs("start stop", "开始 停止", pfx);
+	else if (!strcmp(type, "obs")) comp_pairs("status start stop restart", "看 起 停 重启", pfx);
+	else if (!strcmp(type, "plugin")) comp_pairs("check fetch build install update", "看状态 拉源码 只编译 安装 一条龙", pfx);
+	else if (!strcmp(type, "ident")) comp_pairs("name show reset", "改名 看 复原", pfx);
+	else if (!strcmp(type, "passwd")) comp_pairs("clear", "清掉口令", pfx);
+	else if (!strcmp(type, "reset")) comp_pairs("password", "走系统锁屏", pfx);
+	else if (!strcmp(type, "save")) comp_pairs("config", "存一份", pfx);
+	else if (!strcmp(type, "mediasub"))
+		comp_pairs("play dir next prev pause resume stop scan status",
+			   "播放第几首 换曲库目录 下一首 上一首 暂停 继续 停 重扫 状态", pfx);
+	else if (!strcmp(type, "scenesub")) comp_pairs("set inst", "切场景 选源", pfx);
+	else if (!strcmp(type, "completionsub")) comp_pairs("bash zsh fish sh dash install", "bash zsh fish 说明 说明 装进去", pfx);
+	else if (!strcmp(type, "shell")) comp_pairs("bash zsh fish", "bash zsh fish", pfx);
+	else if (!strcmp(type, "scene")) comp_dyn(1, pfx);
+	else if (!strcmp(type, "collection")) comp_dyn(0, pfx);
+	else if (!strcmp(type, "srcname")) comp_dyn(2, pfx);
+	else if (!strcmp(type, "inst")) comp_dyn(3, pfx);
+	else if (!strcmp(type, "cmd")) {
+		size_t k = strlen(pfx);
+		for (int i = 0; COMP_SPEC[i].name; i++) {
+			const char *nm = COMP_SPEC[i].name;
+			size_t ln = strlen(nm);
+			if (k && (ln < k || strncmp(nm, pfx, k))) continue;
+			comp_emit(nm, ln, COMP_SPEC[i].desc, strlen(COMP_SPEC[i].desc));
+		}
+	}
+	else if (!strcmp(type, "path")) of("%c\n", 1);   /* 标记：这一层要文件名补全 */
+	/* num：数字不补 */
+}
+
+static int is_org(const char *c)
+{
+	const char *n = norm_cmd(c);
+	return !strcmp(n, "create") || !strcmp(n, "delete");
+}
+
+/* 隐藏命令：补全脚本的回调。按已敲完的词判断现在该补哪一层，
+   从命令 → 子命令 → 参数 → 选项值，一直补到最后一层。 */
+static int cmd_comp(int argc, char **argv)
+{
+	argc--; argv++;                           /* argv[0] 是 "__comp" 自己 */
+	if (argc > 0 && !strcmp(argv[0], "--desc")) { g_desc = 1; argc--; argv++; }
+	g_comp_seen[0] = '\n'; g_comp_seen[1] = 0;
+
+	const char *cur = argc > 0 ? argv[argc - 1] : "";
+	int done = argc > 0 ? argc - 1 : 0;
+
+	if (done <= 0) { comp_type("cmd", cur); return 0; }
+
+	const char *c = norm_cmd(argv[0]);
+	const comp_spec *sp = comp_find(c);
+
+	/* 正在敲选项名 */
+	if (cur[0] == '-') {
+		comp_words("-h --help", cur);
+		if (sp) comp_words(sp->opt, cur);
+		return 0;
+	}
+	/* 上一个词是「要带值的选项」→ 现在补的就是它的值 */
+	if (done >= 1) {
+		const char *last = argv[done - 1];
+		if (last[0] == '-' && last[1]) {
+			const char *vt = opt_val_type(c, last);
+			if (vt) { comp_type(vt, cur); return 0; }
+		}
+	}
+	if (!sp) return 0;
+
+	/* 数一下前面有几个真正的位置参数（跳过选项和它们的值） */
+	int pos = 0;
+	for (int i = 0; i < done; i++) {
+		const char *w = argv[i];
+		if (w[0] == '-' && w[1]) {
+			const char *vt = opt_val_type(c, w);
+			if (vt && i + 1 < done) i++;
+			continue;
+		}
+		pos++;
+	}
+	if (pos <= 0) {
+		if (!strcmp(c, "add")) { comp_type("suffix", cur); return 0; }
+		if (!strcmp(c, "cd") || !strcmp(c, "ls") || !strcmp(c, "gnu")) { comp_type("path", cur); return 0; }
+		comp_pairs(sp->sub, sp->subdesc, cur);
+		return 0;
+	}
+
+	const char *type = NULL;
+	if (is_org(c)) {
+		if (pos == 1) type = "kind";
+		else if (pos == 2) {
+			const char *k = argv[1];
+			if (!strcmp(k, "track") || !strcmp(k, "tracks") || !strcmp(k, "source") || !strcmp(k, "sources"))
+				type = "srctype";
+		} else if (pos == 3) {
+			const char *k = argv[1];
+			if (!strcmp(k, "track") || !strcmp(k, "tracks") || !strcmp(k, "source") || !strcmp(k, "sources"))
+				type = "srcname";
+		}
+	} else if (!strcmp(c, "media")) {
+		if (pos == 1) type = "mediasub";
+		else if (!strcmp(argv[1], "dir") && pos == 2) type = "path";
+		else type = "num";
+	} else if (!strcmp(c, "scene")) {
+		if (pos == 1) type = "scenesub";
+		else if (!strcmp(argv[1], "set")) type = "scene";
+		else if (!strcmp(argv[1], "inst")) type = "inst";
+	} else if (!strcmp(c, "add")) {
+		type = pos == 1 ? "suffix" : "path";
+	} else if (!strcmp(c, "cd") || !strcmp(c, "ls") || !strcmp(c, "gnu")) {
+		type = "path";
+	} else if (!strcmp(c, "config")) {
+		if (pos == 1) type = "configsub";
+		else if (!strcmp(argv[1], "export") || !strcmp(argv[1], "import")) type = "path";
+	} else if (!strcmp(c, "network")) {
+		if (pos == 1) type = "netsub";
+		else if (!strcmp(argv[1], "list") || !strcmp(argv[1], "add")) type = "inout";
+		else if (!strcmp(argv[1], "clear")) type = "inoutall";
+	} else if (!strcmp(c, "remote")) {
+		type = "remote";
+	} else if (!strcmp(c, "record")) {
+		if (pos == 1) type = "rec";
+	} else if (!strcmp(c, "obs")) {
+		if (pos == 1) type = "obs";
+	} else if (!strcmp(c, "plugin")) {
+		if (pos == 1) type = "plugin";
+	} else if (!strcmp(c, "ident")) {
+		if (pos == 1) type = "ident";
+	} else if (!strcmp(c, "webpass")) {
+		type = "passwd";
+	} else if (!strcmp(c, "passwd")) {
+		type = "passwd";
+	} else if (!strcmp(c, "reset")) {
+		type = "reset";
+	} else if (!strcmp(c, "save")) {
+		type = "save";
+	} else if (!strcmp(c, "completion")) {
+		if (pos == 1) type = "completionsub";
+		else if (!strcmp(argv[1], "install")) type = "shell";
+	} else if (!strcmp(c, "help")) {
+		type = "cmd";
+	}
+	comp_type(type, cur);
+	return 0;
+}
+
+static const char COMP_BASH[] =
+"# camctl —— bash 补全（Tab 出命令/子命令/选项）\n"
+"_camctl_comp() {\n"
+"    local cur line want_files=0\n"
+"    cur=\"${COMP_WORDS[COMP_CWORD]}\"\n"
+"    COMPREPLY=()\n"
+"    while IFS= read -r line; do\n"
+"        if [ \"$line\" = $'\\001' ]; then want_files=1; continue; fi\n"
+"        [ -n \"$line\" ] && COMPREPLY+=(\"$line\")\n"
+"    done < <(command camctl __comp \"${COMP_WORDS[@]:1}\" 2>/dev/null)\n"
+"    if [ ${#COMPREPLY[@]} -eq 0 ] && [ $want_files -eq 1 ]; then\n"
+"        COMPREPLY=($(compgen -f -- \"$cur\"))\n"
+"    fi\n"
+"}\n"
+"complete -F _camctl_comp camctl\n";
+
+static const char COMP_ZSH[] =
+"#compdef camctl\n"
+"# camctl —— zsh 补全：Tab 列表带一句说明（跟 git 那样）\n"
+"_camctl() {\n"
+"    local -a cands descs\n"
+"    local a b want_files=0\n"
+"    while IFS=$'\\t' read -r a b; do\n"
+"        [[ $a == $'\\001' ]] && { want_files=1; continue }\n"
+"        [[ -n $a ]] || continue\n"
+"        cands+=(\"$a\")\n"
+"        descs+=(\"${b:-}\")\n"
+"    done < <(command camctl __comp --desc ${words[2,-1]} 2>/dev/null)\n"
+"    if (( ${#cands} )); then\n"
+"        compadd -d descs -a cands\n"
+"    elif (( want_files )); then\n"
+"        _files\n"
+"    fi\n"
+"}\n"
+"(( $+functions[compdef] )) || { autoload -Uz compinit && compinit }\n"
+"compdef _camctl camctl\n";
+
+static const char COMP_FISH[] =
+"# camctl —— fish 补全：Tab 列表带一句说明（跟 git 那样）\n"
+"function __camctl_comp\n"
+"    set -l toks (commandline -opc)\n"
+"    set -l cur (commandline -ct)\n"
+"    command camctl __comp --desc $toks[2..-1] $cur 2>/dev/null\n"
+"end\n"
+"# 不加 -f：没候选时让 fish 自己补文件名（cd / ls / add / gnu 要这个兜底）\n"
+"complete -c camctl -a '(__camctl_comp)'\n";
+
+static const char COMP_SH_NOTE[] =
+"# dash / sh 自己没有可编程的 Tab 补全机制（行编辑钩子不对外），\n"
+"# 所以给不了 dash 用的补全脚本 —— 装了也不生效，不是 camctl 偷懒。\n"
+"#\n"
+"# 想按 Tab 出提示，用这三个里的任意一个：\n"
+"#   camctl completion bash    bash\n"
+"#   camctl completion zsh     zsh\n"
+"#   camctl completion fish    fish\n"
+"# 装进启动文件（开新终端生效）：\n"
+"#   camctl completion install bash|zsh|fish\n";
+
+static int write_file(const char *path, const char *body)
+{
+	FILE *f = fopen(path, "w");
+	if (!f) return -1;
+	fputs(body, f);
+	fclose(f);
+	return 0;
+}
+
+static int shell_from_name(const char *s)
+{
+	if (!s) return -1;
+	if (strstr(s, "bash")) return 0;
+	if (strstr(s, "zsh")) return 1;
+	if (strstr(s, "fish")) return 2;
+	if (!strcmp(s, "sh") || !strcmp(s, "dash") || !strcmp(s, "posix")) return 3;
+	return -1;
+}
+
+/* 补全定义放进 shell 自己就会扫的目录：
+   不往 rc 里塞 source、也不用先 source 什么，开个新终端直接 Tab。
+   git 的补全也是这么来的 —— zsh 的 _git、bash-completion 的 git，都是文件，不是 shell 天生认识 git。 */
+static void comp_path(int which, char *buf, size_t n, const char **where, const char **tip)
+{
+	const char *home = getenv("HOME");
+	const char *pfx = getenv("PREFIX");
+	if (!home || !*home) home = "/data/data/com.termux/files/home";
+	if (which == 0) {
+		if (pfx && *pfx) snprintf(buf, n, "%s/share/bash-completion/completions/camctl", pfx);
+		else snprintf(buf, n, "%s/.local/share/bash-completion/completions/camctl", home);
+		*where = "bash-completion";
+		*tip = "bash-completion 自动扫这个目录，不用改 ~/.bashrc";
+	} else if (which == 1) {
+		if (pfx && *pfx) snprintf(buf, n, "%s/share/zsh/site-functions/_camctl", pfx);
+		else snprintf(buf, n, "%s/.zfunc/_camctl", home);
+		*where = "zsh fpath";
+		*tip = "zsh 的 fpath 默认含这个目录，不用改 ~/.zshrc";
+	} else {
+		snprintf(buf, n, "%s/.config/fish/completions/camctl.fish", home);
+		*where = "fish completions";
+		*tip = "fish 自动加载 completions 目录，不用改 config.fish";
+	}
+}
+
+static int dir_ok(const char *p)
+{
+	struct stat st;
+	return p && *p && stat(p, &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+/* 装到 shell 自己会读的补全目录：不 source、不改 rc、不碰启动文件 */
+static int comp_install(int which)
+{
+	const char *prefix = getenv("PREFIX");          /* Termux: /data/data/com.termux/files/usr */
+	const char *home = getenv("HOME");
+	if (!home || !*home) home = ".";
+
+	char dir[640], alt[640], path[768], mk[700];
+	dir[0] = alt[0] = 0;
+	if (which == 0) {
+		if (prefix && *prefix) snprintf(dir, sizeof dir, "%s/share/bash-completion/completions", prefix);
+		snprintf(alt, sizeof alt, "%s/.local/share/bash-completion/completions", home);
+	} else if (which == 1) {
+		if (prefix && *prefix) snprintf(dir, sizeof dir, "%s/share/zsh/site-functions", prefix);
+		/* zsh 没有「用户级自动加载」目录，只能进 fpath 里那一处 */
+	} else {
+		if (prefix && *prefix) snprintf(dir, sizeof dir, "%s/share/fish/vendor_completions.d", prefix);
+		snprintf(alt, sizeof alt, "%s/.config/fish/completions", home);
+	}
+
+	const char *use = dir_ok(dir) ? dir : NULL;
+	if (!use && alt[0]) {
+		if (dir_ok(alt)) use = alt;
+		else {
+			snprintf(mk, sizeof mk, "mkdir -p '%s' 2>/dev/null", alt);
+			if (system(mk) == 0 && dir_ok(alt)) use = alt;
+		}
+	}
+	if (!use) {
+		of("%s\n", ERC("这台机器没有 shell 会自动读取的补全目录"));
+		if (which == 0) of("%s\n", DMC("bash 要 bash-completion：pkg install bash-completion"));
+		if (which == 1) of("%s\n", DMC("zsh 的 site-functions 在 zsh 包里，先 pkg install zsh"));
+		of("%s camctl completion %s\n", DMC("也可以直接打印脚本自己放："),
+		   which == 0 ? "bash" : (which == 1 ? "zsh" : "fish"));
+		return 1;
+	}
+
+	const char *fname = which == 0 ? "camctl" : (which == 1 ? "_camctl" : "camctl.fish");
+	const char *body = which == 0 ? COMP_BASH : (which == 1 ? COMP_ZSH : COMP_FISH);
+	snprintf(path, sizeof path, "%s/%s", use, fname);
+	if (write_file(path, body) != 0) {
+		of("%s %s\n", ERC("写不进去："), path);
+		return 1;
+	}
+	of("%s%s\n", OKC("✔ 已装到："), path);
+	if (which == 0) {
+		if (strstr(path, ".local/share"))
+			of("%s\n", DMC("bash-completion 会自动读这个用户目录（没装先 pkg install bash-completion），不用 source"));
+		else
+			of("%s\n", DMC("bash-completion 按需加载这个目录，开新终端就认，不用 source、不用改 .bashrc"));
+	} else if (which == 1) {
+		of("%s\n", DMC("compinit 自动扫 site-functions，开新 zsh 就能用，不用改 .zshrc"));
+	} else {
+		if (strstr(path, "vendor_completions.d"))
+			of("%s\n", DMC("fish 自动加载 vendor_completions.d，开新终端就能用"));
+		else
+			of("%s\n", DMC("fish 自动加载 ~/.config/fish/completions，开新终端就能用"));
+	}
+	of("%s\n", DMC("按 Tab 就有：camctl <Tab> / camctl create <Tab>"));
+	return 0;
+}
+
+static int cmd_completion(int argc, char **argv)
+{
+	const char *a = argc >= 2 ? argv[1] : NULL;
+	if (!a || !*a) {
+		/* 不带参就按 $SHELL 猜，省得记参数 */
+		int w = shell_from_name(getenv("SHELL"));
+		if (w < 0) w = 0;
+		oputs(w == 0 ? COMP_BASH : (w == 1 ? COMP_ZSH : (w == 2 ? COMP_FISH : COMP_SH_NOTE)));
+		if (w == 3) return 0;
+		of("\n%s\n", DMC("装进启动文件：camctl completion install"));
+		return 0;
+	}
+	if (!strcmp(a, "install")) {
+		int w = shell_from_name(argc >= 3 ? argv[2] : getenv("SHELL"));
+		if (w < 0) w = 0;
+		if (w == 3) { oputs(COMP_SH_NOTE); return 1; }
+		return comp_install(w);
+	}
+	int w = shell_from_name(a);
+	if (w < 0) {
+		of("%s\n", ERC("用法：camctl completion [bash|zsh|fish|install [bash|zsh|fish]]"));
+		return 2;
+	}
+	if (w == 3) { oputs(COMP_SH_NOTE); return 0; }
+	oputs(w == 0 ? COMP_BASH : (w == 1 ? COMP_ZSH : COMP_FISH));
+	return 0;
+}
+
 static int run_cmd(int argc, char **argv);
 
 /* 白名单子命令 */
@@ -3829,7 +4465,8 @@ static const char *ALLOW[] = {
 	"status", "config", "pair", "passwd", "password", "reset", "network", "net", "remote", "log", "snap", "url", "update-app", "plugin", "obs", "fingerpoint", "trust", "webpass", "loginpass", "wpass", "ident", "device", "devname",
 	"startservice", "stopservice", "restartservice",
 	"doctor", "clean-package", "cleanpkg", "help", "?", "-h", "--help",
-	"scene", "add", "cwd", "cd", "ls", "gnu", NULL
+	"scene", "add", "cwd", "cd", "ls", "gnu",
+	"create", "new", "delete", "del", "rm", "completion", NULL
 };
 
 static int allowed(const char *w)
@@ -4678,7 +5315,10 @@ static int organize(int del, int argc, char **argv)
 			if (i + 1 < argc) scn = argv[++i];
 			continue;
 		}
-		if (!strcmp(t, "--bind-scenes-collection") || !strcmp(t, "--bind-collection") ||
+		if (!strcmp(t, "--bind-scenes-collection") || !strcmp(t, "--bind-scene-collection") ||
+		    !strcmp(t, "--bind-scenes-collections") || !strcmp(t, "--bind-scene-collections") ||
+		    !strcmp(t, "--scene-collection") || !strcmp(t, "--scenes-collection") ||
+		    !strcmp(t, "--bind-collection") ||
 		    !strcmp(t, "--collection") || !strcmp(t, "--col") || !strcmp(t, "-c")) {
 			if (i + 1 < argc) colp = argv[++i];
 			continue;
@@ -4688,7 +5328,13 @@ static int organize(int del, int argc, char **argv)
 			if (i + 1 < argc) { slot = slot_parse(argv[++i]); has_slot = 1; }
 			continue;
 		}
-		if (t[0] == '-') continue;
+		/* 不认的选项就地报错：以前是静默跳过，结果「参数没生效」也照样把源加上去，
+		   看着就像「CLI 里没写的也变成写了」 */
+		if (t[0] == '-') {
+			of("%s %s\n", ERC("不认的选项："), t);
+			of("%s\n", DMC("一个参数都没生效，什么都没动。绑集合写 --bind-scenes-collection（也认 --bind-scene-collection / -c）"));
+			return 2;
+		}
 		if (!strcmp(kind, "track")) {
 			if (pos == 0) { type = t; pos = 1; }
 			else if (pos == 1) {
@@ -4742,12 +5388,16 @@ static int organize(int del, int argc, char **argv)
 	}
 	int ok = json_bool(r, "ok", 0);
 	int created = json_bool(r, "created", 0);
+	int renam = json_bool(r, "renamed", 0);
 	char rcol[200] = "", rsc[200] = "", rins[200] = "", rnm[200] = "", why[400] = "";
+	char srcs[16][64];
+	int nsrc;
 	json_str(r, "col", rcol, sizeof rcol);
 	json_str(r, "scene", rsc, sizeof rsc);
 	json_str(r, "inst", rins, sizeof rins);
 	json_str(r, "name", rnm, sizeof rnm);
 	json_str(r, "why", why, sizeof why);
+	nsrc = json_arr_strings(r, "sources", srcs, 16);
 	free(r);
 	if (!ok) {
 		of("%s %s\n", ERC("没成："), why[0] ? why : "APP 说不行，但没给原因");
@@ -4780,15 +5430,27 @@ static int organize(int del, int argc, char **argv)
 	} else {
 		if (!rnm[0] && nm) snprintf(rnm, sizeof rnm, "%s", nm);
 		int at = slot_parse(rins);
+		const char *head = created ? "✔ 已创建：" : (renam ? "✔ 名字挂上了：" : "✔ 已经有：");
+		const char *tail = created ? "" : (renam ? "，这一路本来就在，这次只补了名字" : "，本次没有改动");
 		if (rnm[0])
 			of("%s集合 %s / 场景 %s / 源「%s」（%s，第 %d 路%s）%s\n",
-			   OKC(created ? "✔ 已创建：" : "✔ 已经有："), rcol, rsc, rnm, rins, at,
-			   !strcmp(type, "mic") ? "，录音设备" : "", created ? "" : "，没重复加");
+			   OKC(head), rcol, rsc, rnm, rins, at,
+			   !strcmp(type, "mic") ? "，录音设备" : "", tail);
 		else
 			of("%s集合 %s / 场景 %s / 源 %s（第 %d 路%s）%s\n",
-			   OKC(created ? "✔ 已创建：" : "✔ 已经有："), rcol, rsc, rins, at,
-			   !strcmp(type, "mic") ? "，录音设备" : "", created ? "" : "，没重复加");
-		if (!created) of("  %s\n", DMC("要换位置先 delete 再 create；播放列表跟实例走，不会因为重新建丢曲"));
+			   OKC(head), rcol, rsc, rins, at,
+			   !strcmp(type, "mic") ? "，录音设备" : "", tail);
+		if (nsrc > 0) {
+			of("%s", DMC("  这一场现在挂着："));
+			for (int k = 0; k < nsrc; k++) of("%s%s", k ? "、" : "", srcs[k]);
+			of("\n");
+		} else {
+			of("%s\n", DMC("  这一场现在一路源都没有"));
+		}
+		if (!created && !renam)
+			of("  %s\n", DMC("要换位置先 delete 再 create；播放列表跟实例走，不会因为重新建丢曲"));
+		if (!created && !renam)
+			of("  %s\n", DMC("APP 在后台时界面不刷新，回前台（或下拉）才看到；上面这行的实例名才是真的"));
 	}
 	of("%s%s\n", DMC("看现状：camctl scene --collection "), DMC(rcol));
 	return 0;
@@ -5256,6 +5918,9 @@ static int run_cmd(int argc, char **argv)
 	if (!strcmp(c, "gnu")) return cmd_gnu(argc, argv);
 	if (!strcmp(c, "media") || !strcmp(c, "songs") || !strcmp(c, "tracks")) return cmd_media(argc, argv);
 	if (!strcmp(c, "player") || !strcmp(c, "play")) return cmd_player(argc, argv);
+	if (!strcmp(c, "completion") || !strcmp(c, "complete") || !strcmp(c, "comp"))
+		return cmd_completion(argc, argv);
+	if (!strcmp(c, "__comp")) return cmd_comp(argc, argv);
 	if (!strcmp(c, "web")) return cmd_web(argc, argv);
 	of("%s\n", ERC("不认识的命令，输入 help"));
 	return 2;

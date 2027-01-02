@@ -788,6 +788,7 @@ public class HttpServer {
                 catch (Throwable ignored) { slot = 1; }
                 boolean ok = false;
                 boolean created = false;
+                boolean renamed = false;
                 String inst = "";
                 String why = "";
                 String goneName = "";
@@ -865,8 +866,12 @@ public class HttpServer {
                                     inst = got;
                                     if (!had) created = true;
                                     /* 只给还没名字的那一路命名：位置上是别人的源时，别把人家的名字顶掉 */
-                                    if (srcName.length() > 0 && ps.srcName(col, sceneArg, inst).length() == 0)
+                                    if (srcName.length() > 0 && ps.srcName(col, sceneArg, inst).length() == 0) {
                                         ps.setSrcName(col, sceneArg, inst, srcName);
+                                        /* 这一路本来就在、只是这次才挂上名字：这是实打实的改动，
+                                           回显不能报「没重复加」，否则看着像「说加了其实没加」 */
+                                        renamed = true;
+                                    }
                                     String cur = ps.editInst(col, sceneArg);
                                     if (cur == null || cur.length() == 0) ps.setEditInst(col, sceneArg, inst);
                                 } else if (useSlot < 0) {
@@ -900,7 +905,20 @@ public class HttpServer {
                   .append(",\"name\":\"").append(jesc("track".equals(kind)
                           ? (del ? goneName : ps.srcName(col, sceneArg, inst)) : ""))
                   .append("\",\"created\":").append(created)
-                  .append(",\"why\":\"").append(jesc(why)).append("\"}");
+                  .append(",\"renamed\":").append(renamed)
+                  .append(",\"sources\":[");
+                /* 这一场现在到底挂着哪几路源：让 CLI 当场自证「加没加」，
+                   不用再靠界面回看（APP 在后台时界面本来就不刷新） */
+                boolean firstSrc = true;
+                try {
+                    for (String one : ps.sourcesOf(col, sceneArg)) {
+                        if (!firstSrc) sb.append(',');
+                        sb.append('"').append(jesc(one)).append('"');
+                        firstSrc = false;
+                    }
+                } catch (Throwable ignored) { }
+                sb.append(']');
+                sb.append(",\"why\":\"").append(jesc(why)).append("\"}");
                 send(s, "application/json; charset=utf-8", sb.toString().getBytes("UTF-8"), true);
                 return;
             } else if ("/api/player/add".equals(route)) {

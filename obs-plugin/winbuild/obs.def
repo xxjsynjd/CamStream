@@ -50,3 +50,4 @@ obs_source_get_audio_mixers
 obs_data_set_default_double
 obs_find_module_file
 bmemdup
+obs_get_video_info
