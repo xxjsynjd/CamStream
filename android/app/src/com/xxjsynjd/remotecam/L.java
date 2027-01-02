@@ -280,6 +280,10 @@ public final class L {
         M.put("srcEdit", new String[]{"正在编辑","Editing","Редактируется","En cours d'édition","編集中","In Bearbeitung","Editando","Editando"});
         M.put("srcAdd", new String[]{"添加源","Add source",null,null,null,null,null,null});
         M.put("srcAddNone", new String[]{"所有源都已经在这个场景里了","Every source is already in this scene",null,null,null,null,null,null});
+        M.put("srcMicAlready", new String[]{
+            "这个场景里已经有一路录音设备了（一个场景只挂一路）。要换输入设备去「设置 · 音频 · 录音设备（麦克风）」；要把这一路从场景里去掉，用源列表下面的减号。",
+            "This scene already has a recording device — a scene can hold only one. Change the input in Settings · Audio · Recording device (mic); remove it from the scene with the minus button under the source list.",
+            null,null,null,null,null,null});
         M.put("srcKeepPlayer", new String[]{"播放器源不能移除，至少要留一个源","The player source stays — a scene needs at least one source",null,null,null,null,null,null});
         M.put("srcHint", new String[]{"点一行启用或停用；↑↓ 调顺序，+ − 增删。这里列的就是当前场景实际输出的那几路。","Tap a row to toggle it; ↑↓ reorder, + − add/remove. These are the sources this scene actually outputs.",null,null,null,null,null,null});
         M.put("sceneHint", new String[]{"点一下切到这个场景（按它挂的源启停播放器与麦克风）；长按可改名或删除。","Tap to switch (its sources start or stop the player and mic); long-press to rename or delete.",null,null,null,null,null,null});

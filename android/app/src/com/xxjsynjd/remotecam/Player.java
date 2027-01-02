@@ -306,20 +306,41 @@ public class Player {
      */
     public void setQueue(final List<File> list, final int start, final boolean autoPlay,
                          final String dirLabel) {
+        setQueueInternal(list, start, autoPlay, dirLabel, false);
+    }
+
+    /**
+     * 明确的「重装并起播」：先拆链路再从 start 起，即使列表内容一模一样。
+     * 导入 M3U8、网页下发新队列这类「用户就是要它按这份列表从头来一遍」的动作用它。
+     */
+    public void forceSetQueue(final List<File> list, final int start, final boolean autoPlay,
+                              final String dirLabel) {
+        setQueueInternal(list, start, autoPlay, dirLabel, true);
+    }
+
+    private void setQueueInternal(final List<File> list, final int start, final boolean autoPlay,
+                                  final String dirLabel, final boolean force) {
         ui.post(new Runnable() {
             @Override public void run() {
-                /* 队列内容一模一样、而且这条链路还热着，就别动它：
-                   从设置页返回、界面重建、刷新列表都会把同一批歌再 setQueue 一次，
-                   以前无条件 release，正在解码的那条链路当场被拆——听感上是
-                   「歌还在响（另一路），控制条回到 00:00 + ▶」或者干脆从头另起一路 */
-                boolean keep;
+                /* 队列内容一模一样就别动它：加媒体源、切监听设备、界面重建、刷新列表
+                   都会把同一批歌再 setQueue 一次。以前这里还要「start 等于当前下标」才肯
+                   放过，可场景对账传的 start 是 0 —— 正在放第 5 首时这一条必然不成立，
+                   于是无条件 release 再 play(0)，听感就是「一加源 / 一切监听设备，
+                   所有列表都从头重放」。现在只认内容：一样就只对齐目录标签，
+                   解码链路、当前曲目、光标全部原地不动。 */
+                boolean same;
                 synchronized (Player.this) {
-                    keep = pcm != null && list != null && tracks.equals(list)
-                            && (start < 0 || start == idx);
+                    same = !force && list != null && tracks.equals(list);
                 }
-                if (keep) {
-                    if (dirLabel != null) dir = dirLabel;
-                    DiagLog.log("队列内容没变（" + count() + " 首），保留正在放的链路不重载");
+                if (same) {
+                    synchronized (Player.this) {
+                        if (dirLabel != null) dir = dirLabel;
+                        queueSet = true;
+                    }
+                    DiagLog.log("队列内容没变（" + count() + " 首），保留正在放的链路与光标");
+                    /* 链路被外部动作拆了（系统回收解码器之类）：按上次的位置续上，
+                       不要从 0 重来，也不再重装队列 */
+                    if (pcm == null && (autoPlay || wantPlay)) playAt(-1, markPos);
                     return;
                 }
                 release();

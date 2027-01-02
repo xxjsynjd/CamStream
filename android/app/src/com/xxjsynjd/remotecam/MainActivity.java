@@ -1486,6 +1486,10 @@ public class MainActivity extends Activity {
      * 只在当前这一路既没声也没进度时才跟，用户手动选定的那一路不抢。
      */
     private boolean followPlayingSource() {
+        /* 用户自己选定了要编辑的那一路（哪怕它是空的、还没加歌），就别再抢：
+           他要编辑的就是这一路，tick 每 250ms 把他拽回正在出声的那一路，
+           表现就是「播放中去编辑空轨道，光标自己跳回去」 */
+        if (followPinned) return false;
         Player now = cur();
         if (now != null && (now.isPlayingNow() || now.posMs() > 0 || now.durMs() > 0)) return false;
         PlaylistStore ps = PlaylistStore.get(this);
@@ -1551,9 +1555,11 @@ public class MainActivity extends Activity {
             b.setSrcName(p.busSrc(), sourceName(inst));
             /* 新加的实例跟着主播放器走：主的那路开着监听/输出，新加的也开，
                否则加完听不见，会以为是没生效 */
-            /* 加进来就能听见：新实例一路默认开输出与监听，否则「可同时出声」等于没实现 */
+            /* 加进来就能听见：新实例一路默认开输出，第一次建出来时监听也默认开；
+               但这一路要是存过监听开关（用户上次手动关掉过），就照存的来，
+               别一重启/一重建就把他的选择又掰回「开」 */
             b.setOutput(p.busSrc(), true);
-            b.setMonitor(p.busSrc(), true);
+            if (!b.hasSavedMonitor(p.busSrc())) b.setMonitor(p.busSrc(), true);
         }
         return p;
     }
@@ -3300,6 +3306,9 @@ public class MainActivity extends Activity {
         ticker.removeCallbacksAndMessages(null);
         audioTickOn = false;
         audioTicker.removeCallbacksAndMessages(null);
+        /* 跟 OBS 退出时一样，把每轨的监听/输出/推子/同步整份落一次盘：
+           进程随后被系统收掉也不丢最后那几次点击 */
+        try { AudioBus.get().saveAll(); } catch (Throwable ignored) { }
     }
 
     /** ADB 注入：先试着直连（配对过就能连），连不上再要配对码 */
@@ -4903,6 +4912,13 @@ public class MainActivity extends Activity {
 
     /** 播放列表页 / 进度条当前编辑与跟随的媒体源实例（默认主实例） */
     private String curInst = "player";
+    /**
+     * 用户自己点选了要编辑的那一路（尤其是还没加歌的空轨道）。
+     * 钉住之后 tick 里的「控制条跟到正在出声的那一路」不再把他拽走 ——
+     * 以前一边放歌一边去编辑空轨道，光标和列表会自己跳回正在播的那一首。
+     * 界面重建（onCreate）时自然复位成 false，重建后仍然会跟一次。
+     */
+    private boolean followPinned;
     private String lastTapId;
     /** 正在原地改名的源实例（null = 没有在改名） */
     private String renamingId;
@@ -4999,8 +5015,10 @@ public class MainActivity extends Activity {
             refreshSourcesPage();
             return;
         }
-        if (id.equals(curInst)) { refreshPlayList(); return; }
+        if (id.equals(curInst)) { followPinned = true; refreshPlayList(); return; }
         curInst = id;
+        /* 手动点过这一路 = 钉住，控制条不再自己跟去别处 */
+        followPinned = true;
         try {
             PlaylistStore pE = PlaylistStore.get(this);
             pE.setEditInst(pE.currentName(), pE.curSceneName(pE.currentName()), id);
@@ -6193,11 +6211,20 @@ public class MainActivity extends Activity {
         final java.util.List<String> can = new java.util.ArrayList<String>();
         /* 媒体源可以重复加：每加一次自动编号成「播放器 2」「播放器 3」 */
         can.add("player");
-        if (!srcs.contains("mic")) can.add("mic");
+        /* 录音设备这一项常驻。以前它只在「场景里还没有麦克风」时才列出来，
+           场景一旦挂了一路麦克风，添加源里就整项消失，看起来像被删掉了 ——
+           现在照旧列着，只是标上「已在场景」，点它给一句提示，不再让人猜 */
+        final boolean hasMic = srcs.contains("mic");
+        can.add("mic");
         final String[] labels = new String[can.size()];
         for (int i = 0; i < can.size(); i++) {
             String base = can.get(i);
-            if ("mic".equals(base)) { labels[i] = sourceName("mic"); continue; }
+            if ("mic".equals(base)) {
+                /* 跟「设置 · 音频」里那一行同一个说法（录音设备（麦克风）），
+                   以前这里只写「麦克风」，找「录音设备」的人会以为这一项不见了 */
+                labels[i] = L.t("devAudio") + (hasMic ? "（已在场景）" : "");
+                continue;
+            }
             int slot = 1;
             while (srcs.contains(slot == 1 ? "player" : "player#" + slot)) slot++;
             labels[i] = slot == 1 ? L.t("srcPlayer")
@@ -6207,6 +6234,12 @@ public class MainActivity extends Activity {
                 .setTitle(L.t("srcAdd"))
                 .setItems(labels, new android.content.DialogInterface.OnClickListener() {
                     @Override public void onClick(android.content.DialogInterface d, int which) {
+                        /* 麦克风一个场景只能挂一路：已经有了就说清楚，别悄悄什么都不做 */
+                        if ("mic".equals(can.get(which)) && hasMic) {
+                            Toast.makeText(MainActivity.this,
+                                    L.t("srcMicAlready"), Toast.LENGTH_LONG).show();
+                            return;
+                        }
                         String got = ps.addSource(cur, scene, can.get(which));
                         if (got == null) {
                             Toast.makeText(MainActivity.this, L.t("srcAddNone"),
@@ -6218,6 +6251,19 @@ public class MainActivity extends Activity {
                             playerFor(got);
                         }
                         applyScene(cur, scene, true);
+                        if (PlaylistStore.isMedia(got)) {
+                            /* 刚加的这一路直接成为编辑源（OBS 里新增源就是选中它）：
+                               空轨道也能立刻往里加歌，不会再被「这一路没曲目」抢回主路，
+                               更不会因为 applyScene 重装队列把正在放的歌从头来过 */
+                            curInst = got;
+                            followPinned = true;
+                            try {
+                                PlaylistStore pS = PlaylistStore.get(MainActivity.this);
+                                pS.setEditInst(cur, scene, got);
+                            } catch (Throwable ignored) { }
+                            refreshPlayList();
+                            refreshSourcesPage();
+                        }
                         DiagLog.log("源已添加：" + sourceName(got));
                     }
                 })
@@ -6470,8 +6516,15 @@ public class MainActivity extends Activity {
            这个场景里），可曲目躺在 player#2 上 —— 那种情况下「还在本场景里」不足以说明能用，
            所以切场景一律重选一次。 */
         String storeHere = curInst == null ? "" : String.valueOf(ps.tracksOf(col, name, curInst).size());
-        if (switched || curInst == null || !mediaIds.contains(curInst)
-                || ps.tracksOf(col, name, curInst).isEmpty()) {
+        /* switched 里也包含 force（同场景再对账一次）。真换场景当然要重选编辑源；
+           同场景的 force 只是对账，用户手动钉住的那一路（哪怕它还是空的、还没加歌）
+           不能被「这一路没曲目」这条判据抢走，否则加个源、切个监听设备回来，
+           正在编辑的空轨道就被换成了有歌的那一路。 */
+        boolean realSwitch = !before.equals(name);
+        boolean pinnedHere = followPinned && curInst != null && mediaIds.contains(curInst);
+        if ((switched && realSwitch && !pinnedHere)
+                || curInst == null || !mediaIds.contains(curInst)
+                || (!followPinned && ps.tracksOf(col, name, curInst).isEmpty())) {
             String remember = ps.editInst(col, name);
             boolean remOk = remember.length() > 0 && mediaIds.contains(remember)
                     && !ps.tracksOf(col, name, remember).isEmpty();
@@ -7142,7 +7195,9 @@ public class MainActivity extends Activity {
                         Toast.LENGTH_SHORT).show();
                 return;
             }
-            cur().setQueue(list, 0, true, "（M3U8 播放列表）");
+            /* 导入是明确的「按这份列表从头来一遍」：即便跟当前队列内容一样也要真的重装起播，
+               所以走 forceSetQueue，不吃 setQueue 里那条「内容没变就别动」的捷径 */
+            cur().forceSetQueue(list, 0, true, "（M3U8 播放列表）");
             /* 播放列表是挂在场景上的：导入的东西必须落到当前集合的当前场景，
                否则一切场景/一重启就跟没导入过一样 */
             PlaylistStore psImp = PlaylistStore.get(this);

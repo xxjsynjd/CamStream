@@ -111,12 +111,39 @@ public final class AudioBus {
                 lock[s] = prefs.getBoolean("lock" + s, false);
                 syncMs[s] = prefs.getInt("sync" + s, 0);
                 meterVertical = prefs.getBoolean("meterVertical", true);
-                /* 监听不跨启动恢复：上次忘了关，下次一开 APP 就啸叫/漏音 */
-                monOn[s] = false;
+                /* 轨道级监听开关跟 OBS 一样持久化：OBS 退出时会把这个源
+                   「监听 / 监听并输出 / 关闭」写进场景集合，下次打开还是那个样子。
+                   以前这里硬写成 false，「上次忘了关就啸叫」的顾虑换来的结果是
+                   用户每次都得重新点一遍每一条轨的监听 —— 现在照存照读。
+                   设备选「已禁用」时 setMonitor 那条路径本来就不起混音，不会漏音。 */
+                monOn[s] = prefs.getBoolean("mon" + s, false);
+                if (monOn[s]) monRestore = true;
+            }
+            if (monRestore) {
+                /* 恢复出来的监听要在这一轮 attach 之后自己起来：
+                   AudioTrack 与混音线程都在 startMonitor 里，这里直接补一次 */
+                startMonitor();
+                DiagLog.log("监听：按上次保存的轨道状态恢复（"
+                        + monitorCount() + " 路开着）");
             }
         } catch (Throwable t) {
             DiagLog.log("音频总线：读偏好失败 " + t);
         }
+    }
+
+    /** 恢复出来的监听（attach 里读回来的） */
+    private boolean monRestore;
+
+    /** 有几路开着监听（日志与恢复用） */
+    public int monitorCount() {
+        int n = 0;
+        for (int i = 0; i < SRC_COUNT; i++) if (monOn[i]) n++;
+        return n;
+    }
+
+    /** 这一路有没有被用户显式点过监听开关（新加出来的实例靠它决定「默认开」还是「照上次」） */
+    public boolean hasSavedMonitor(int src) {
+        return prefs != null && prefs.getBoolean("monSet" + src, false);
     }
 
     private void save(int src) {
@@ -132,6 +159,32 @@ public final class AudioBus {
                     .putInt("sync" + src, syncMs[src])
                     .apply();
         } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * 把每条轨的全部开关一次性落盘（OBS 退出时也会整份存一遍）。
+     * 单条改动走 save(src) 的 apply 异步写，这里在界面销毁前做一次同步兜底，
+     * 免得进程被系统直接收掉时最后几次点击没写进去。
+     */
+    public void saveAll() {
+        if (prefs == null) return;
+        try {
+            SharedPreferences.Editor e = prefs.edit();
+            for (int s = 0; s < SRC_COUNT; s++) {
+                e.putBoolean("out" + s, outOn[s]);
+                e.putBoolean("mon" + s, monOn[s]);
+                e.putBoolean("mute" + s, muted[s]);
+                e.putFloat("gain" + s, gainDb[s]);
+                e.putBoolean("hide" + s, hid[s]);
+                e.putBoolean("lock" + s, lock[s]);
+                e.putInt("sync" + s, syncMs[s]);
+            }
+            e.putBoolean("meterVertical", meterVertical);
+            e.commit();
+            DiagLog.log("音频总线：轨道开关已整体保存（监听 " + monitorCount() + " 路开着）");
+        } catch (Throwable t) {
+            DiagLog.log("音频总线：整体保存失败 " + t);
         }
     }
 
@@ -164,6 +217,11 @@ public final class AudioBus {
     public void setMonitor(int src, boolean on) {
         monOn[src] = on;
         save(src);
+        /* 另外记一笔「这一路的监听是用户亲手定的」：saveAll 会把 8 条轨全写一遍，
+           光看有没有 mon 这个键分不出「用户选过」和「整体保存时顺手写的」 */
+        if (prefs != null) {
+            try { prefs.edit().putBoolean("monSet" + src, true).apply(); } catch (Throwable ignored) { }
+        }
         if (on) {
             monRing[src].clear();   /* 别把刚开之前攒的旧音频倒出来 */
             /* 设备选了「已禁用」时只记开关、不起混音，免得白占一根 AudioTrack */
