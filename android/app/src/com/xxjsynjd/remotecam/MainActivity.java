@@ -611,6 +611,9 @@ public class MainActivity extends Activity {
                                 String.format(L.t("libCount"), sp.count()),
                                 Toast.LENGTH_SHORT).show();
                         syncViews();
+                        /* 重扫之后目录顺序可能整体挪了位：把列表滚到当前光标那一行，
+                           别让人自己去几百首里翻「刚才是哪首」 */
+                        scrollPlayToCurrent();
                     }
                 }, tdp);
         android.widget.ImageView dirBtn = libIconBtn(R.drawable.ic_obs_folder, L.t("libDir"),
@@ -6725,6 +6728,25 @@ public class MainActivity extends Activity {
     private long plRebuildAt = 0;
 
     /** 重建播放列表（曲目数变了才调，别每 500ms 都重建） */
+    /** 把播放列表滚到当前光标所在的那一行（重扫曲库 / 重灌列表之后用） */
+    private void scrollPlayToCurrent() {
+        if (playList == null || playAdapter == null) return;
+        final Player p = cur();
+        if (p == null) return;
+        final int want = p.index();
+        if (want < 0) return;
+        for (int i = 0; i < playAdapter.getCount(); i++) {
+            if (playAdapter.realIndex(i) != want) continue;
+            final int shown = i;
+            playList.post(new Runnable() {
+                @Override public void run() {
+                    if (playList != null) playList.setSelection(shown);
+                }
+            });
+            return;
+        }
+    }
+
     private void refreshPlayList() {
         if (playList == null || playAdapter == null) return;
         PlaylistStore psr = PlaylistStore.get(this);

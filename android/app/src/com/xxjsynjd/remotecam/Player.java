@@ -159,6 +159,10 @@ public class Player {
     public synchronized void scan() {
         File f = resolveDir(new Config(ctx).playerDir());
         dir = f.getAbsolutePath();
+        /* 重扫前先记下「光标当前指着的那首」的绝对路径。目录里一有增删，按文件名排出来
+           的顺序就整体错位，只留一个数字下标的话，重扫完光标会落到别的歌上，正在放的
+           那首也跟着错位（下一首/上一首全乱）。 */
+        String keep = (idx >= 0 && idx < tracks.size()) ? tracks.get(idx).getAbsolutePath() : null;
         tracks.clear();
         String[] names = f.list();
         if (names != null) {
@@ -172,8 +176,18 @@ public class Player {
                 if (t.isFile() && t.length() > 0) tracks.add(t);
             }
         }
-        if (idx >= tracks.size()) idx = tracks.isEmpty() ? -1 : 0;
-        DiagLog.log("媒体库：" + tracks.size() + " 首 / " + dir);
+        /* 按路径把光标找回来：列表顺序变了，行号就不作数了。只有这首真的从目录里删掉
+           （找不到路径）才退回老规矩 —— 原来的位子还在就把位子留着，越界就收回头 */
+        int back = -1;
+        if (keep != null) {
+            for (int i = 0; i < tracks.size(); i++) {
+                if (keep.equals(tracks.get(i).getAbsolutePath())) { back = i; break; }
+            }
+        }
+        if (back >= 0) idx = back;
+        else if (idx >= tracks.size()) idx = tracks.isEmpty() ? -1 : 0;
+        DiagLog.log("媒体库：" + tracks.size() + " 首 / " + dir
+                + (back >= 0 ? "，光标跟随到第 " + (back + 1) + " 首" : ""));
         queueSet = true;
     }
 
