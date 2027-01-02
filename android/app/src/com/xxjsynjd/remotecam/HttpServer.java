@@ -753,6 +753,115 @@ public class HttpServer {
                 sb.append("]}");
                 send(s, "application/json; charset=utf-8", sb.toString().getBytes("UTF-8"), true);
                 return;
+            } else if ("/api/create".equals(route) || "/api/delete".equals(route)) {
+                /* 集合 / 场景 / 源实例的增删 —— camctl 的
+                   `create track player 01 --bind-scene test --bind-scenes-collection 019`
+                   这一族走这里；改的是界面同一份库，改完让界面跟着走 */
+                if (!operatorAuthorized(ip, webTok, camPass, appId, path, sigHeader)) {
+                    deny401(s, "token or signature required");
+                    return;
+                }
+                boolean del = "/api/delete".equals(route);
+                PlaylistStore ps = PlaylistStore.get(host.context());
+                String kind = param(query, "kind");
+                if (kind == null || kind.length() == 0) kind = "track";
+                String colArg = param(query, "col");
+                String nameArg = param(query, "name");
+                String sceneArg = param(query, "scene");
+                String typeArg = param(query, "type");
+                String slotArg = param(query, "slot");
+                String col = (colArg != null && colArg.length() > 0) ? colArg : ps.currentName();
+                if (sceneArg == null || sceneArg.length() == 0) sceneArg = ps.curSceneName(col);
+                if (typeArg == null || typeArg.length() == 0) typeArg = "player";
+                int slot = 1;
+                try { if (slotArg != null && slotArg.length() > 0) slot = Integer.parseInt(slotArg.trim()); }
+                catch (Throwable ignored) { slot = 1; }
+                boolean ok = false;
+                boolean created = false;
+                String inst = "";
+                String why = "";
+                if ("collection".equals(kind)) {
+                    String n = (nameArg != null && nameArg.length() > 0) ? nameArg : col;
+                    col = n;                    /* 回显一律用点名的那个集合，别拿当前集合糊过去 */
+                    if (del) {
+                        ok = ps.remove(n);
+                        if (!ok) why = "至少留一套集合，或者这个名字不存在";
+                    } else {
+                        created = !ps.hasSet(n);
+                        ok = ps.ensureSet(n);
+                        if (!ok) why = "集合名不能用（空名或重名）";
+                    }
+                } else if ("scene".equals(kind)) {
+                    String n = (nameArg != null && nameArg.length() > 0) ? nameArg : sceneArg;
+                    sceneArg = n;               /* 同上：回显用点名的场景 */
+                    if (del) {
+                        ok = ps.removeScene(col, n);
+                        if (!ok) why = "这个集合里没有这个场景";
+                    } else {
+                        /* 集合没建也一起建出来，跟 track 那条一个规矩 */
+                        if (!ps.hasSet(col)) {
+                            if (ps.ensureSet(col)) created = true;
+                        }
+                        if (!ps.hasSet(col)) { ok = false; why = "集合建不出来：" + col; }
+                        else {
+                            if (!ps.hasScene(col, n)) created = true;
+                            ok = ps.ensureScene(col, n);
+                            if (!ok) why = "场景建不出来（名字空或重名）";
+                        }
+                    }
+                } else if ("track".equals(kind)) {
+                    inst = "mic".equals(typeArg) ? "mic" : (slot <= 1 ? "player" : "player#" + slot);
+                    if (del) {
+                        ok = ps.removeSource(col, sceneArg, inst);
+                        if (!ok) why = "这一场没有这路源：" + inst;
+                    } else {
+                        /* 集合没建就一起建出来：--bind-scenes-collection 得能真正兜底，
+                           否则「点名一个还没建的集合」这条命令就白跑 */
+                        if (!ps.hasSet(col)) {
+                            if (ps.ensureSet(col)) created = true;
+                        }
+                        if (!ps.hasSet(col)) { ok = false; why = "集合建不出来：" + col; }
+                        else {
+                            /* 场景没有就一起建出来：一条命令把「集合 → 场景 → 源」都摆好 */
+                            if (!ps.hasScene(col, sceneArg)) {
+                                ps.ensureScene(col, sceneArg);
+                                created = true;
+                            }
+                            boolean had = ps.sourcesOf(col, sceneArg).contains(inst);
+                            String got = ps.addSourceSlot(col, sceneArg, typeArg, slot);
+                            ok = got != null && got.length() > 0;
+                            if (ok) {
+                                inst = got;
+                                if (!had) created = true;
+                                String cur = ps.editInst(col, sceneArg);
+                                if (cur == null || cur.length() == 0) ps.setEditInst(col, sceneArg, inst);
+                            } else {
+                                why = slot < 0 || slot >= AudioBus.SRC_COUNT
+                                        ? ("第 " + slot + " 路放不下：音频总线一共 " + AudioBus.SRC_COUNT + " 路，0 号留给麦克风，播放器最多到 " + (AudioBus.SRC_COUNT - 1) + " 路")
+                                        : "场景不存在，先用 create scene 建一下";
+                            }
+                        }
+                    }
+                } else {
+                    why = "kind 只认 collection / scene / track";
+                }
+                if (ok && !del) {
+                    try {
+                        if ("track".equals(kind)) MainActivity.uiSelectInst(inst);
+                        else if ("scene".equals(kind)) MainActivity.uiSwitchScene(col, sceneArg);
+                        MainActivity.uiReloadPlaylist();
+                    } catch (Throwable ignored) { }
+                }
+                StringBuilder sb = new StringBuilder(200);
+                sb.append("{\"ok\":").append(ok)
+                  .append(",\"kind\":\"").append(jesc(kind))
+                  .append("\",\"col\":\"").append(jesc(col))
+                  .append("\",\"scene\":\"").append(jesc(sceneArg))
+                  .append("\",\"inst\":\"").append(jesc(inst))
+                  .append("\",\"created\":").append(created)
+                  .append(",\"why\":\"").append(jesc(why)).append("\"}");
+                send(s, "application/json; charset=utf-8", sb.toString().getBytes("UTF-8"), true);
+                return;
             } else if ("/api/player/add".equals(route)) {
                 /* 按后缀递归扫一个目录，把命中的音视频追加进当前场景当前实例的播放列表 ——
                    camctl 的 `camctl add mp3 /sdcard/Music` 就走这里，跟 APP 命令弹窗同一套扫描规则 */

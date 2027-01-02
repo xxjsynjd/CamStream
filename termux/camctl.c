@@ -36,7 +36,7 @@
 
 #include "page_html.h"   /* unsigned char page_html[]; unsigned int page_html_len; */
 
-#define VERSION "1.7.168"
+#define VERSION "1.7.169"
 
 static int g_app_port = 12569;
 /* 本机 camctl 要连的那台设备：默认本机回环，可用 config --local 指到另一台手机/平板 */
@@ -1975,19 +1975,39 @@ static int need_alive(void)
 }
 
 /* ------------------------------------------------------------------ JSON */
+/**
+ * 在扁平 JSON 里找一个 key 的值起点。
+ *
+ * 必须按「字符串 token 后面跟冒号才是 key」扫一遍，不能直接 strstr：
+ * 值里出现的同名字样（比如 "kind":"scene" 里那个 scene）会先被 strstr 撞上，
+ * 之后取到的位置又不是冒号，函数就白返回 NULL —— 远程读 /api/create 的返回时
+ * 踩过这个坑：场景名一直是空的。
+ */
 static const char *json_find(const char *j, const char *key)
 {
 	if (!j || !key) return NULL;
-	char pat[128];
-	snprintf(pat, sizeof pat, "\"%s\"", key);
-	const char *p = strstr(j, pat);
-	if (!p) return NULL;
-	p += strlen(pat);
-	while (*p && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) p++;
-	if (*p != ':') return NULL;
-	p++;
-	while (*p && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) p++;
-	return p;
+	size_t kl = strlen(key);
+	const char *p = j;
+	while (*p) {
+		if (*p != '"') { p++; continue; }
+		const char *s = p + 1, *e = s;
+		while (*e && *e != '"') {
+			if (*e == '\\' && e[1]) e++;
+			e++;
+		}
+		if (*e != '"') break;
+		const char *a = e + 1;
+		while (*a == ' ' || *a == '\t' || *a == '\n' || *a == '\r') a++;
+		if (*a == ':') {                        /* 后面跟冒号：这才是 key */
+			if ((size_t)(e - s) == kl && !strncmp(s, key, kl)) {
+				const char *v = a + 1;
+				while (*v == ' ' || *v == '\t' || *v == '\n' || *v == '\r') v++;
+				return v;
+			}
+		}
+		p = e + 1;                              /* 字符串 token 整体跳过，值里不会再被当 key */
+	}
+	return NULL;
 }
 
 static double json_num(const char *j, const char *key, double dflt)
@@ -3699,6 +3719,9 @@ static const char *CMD_HELP =
 "  media                       看手机曲库（当前曲目标 *）；media play <序号> 选曲\n"
 "  player                      播放控制台：←→ 进度 ±10s  ↑↓ 音量 ±5  回车 下一曲  空格 播放/暂停\n"
 "  scene                       看集合 / 场景 / 挂着的媒体源；scene set <名> 切场景；scene inst <player#2> 选源\n"
+"  create track player 01      建一路源并绑到场景/集合（--bind-scene <场景> --bind-scenes-collection <集合>）\n"
+"  create scene <名> | collection <名>   建场景 / 建集合（不给集合就进当前这一套）\n"
+"  delete track|scene|collection ...     删源 / 删场景 / 删集合，参数同 create\n"
 "  add mp3 /sdcard/Music       按后缀递归加进当前场景（-d N 限层数；不给目录用当前目录）\n"
 "  cd <目录> / cwd / ls [目录]  看和换「当前目录」——跟 APP 命令弹窗、追加本地音频页是同一个\n"
 "  gnu find . -name \"*.mp3\"    跑随包编进来的 GNU find（真 find，不是 APP 里那套简化语法）\n"
@@ -4517,22 +4540,38 @@ static int cmd_gnu(int argc, char **argv)
 /* 场景 / 媒体源：跟 APP 的「集合 → 场景 → 源」三层对着看 */
 static int cmd_scene(int argc, char **argv)
 {
-	if (argc >= 2 && (!strcmp(argv[1], "help") || !strcmp(argv[1], "?"))) {
+	if (argc >= 2 && (!strcmp(argv[1], "help") || !strcmp(argv[1], "?") ||
+			  !strcmp(argv[1], "-h") || !strcmp(argv[1], "--help"))) {
 		oputs("用法：camctl scene                  看集合 / 场景 / 几路媒体源，当前项标 *\n"
+		      "      camctl scene --collection <集合>  看指定的那一套（不给就看当前集合）\n"
 		      "      camctl scene set <场景名>     切场景（APP 开着会一起切过去）\n"
 		      "      camctl scene inst <实例id>    选当前在编辑哪一路（player / player#2 …）\n");
 		return 0;
 	}
-	char qs[800] = "";
+	/* --collection：create 建完想把那一套拎出来看一眼时用，不带就看当前集合 */
+	const char *colq = NULL;
+	for (int i = 1; i < argc; i++)
+		if ((!strcmp(argv[i], "--collection") || !strcmp(argv[i], "--col") || !strcmp(argv[i], "-c"))
+		    && i + 1 < argc) colq = argv[++i];
+	char qs[1000] = "";
 	char enc[700];
+	int hasq = 0;
+	if (colq) {
+		url_enc(colq, enc, sizeof enc);
+		snprintf(qs + strlen(qs), sizeof qs - strlen(qs), "col=%s", enc);
+		hasq = 1;
+	}
 	if (argc >= 3 && !strcmp(argv[1], "set")) {
 		url_enc(argv[2], enc, sizeof enc);
-		snprintf(qs, sizeof qs, "a=set&name=%s", enc);
+		snprintf(qs + strlen(qs), sizeof qs - strlen(qs), "%sa=set&name=%s", hasq ? "&" : "", enc);
+		hasq = 1;
 	} else if (argc >= 3 && (!strcmp(argv[1], "inst") || !strcmp(argv[1], "source"))) {
 		url_enc(argv[2], enc, sizeof enc);
-		snprintf(qs, sizeof qs, "inst=%s", enc);
-	} else if (argc >= 2 && strcmp(argv[1], "show") && strcmp(argv[1], "list")) {
-		of("%s camctl scene | scene set <名字> | scene inst <player|player#2>\n", ERC("用法："));
+		snprintf(qs + strlen(qs), sizeof qs - strlen(qs), "inst=%s", enc);
+		hasq = 1;
+	} else if (argc >= 2 && argv[1][0] != '-' && strcmp(argv[1], "show") && strcmp(argv[1], "list")) {
+		of("%s camctl scene [--collection 集合] | scene set <名字> | scene inst <player|player#2>\n",
+		   ERC("用法："));
 		return 2;
 	}
 	char *b = pget("/api/scene", qs[0] ? qs : NULL);
@@ -4561,6 +4600,159 @@ static int cmd_scene(int argc, char **argv)
 		if (ns <= 1) of("%s\n", DMC("只有一场：APP 里「加场景」之后再来看"));
 	}
 	free(b);
+	return 0;
+}
+
+/* ---------------- 集合 / 场景 / 源：create 与 delete 两族 ---------------- */
+
+static const char ORGANIZE_HELP[] =
+"用法：camctl create track <类型> <编号> [--bind-scene 场景] [--bind-scenes-collection 集合]\n"
+"      camctl create scene <场景名> [--bind-scenes-collection 集合]\n"
+"      camctl create collection <集合名>\n"
+"      camctl delete track <类型> <编号> [--bind-scene 场景] [--bind-scenes-collection 集合]\n"
+"      camctl delete scene <场景名> [--bind-scenes-collection 集合]\n"
+"      camctl delete collection <集合名>\n"
+"\n"
+"  类型：player（媒体播放器）/ mic（录音设备，一个场景只挂一路）\n"
+"  编号：01 → 第 1 路（player）、02 → 第 2 路（player#2）…，也可以直接写 player#2\n"
+"  --bind-scene             绑到哪个场景；没有就自动建（自带一路播放器源）\n"
+"  --bind-scenes-collection 绑到哪个集合；没有就自动建\n"
+"\n"
+"  例：camctl create track player 01 --bind-scene test --bind-scenes-collection 019\n"
+"      camctl create track mic --bind-scene 采访 --bind-scenes-collection 019\n"
+"      camctl delete track player 02 --bind-scene test --bind-scenes-collection 019\n"
+"\n"
+"  同名同号已经存在就按成功算，不会重复加；看现状用 camctl scene\n";
+
+/* 编号：01 / 1 / #2 / player#2 都认；player 与 mic 不带号算第 1 路 */
+static int slot_parse(const char *s)
+{
+	if (!s || !*s) return 1;
+	if (!strncasecmp(s, "player#", 7)) { int n = atoi(s + 7); return n < 1 ? 1 : n; }
+	if (!strncasecmp(s, "player", 6)) return 1;
+	if (s[0] == '#') { int n = atoi(s + 1); return n < 1 ? 1 : n; }
+	int n = atoi(s);
+	return n < 1 ? 1 : n;
+}
+
+/* 源类型：只有播放器与录音设备两种（录音设备一个场景一路） */
+static const char *type_norm(const char *t)
+{
+	if (!t || !*t) return "player";
+	if (!strcasecmp(t, "mic") || !strcasecmp(t, "audio") || !strcasecmp(t, "麦克风") ||
+	    !strcasecmp(t, "录音设备")) return "mic";
+	return "player";
+}
+
+static int organize(int del, int argc, char **argv)
+{
+	const char *kind, *type = "player", *nm = NULL, *scn = NULL, *colp = NULL;
+	int slot = 1, pos = 0;
+
+	if (argc >= 2 && (!strcmp(argv[1], "help") || !strcmp(argv[1], "?") || !strcmp(argv[1], "-h"))) {
+		oputs(ORGANIZE_HELP);
+		return 0;
+	}
+	if (argc < 2) { oputs(ORGANIZE_HELP); return 2; }
+	kind = argv[1];
+	if (!strcmp(kind, "track") || !strcmp(kind, "tracks") ||
+	    !strcmp(kind, "source") || !strcmp(kind, "sources")) kind = "track";
+	else if (!strcmp(kind, "scene") || !strcmp(kind, "scenes")) kind = "scene";
+	else if (!strcmp(kind, "collection") || !strcmp(kind, "collections") ||
+		 !strcmp(kind, "col") || !strcmp(kind, "cols")) kind = "collection";
+	else { oputs(ORGANIZE_HELP); return 2; }
+
+	for (int i = 2; i < argc; i++) {
+		const char *t = argv[i];
+		if (!strcmp(t, "--bind-scene") || !strcmp(t, "--scene") || !strcmp(t, "-s")) {
+			if (i + 1 < argc) scn = argv[++i];
+			continue;
+		}
+		if (!strcmp(t, "--bind-scenes-collection") || !strcmp(t, "--bind-collection") ||
+		    !strcmp(t, "--collection") || !strcmp(t, "--col") || !strcmp(t, "-c")) {
+			if (i + 1 < argc) colp = argv[++i];
+			continue;
+		}
+		if (!strcmp(t, "--type") || !strcmp(t, "-t")) { if (i + 1 < argc) type = argv[++i]; continue; }
+		if (!strcmp(t, "--slot") || !strcmp(t, "-n")) { if (i + 1 < argc) slot = slot_parse(argv[++i]); continue; }
+		if (t[0] == '-') continue;
+		if (!strcmp(kind, "track")) {
+			if (pos == 0) { type = t; pos = 1; }
+			else if (pos == 1) { slot = slot_parse(t); pos = 2; }
+		} else if (pos == 0) { nm = t; pos = 1; }
+	}
+	type = type_norm(type);
+	if (!strcmp(kind, "track") && pos == 0) {
+		of("%s camctl %s track <player|mic> [编号] [--bind-scene 场景] [--bind-scenes-collection 集合]\n",
+		   ERC("用法："), del ? "delete" : "create");
+		return 2;
+	}
+
+	char enc[1200], qs[4200];
+	char nb[1300] = "", sb[1300] = "", cb[1300] = "";
+	if (colp && *colp) { url_enc(colp, enc, sizeof enc); snprintf(cb, sizeof cb, "&col=%s", enc); }
+	if (scn && *scn) { url_enc(scn, enc, sizeof enc); snprintf(sb, sizeof sb, "&scene=%s", enc); }
+	if (nm && *nm) { url_enc(nm, enc, sizeof enc); snprintf(nb, sizeof nb, "&name=%s", enc); }
+	snprintf(qs, sizeof qs, "kind=%s&type=%s&slot=%d%s%s%s", kind, type, slot, cb, sb, nb);
+
+	const char *route = del ? "/api/delete" : "/api/create";
+	char *r = pget(route, qs);
+	if (!r) {
+		/* 写接口多半是被配置口令挡了：补一次口令再试，跟 player / save 一个路子。
+		   server_has_pass 返回 -1 说明服务根本没应，别再拿口令当替罪羊 */
+		int ep = ensure_cam_pass();
+		if (ep < 0) {
+			of("%s\n", ERC("没连上 APP：服务没启动，或者端口不对（先 camctl status 看一眼）"));
+			return 1;
+		}
+		if (ep < 1) { of("%s\n", ERC("没通过口令校验，什么都没动")); return 1; }
+		r = pget(route, qs);
+	}
+	if (!r) {
+		of("%s\n", ERC("没连上 APP：服务没启动，或这个版本的 APP 还没有 /api/create"));
+		of("%s\n", DMC("（老版本 APP 请先 update-app）"));
+		return 1;
+	}
+	int ok = json_bool(r, "ok", 0);
+	int created = json_bool(r, "created", 0);
+	char rcol[200] = "", rsc[200] = "", rins[200] = "", why[400] = "";
+	json_str(r, "col", rcol, sizeof rcol);
+	json_str(r, "scene", rsc, sizeof rsc);
+	json_str(r, "inst", rins, sizeof rins);
+	json_str(r, "why", why, sizeof why);
+	free(r);
+	if (!ok) {
+		of("%s %s\n", ERC("没成："), why[0] ? why : "APP 说不行，但没给原因");
+		return 1;
+	}
+	/* 回显以服务器返回为准；万一没带回来就退回命令行给的名字，不至于打空 */
+	if (!rcol[0] && colp) snprintf(rcol, sizeof rcol, "%s", colp);
+	if (!rsc[0] && scn) snprintf(rsc, sizeof rsc, "%s", scn);
+	if (del) {
+		if (!strcmp(kind, "collection"))
+			of("%s集合 %s（里面的场景和曲目一起没了）\n", OKC("✔ 已删除："), rcol);
+		else if (!strcmp(kind, "scene"))
+			of("%s集合 %s / 场景 %s\n", OKC("✔ 已删除："), rcol, rsc);
+		else
+			of("%s集合 %s / 场景 %s / 源 %s\n", OKC("✔ 已删除："), rcol, rsc, rins);
+		of("%s%s\n", DMC("看现状：camctl scene --collection "), DMC(rcol));
+		return 0;
+	}
+	if (!strcmp(kind, "collection")) {
+		if (!rcol[0] && nm) snprintf(rcol, sizeof rcol, "%s", nm);
+		of("%s集合 %s%s\n", OKC(created ? "✔ 已新建：" : "✔ 已经有："), rcol,
+		   created ? "" : "（没重复建）");
+	} else if (!strcmp(kind, "scene")) {
+		if (!rsc[0] && nm) snprintf(rsc, sizeof rsc, "%s", nm);
+		of("%s集合 %s / 场景 %s%s\n", OKC(created ? "✔ 已新建：" : "✔ 已经有："), rcol, rsc,
+		   created ? "（自带一路播放器源）" : "（没重复建）");
+	} else {
+		of("%s集合 %s / 场景 %s / 源 %s（第 %d 路%s）%s\n",
+		   OKC(created ? "✔ 已创建：" : "✔ 已经有了："), rcol, rsc, rins, slot,
+		   !strcmp(type, "mic") ? "，录音设备" : "", created ? "" : "，没重复加");
+		if (!created) of("  %s\n", DMC("要换位置先 delete 再 create；播放列表跟实例走，不会因为重新建丢曲"));
+	}
+	of("%s%s\n", DMC("看现状：camctl scene --collection "), DMC(rcol));
 	return 0;
 }
 
@@ -5017,6 +5209,8 @@ static int run_cmd(int argc, char **argv)
 		return cmd_service_start();
 	}
 	if (!strcmp(c, "scene") || !strcmp(c, "scenes")) return cmd_scene(argc, argv);
+	if (!strcmp(c, "create") || !strcmp(c, "new")) return organize(0, argc, argv);
+	if (!strcmp(c, "delete") || !strcmp(c, "del") || !strcmp(c, "rm")) return organize(1, argc, argv);
 	if (!strcmp(c, "add")) return cmd_add(argc, argv);
 	if (!strcmp(c, "cwd") || !strcmp(c, "pwd")) return cmd_cwd(argc, argv);
 	if (!strcmp(c, "cd")) return cmd_cd(argc, argv);

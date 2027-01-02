@@ -573,6 +573,79 @@ public final class PlaylistStore {
         return id;
     }
 
+    /**
+     * 按指定编号放一路源：1 → player、2 → player#2、3 → player#3…
+     * 跟 addSource 的区别是「位置由外面点名」，给 camctl 的
+     * `create track player 01` 用；那一路本来就存在就直接当成功（幂等），
+     * 不重复塞一个同名实例。
+     */
+    public synchronized String addSourceSlot(String col, String scene, String base, int slot) {
+        load();
+        int i = indexOf(col);
+        if (i < 0) return null;
+        Scene sc = sets.get(i).scene(scene);
+        if (sc == null) return null;
+        if ("mic".equals(base)) {
+            if (sc.sources.contains("mic")) return "mic";      /* 一个场景只挂一路录音设备 */
+            sc.sources.add("mic");
+            save();
+            DiagLog.log("源已添加：mic → " + col + " / " + scene);
+            return "mic";
+        }
+        if (slot < 1) slot = 1;
+        /* 0 号总线归麦克风，播放器从 1 号起，所以最多 SRC_COUNT-1 路 */
+        if (slot > AudioBus.SRC_COUNT - 1) return null;
+        String id = slot == 1 ? "player" : "player#" + slot;
+        if (sc.sources.contains(id)) {
+            if (!sc.instTracks.containsKey(id)) sc.instTracks.put(id, new ArrayList<String>());
+            return id;
+        }
+        sc.sources.add(id);
+        if (!sc.instTracks.containsKey(id)) sc.instTracks.put(id, new ArrayList<String>());
+        save();
+        DiagLog.log("源已添加：" + id + " → " + col + " / " + scene + "（第 " + slot + " 路）");
+        return id;
+    }
+
+    /** 集合在不在；要 `create collection` 时候用它判「新建」还是「本来就有」 */
+    public synchronized boolean hasSet(String name) {
+        load();
+        String n = clean(name);
+        return n.length() > 0 && indexOf(n) >= 0;
+    }
+
+    /** 场景在不在 */
+    public synchronized boolean hasScene(String col, String name) {
+        load();
+        int i = indexOf(col);
+        if (i < 0) return false;
+        String n = clean(name);
+        return n.length() > 0 && sets.get(i).scene(n) != null;
+    }
+
+    /**
+     * 集合不存在就建一套空的（自带一个场景、一个播放器源），已经存在就什么都不做。
+     * 给 camctl 的 `--bind-scenes-collection` 兜底：绑的时候集合还没建也不用分两步。
+     */
+    public synchronized boolean ensureSet(String name) {
+        load();
+        String n = clean(name);
+        if (n.length() == 0) return false;
+        if (indexOf(n) >= 0) return true;
+        return create(n, null, false);
+    }
+
+    /** 场景不存在就建（自带一个播放器源），已经存在就什么都不做 */
+    public synchronized boolean ensureScene(String col, String name) {
+        load();
+        int i = indexOf(col);
+        if (i < 0) return false;
+        String n = clean(name);
+        if (n.length() == 0) return false;
+        if (sets.get(i).scene(n) != null) return true;
+        return createScene(col, n);
+    }
+
     /** 从一个场景里拿掉某个源实例，顺手清掉它的属性与曲目 */
     public synchronized boolean removeSource(String col, String scene, String inst) {
         load();
