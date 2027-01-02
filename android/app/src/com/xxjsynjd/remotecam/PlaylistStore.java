@@ -607,6 +607,41 @@ public final class PlaylistStore {
         return id;
     }
 
+    /**
+     * 按名字找这一场里的源：重命名过的名字能找，直接写实例 id（player / player#2）也认。
+     * camctl 的 `create|delete track player 01` 里那个 01 是名字，靠它定位到具体那一路。
+     */
+    public synchronized String instByName(String col, String scene, String name) {
+        load();
+        int i = indexOf(col);
+        if (i < 0 || name == null) return "";
+        Scene sc = sets.get(i).scene(scene);
+        if (sc == null) return "";
+        String n = name.trim();
+        if (n.length() == 0) return "";
+        for (String inst : sc.sources) {
+            String cn = sc.srcNames.get(inst);
+            if (cn != null && cn.equals(n)) return inst;
+        }
+        if (sc.sources.contains(n)) return n;
+        return "";
+    }
+
+    /** 下一个空位：1 → player、2 → player#2…；放不下了返回 -1（0 号总线归麦克风） */
+    public synchronized int freeSlot(String col, String scene, String base) {
+        load();
+        int i = indexOf(col);
+        if (i < 0) return -1;
+        Scene sc = sets.get(i).scene(scene);
+        if (sc == null) return -1;
+        if ("mic".equals(base)) return sc.sources.contains("mic") ? -1 : 1;
+        for (int s = 1; s <= AudioBus.SRC_COUNT - 1; s++) {
+            String id = s == 1 ? "player" : "player#" + s;
+            if (!sc.sources.contains(id)) return s;
+        }
+        return -1;
+    }
+
     /** 集合在不在；要 `create collection` 时候用它判「新建」还是「本来就有」 */
     public synchronized boolean hasSet(String name) {
         load();

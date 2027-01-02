@@ -750,7 +750,15 @@ public class HttpServer {
                     if (put++ > 0) sb.append(',');
                     sb.append('"').append(jesc(one)).append('"');
                 }
-                sb.append("]}");
+                sb.append("],\"labels\":{");
+                int lp = 0;
+                for (String one : is) {
+                    String ln = ps.srcName(col, scene, one);
+                    if (ln == null || ln.length() == 0) continue;
+                    if (lp++ > 0) sb.append(',');
+                    sb.append('"').append(jesc(one)).append("\":\"").append(jesc(ln)).append('"');
+                }
+                sb.append("}}");
                 send(s, "application/json; charset=utf-8", sb.toString().getBytes("UTF-8"), true);
                 return;
             } else if ("/api/create".equals(route) || "/api/delete".equals(route)) {
@@ -770,6 +778,8 @@ public class HttpServer {
                 String sceneArg = param(query, "scene");
                 String typeArg = param(query, "type");
                 String slotArg = param(query, "slot");
+                /* slot 只有显式点名才算；track 的 name 是「这一路源叫什么」，位置没点名就挑空位 */
+                boolean hasSlot = slotArg != null && slotArg.length() > 0;
                 String col = (colArg != null && colArg.length() > 0) ? colArg : ps.currentName();
                 if (sceneArg == null || sceneArg.length() == 0) sceneArg = ps.curSceneName(col);
                 if (typeArg == null || typeArg.length() == 0) typeArg = "player";
@@ -780,6 +790,7 @@ public class HttpServer {
                 boolean created = false;
                 String inst = "";
                 String why = "";
+                String goneName = "";
                 if ("collection".equals(kind)) {
                     String n = (nameArg != null && nameArg.length() > 0) ? nameArg : col;
                     col = n;                    /* 回显一律用点名的那个集合，别拿当前集合糊过去 */
@@ -810,10 +821,21 @@ public class HttpServer {
                         }
                     }
                 } else if ("track".equals(kind)) {
-                    inst = "mic".equals(typeArg) ? "mic" : (slot <= 1 ? "player" : "player#" + slot);
+                    /* track 的 name 是「这一路源叫什么」（就是 APP 里重命名那个语义），不是编号：
+                       位置没点名就挑第一个空位；要指定物理位置才用 #n 或 --slot */
+                    String srcName = (nameArg != null && nameArg.length() > 0) ? nameArg.trim() : "";
                     if (del) {
-                        ok = ps.removeSource(col, sceneArg, inst);
-                        if (!ok) why = "这一场没有这路源：" + inst;
+                        if (srcName.length() > 0) {
+                            inst = ps.instByName(col, sceneArg, srcName);
+                            goneName = inst.length() > 0 ? ps.srcName(col, sceneArg, inst) : srcName;
+                            ok = inst.length() > 0 && ps.removeSource(col, sceneArg, inst);
+                            if (!ok) { why = "这一场没有叫「" + srcName + "」的源"; inst = srcName; }
+                        } else {
+                            inst = "mic".equals(typeArg) ? "mic" : (slot <= 1 ? "player" : "player#" + slot);
+                            goneName = ps.srcName(col, sceneArg, inst);
+                            ok = ps.removeSource(col, sceneArg, inst);
+                            if (!ok) why = "这一场没有这路源：" + inst;
+                        }
                     } else {
                         /* 集合没建就一起建出来：--bind-scenes-collection 得能真正兜底，
                            否则「点名一个还没建的集合」这条命令就白跑 */
@@ -827,18 +849,35 @@ public class HttpServer {
                                 ps.ensureScene(col, sceneArg);
                                 created = true;
                             }
-                            boolean had = ps.sourcesOf(col, sceneArg).contains(inst);
-                            String got = ps.addSourceSlot(col, sceneArg, typeArg, slot);
-                            ok = got != null && got.length() > 0;
-                            if (ok) {
-                                inst = got;
-                                if (!had) created = true;
-                                String cur = ps.editInst(col, sceneArg);
-                                if (cur == null || cur.length() == 0) ps.setEditInst(col, sceneArg, inst);
-                            } else {
-                                why = slot < 0 || slot >= AudioBus.SRC_COUNT
-                                        ? ("第 " + slot + " 路放不下：音频总线一共 " + AudioBus.SRC_COUNT + " 路，0 号留给麦克风，播放器最多到 " + (AudioBus.SRC_COUNT - 1) + " 路")
-                                        : "场景不存在，先用 create scene 建一下";
+                            if (srcName.length() > 0) {
+                                /* 已经有叫这个名字的源 → 按成功算，不重复塞 */
+                                String same = ps.instByName(col, sceneArg, srcName);
+                                if (same.length() > 0) { ok = true; inst = same; }
+                            }
+                            if (!ok) {
+                                int useSlot = hasSlot ? slot : ps.freeSlot(col, sceneArg, typeArg);
+                                inst = "mic".equals(typeArg) ? "mic"
+                                        : (useSlot <= 1 ? "player" : "player#" + useSlot);
+                                boolean had = useSlot > 0 && ps.sourcesOf(col, sceneArg).contains(inst);
+                                String got = ps.addSourceSlot(col, sceneArg, typeArg, useSlot);
+                                ok = got != null && got.length() > 0;
+                                if (ok) {
+                                    inst = got;
+                                    if (!had) created = true;
+                                    /* 只给还没名字的那一路命名：位置上是别人的源时，别把人家的名字顶掉 */
+                                    if (srcName.length() > 0 && ps.srcName(col, sceneArg, inst).length() == 0)
+                                        ps.setSrcName(col, sceneArg, inst, srcName);
+                                    String cur = ps.editInst(col, sceneArg);
+                                    if (cur == null || cur.length() == 0) ps.setEditInst(col, sceneArg, inst);
+                                } else if (useSlot < 0) {
+                                    why = "这一场放不下更多源了：音频总线一共 " + AudioBus.SRC_COUNT
+                                            + " 路，0 号留给麦克风，播放器最多到 " + (AudioBus.SRC_COUNT - 1) + " 路";
+                                } else if (useSlot >= AudioBus.SRC_COUNT) {
+                                    why = "第 " + useSlot + " 路放不下：0 号留给麦克风，播放器最多到 "
+                                            + (AudioBus.SRC_COUNT - 1) + " 路";
+                                } else {
+                                    why = "场景不存在，先用 create scene 建一下";
+                                }
                             }
                         }
                     }
@@ -858,6 +897,8 @@ public class HttpServer {
                   .append("\",\"col\":\"").append(jesc(col))
                   .append("\",\"scene\":\"").append(jesc(sceneArg))
                   .append("\",\"inst\":\"").append(jesc(inst))
+                  .append(",\"name\":\"").append(jesc("track".equals(kind)
+                          ? (del ? goneName : ps.srcName(col, sceneArg, inst)) : ""))
                   .append("\",\"created\":").append(created)
                   .append(",\"why\":\"").append(jesc(why)).append("\"}");
                 send(s, "application/json; charset=utf-8", sb.toString().getBytes("UTF-8"), true);

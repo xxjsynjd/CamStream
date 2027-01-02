@@ -36,7 +36,7 @@
 
 #include "page_html.h"   /* unsigned char page_html[]; unsigned int page_html_len; */
 
-#define VERSION "1.7.169"
+#define VERSION "1.7.170"
 
 static int g_app_port = 12569;
 /* 本机 camctl 要连的那台设备：默认本机回环，可用 config --local 指到另一台手机/平板 */
@@ -4594,8 +4594,13 @@ static int cmd_scene(int argc, char **argv)
 			of("  %s %s%s\n", (!strcmp(sn[k], sc) ? OKC("*") : " "), sn[k],
 			   !strcmp(sn[k], sc) ? "   ← 当前" : "");
 		of("%s（%s，%d 首）\n", BDC("这一场的媒体源："), inst, cnt);
-		for (int k = 0; k < ni; k++)
-			of("  %s %s\n", (!strcmp(ins[k], inst) ? OKC("*") : " "), ins[k]);
+		for (int k = 0; k < ni; k++) {
+			/* labels 里存的是「这一路叫什么」，跟 APP 的重命名同一个字段 */
+			char lab[160] = "";
+			json_str(b, ins[k], lab, sizeof lab);
+			of("  %s %s%s%s%s\n", (!strcmp(ins[k], inst) ? OKC("*") : " "), ins[k],
+			   lab[0] ? "（" : "", lab[0] ? lab : "", lab[0] ? "）" : "");
+		}
 		if (ni == 0) of("  %s\n", DMC("（这一场没挂播放器源）"));
 		if (ns <= 1) of("%s\n", DMC("只有一场：APP 里「加场景」之后再来看"));
 	}
@@ -4606,23 +4611,28 @@ static int cmd_scene(int argc, char **argv)
 /* ---------------- 集合 / 场景 / 源：create 与 delete 两族 ---------------- */
 
 static const char ORGANIZE_HELP[] =
-"用法：camctl create track <类型> <编号> [--bind-scene 场景] [--bind-scenes-collection 集合]\n"
+"用法：camctl create track <类型> [名字] [--bind-scene 场景] [--bind-scenes-collection 集合]\n"
 "      camctl create scene <场景名> [--bind-scenes-collection 集合]\n"
 "      camctl create collection <集合名>\n"
-"      camctl delete track <类型> <编号> [--bind-scene 场景] [--bind-scenes-collection 集合]\n"
+"      camctl delete track <类型> [名字] [--bind-scene 场景] [--bind-scenes-collection 集合]\n"
 "      camctl delete scene <场景名> [--bind-scenes-collection 集合]\n"
 "      camctl delete collection <集合名>\n"
 "\n"
 "  类型：player（媒体播放器）/ mic（录音设备，一个场景只挂一路）\n"
-"  编号：01 → 第 1 路（player）、02 → 第 2 路（player#2）…，也可以直接写 player#2\n"
-"  --bind-scene             绑到哪个场景；没有就自动建（自带一路播放器源）\n"
-"  --bind-scenes-collection 绑到哪个集合；没有就自动建\n"
+"  名字：这一路源叫什么，跟 APP 里重命名一个意思 —— 叫 01 就叫 01，不是轨道号；\n"
+"        不给名字就留自动名（播放器 / 播放器 2 …），位置由程序挑第一个空位。\n"
+"        真要指定物理位置，用 --slot 3 或 player#3 这种写法。\n"
+"  --bind-scene              绑到哪个场景；没有就自动建（自带一路播放器源）\n"
+"  --bind-scenes-collection  绑到哪个集合；没有就自动建\n"
 "\n"
-"  例：camctl create track player 01 --bind-scene test --bind-scenes-collection 019\n"
-"      camctl create track mic --bind-scene 采访 --bind-scenes-collection 019\n"
-"      camctl delete track player 02 --bind-scene test --bind-scenes-collection 019\n"
+"  例：camctl create track player 背景乐 --bind-scene test --bind-scenes-collection 019\n"
+"      camctl create track player 01 --bind-scene test --bind-scenes-collection 019\n"
+"      camctl create track mic 采访麦 --bind-scene 采访 --bind-scenes-collection 019\n"
+"      camctl create track player 第二路 --slot 2 --bind-scene test --bind-scenes-collection 019\n"
+"      camctl delete track player 背景乐 --bind-scene test --bind-scenes-collection 019\n"
 "\n"
-"  同名同号已经存在就按成功算，不会重复加；看现状用 camctl scene\n";
+"  同名同号已经存在就按成功算，不会重复加；看现状用 camctl scene\n"
+;
 
 /* 编号：01 / 1 / #2 / player#2 都认；player 与 mic 不带号算第 1 路 */
 static int slot_parse(const char *s)
@@ -4647,7 +4657,7 @@ static const char *type_norm(const char *t)
 static int organize(int del, int argc, char **argv)
 {
 	const char *kind, *type = "player", *nm = NULL, *scn = NULL, *colp = NULL;
-	int slot = 1, pos = 0;
+	int slot = 1, pos = 0, has_slot = 0;
 
 	if (argc >= 2 && (!strcmp(argv[1], "help") || !strcmp(argv[1], "?") || !strcmp(argv[1], "-h"))) {
 		oputs(ORGANIZE_HELP);
@@ -4674,17 +4684,32 @@ static int organize(int del, int argc, char **argv)
 			continue;
 		}
 		if (!strcmp(t, "--type") || !strcmp(t, "-t")) { if (i + 1 < argc) type = argv[++i]; continue; }
-		if (!strcmp(t, "--slot") || !strcmp(t, "-n")) { if (i + 1 < argc) slot = slot_parse(argv[++i]); continue; }
+		if (!strcmp(t, "--slot") || !strcmp(t, "-n")) {
+			if (i + 1 < argc) { slot = slot_parse(argv[++i]); has_slot = 1; }
+			continue;
+		}
 		if (t[0] == '-') continue;
 		if (!strcmp(kind, "track")) {
 			if (pos == 0) { type = t; pos = 1; }
-			else if (pos == 1) { slot = slot_parse(t); pos = 2; }
+			else if (pos == 1) {
+				/* 第二个位置参数是「这一路源的名字」，不是轨道号 —— 名字爱叫 01 就叫 01。
+				   只有 #2 / player#2 这种写法才当显式位置（给老脚本留个后门） */
+				if (t[0] == '#' || !strncmp(t, "player#", 7)) {
+					slot = slot_parse(t);
+					has_slot = 1;
+				} else {
+					nm = t;
+				}
+				pos = 2;
+			}
 		} else if (pos == 0) { nm = t; pos = 1; }
 	}
 	type = type_norm(type);
 	if (!strcmp(kind, "track") && pos == 0) {
-		of("%s camctl %s track <player|mic> [编号] [--bind-scene 场景] [--bind-scenes-collection 集合]\n",
+		of("%s camctl %s track <player|mic> [名字] [--bind-scene 场景] [--bind-scenes-collection 集合]\n",
 		   ERC("用法："), del ? "delete" : "create");
+		of("%s\n", DMC("  名字是这一路源叫什么（跟 APP 里重命名一个意思），位置由程序挑空位；"));
+		of("%s\n", DMC("  要指定物理位置才写 --slot 3 或 player#3。"));
 		return 2;
 	}
 
@@ -4693,7 +4718,9 @@ static int organize(int del, int argc, char **argv)
 	if (colp && *colp) { url_enc(colp, enc, sizeof enc); snprintf(cb, sizeof cb, "&col=%s", enc); }
 	if (scn && *scn) { url_enc(scn, enc, sizeof enc); snprintf(sb, sizeof sb, "&scene=%s", enc); }
 	if (nm && *nm) { url_enc(nm, enc, sizeof enc); snprintf(nb, sizeof nb, "&name=%s", enc); }
-	snprintf(qs, sizeof qs, "kind=%s&type=%s&slot=%d%s%s%s", kind, type, slot, cb, sb, nb);
+	char sl[40] = "";
+	if (has_slot) snprintf(sl, sizeof sl, "&slot=%d", slot);
+	snprintf(qs, sizeof qs, "kind=%s&type=%s%s%s%s%s", kind, type, sl, cb, sb, nb);
 
 	const char *route = del ? "/api/delete" : "/api/create";
 	char *r = pget(route, qs);
@@ -4715,10 +4742,11 @@ static int organize(int del, int argc, char **argv)
 	}
 	int ok = json_bool(r, "ok", 0);
 	int created = json_bool(r, "created", 0);
-	char rcol[200] = "", rsc[200] = "", rins[200] = "", why[400] = "";
+	char rcol[200] = "", rsc[200] = "", rins[200] = "", rnm[200] = "", why[400] = "";
 	json_str(r, "col", rcol, sizeof rcol);
 	json_str(r, "scene", rsc, sizeof rsc);
 	json_str(r, "inst", rins, sizeof rins);
+	json_str(r, "name", rnm, sizeof rnm);
 	json_str(r, "why", why, sizeof why);
 	free(r);
 	if (!ok) {
@@ -4733,8 +4761,11 @@ static int organize(int del, int argc, char **argv)
 			of("%s集合 %s（里面的场景和曲目一起没了）\n", OKC("✔ 已删除："), rcol);
 		else if (!strcmp(kind, "scene"))
 			of("%s集合 %s / 场景 %s\n", OKC("✔ 已删除："), rcol, rsc);
+		else if (rnm[0])
+			of("%s集合 %s / 场景 %s / 源「%s」（%s）\n", OKC("✔ 已删除："), rcol, rsc, rnm, rins);
 		else
-			of("%s集合 %s / 场景 %s / 源 %s\n", OKC("✔ 已删除："), rcol, rsc, rins);
+			of("%s集合 %s / 场景 %s / 源 %s\n", OKC("✔ 已删除："), rcol, rsc,
+			   rins[0] ? rins : (nm ? nm : ""));
 		of("%s%s\n", DMC("看现状：camctl scene --collection "), DMC(rcol));
 		return 0;
 	}
@@ -4747,9 +4778,16 @@ static int organize(int del, int argc, char **argv)
 		of("%s集合 %s / 场景 %s%s\n", OKC(created ? "✔ 已新建：" : "✔ 已经有："), rcol, rsc,
 		   created ? "（自带一路播放器源）" : "（没重复建）");
 	} else {
-		of("%s集合 %s / 场景 %s / 源 %s（第 %d 路%s）%s\n",
-		   OKC(created ? "✔ 已创建：" : "✔ 已经有了："), rcol, rsc, rins, slot,
-		   !strcmp(type, "mic") ? "，录音设备" : "", created ? "" : "，没重复加");
+		if (!rnm[0] && nm) snprintf(rnm, sizeof rnm, "%s", nm);
+		int at = slot_parse(rins);
+		if (rnm[0])
+			of("%s集合 %s / 场景 %s / 源「%s」（%s，第 %d 路%s）%s\n",
+			   OKC(created ? "✔ 已创建：" : "✔ 已经有："), rcol, rsc, rnm, rins, at,
+			   !strcmp(type, "mic") ? "，录音设备" : "", created ? "" : "，没重复加");
+		else
+			of("%s集合 %s / 场景 %s / 源 %s（第 %d 路%s）%s\n",
+			   OKC(created ? "✔ 已创建：" : "✔ 已经有："), rcol, rsc, rins, at,
+			   !strcmp(type, "mic") ? "，录音设备" : "", created ? "" : "，没重复加");
 		if (!created) of("  %s\n", DMC("要换位置先 delete 再 create；播放列表跟实例走，不会因为重新建丢曲"));
 	}
 	of("%s%s\n", DMC("看现状：camctl scene --collection "), DMC(rcol));
